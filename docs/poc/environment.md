@@ -1,6 +1,35 @@
 # Bootstrap environment record
 
-Status: **Bootstrap PR Review pending**. This is an observed bootstrap record, not an EXP-01 result and not an E3/E4 evidence record.
+Status: **Bootstrap record retained; EXP-01 Checkpoint A accepted within tested scope; Checkpoint B pending**. This file includes separate recovery/retry records; it does not qualify production behavior or close the Hard Budget Validation Gate.
+
+## EXP-01 Checkpoint A recovery record
+
+Owner authorization for this recovery allowed relocating the active PoC copy to the internal Mac SSD and retrying Checkpoint A (`X01-01`–`X01-03`) only. The previous external-volume workspace was not read, modified, repaired, reset, deleted or repeatedly accessed.
+
+| Item | Previous blocked attempt | Recovery retry |
+| --- | --- | --- |
+| Workspace | `/Volumes/Transcend/mkt-agents-poc` | `/Users/maduro/Developer/mkt-agents-poc` |
+| Starting/ending HEAD | `cabb131afdd2bcf1e9f2a7c9674e4aeee16cdfbf` (reported) | `cabb131afdd2bcf1e9f2a7c9674e4aeee16cdfbf` |
+| Branch | Not changed | `poc/exp-01` |
+| Filesystem | External volume; installation stalled on I/O | Internal `/System/Volumes/Data` (`/dev/disk3s5`) |
+| Outcome | X01-02 overall installation `BLOCKED`; X01-03 `NOT_RUN` | X01-01–03 executed; see `docs/poc/reports/EXP-01.md` |
+
+The pre-existing internal partial clone found at the requested path was preserved, unchanged, at `/private/tmp/mkt-agents-poc-pre-recovery.v4VwuF/workspace`. Its partial `node_modules`, pnpm store, tarballs and manager-only lockfile were not reused. The fresh internal clone was created from the already-verified clean local clone after GitHub SSH on ports 22 and 443 was unavailable; its GitHub origin remains `git@github.com:MaduroLabs/mkt-agents-poc.git`. This local-clone fallback is a recorded transport deviation, not a new remote repository.
+
+### Recovery toolchain and paths
+
+| Item | Observed value |
+| --- | --- |
+| Internal free space | Approximately 78 GiB before install; 77 GiB after install |
+| Node executable used by pnpm | `/Users/maduro/.nvm/versions/node/v24.22.3/bin/node` |
+| Node | `v24.22.3`, ARM64 |
+| pnpm | `12.16.1`; pnpm executable `/Users/maduro/.nvm/versions/node/v22.23.2/bin/pnpm`; `pnpm exec node` resolved to Node 24.22.3 |
+| Package store | `/Users/maduro/Developer/mkt-agents-poc/.poc-local/retry-x01-a/pnpm-store` |
+| Temporary path | `/Users/maduro/Developer/mkt-agents-poc/.poc-local/retry-x01-a/tmp` |
+| npm cache | `/Users/maduro/Developer/mkt-agents-poc/.poc-local/retry-x01-a/npm-cache` |
+| Selected evidence | `/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-a` |
+
+All listed paths resolve to the internal filesystem. No global pnpm configuration, administrator privilege, Docker, Bun, Python, Ollama, Gateway, provider, credential, model download or runtime state was used.
 
 ## Authorization and baseline
 

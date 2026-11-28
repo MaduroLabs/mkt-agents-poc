@@ -10,5 +10,10 @@
   "scripts": {
     "test": "node --test",
     "check:knowledge": "node scripts/check-knowledge.mjs"
+  },
+  "dependencies": {
+    "@openclaw/gateway-client": "2026.11.10",
+    "@openclaw/gateway-protocol": "2026.11.10",
+    "openclaw": "2026.11.10"
   }
 }

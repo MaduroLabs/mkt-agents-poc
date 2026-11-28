@@ -1,6 +1,6 @@
 # Canonical coverage scaffold
 
-Status: **Bootstrap scaffold only**. Every execution status below is `NOT_RUN` unless explicitly marked `Deferred`, `Optional`, `POST-ARCH`, or `Pending` by the canonical sources. This file does not promote historical E0/E1/E2 analysis to executed evidence, does not mark any experiment PASS, and does not close the Hard Budget Validation Gate.
+Status: **Bootstrap scaffold plus accepted EXP-01 Checkpoint A evidence**. Historical rows remain governed by their stated dispositions; only X01-01–03 have executed evidence in the recovery record. This file does not promote historical E0/E1/E2 analysis, close the Hard Budget Validation Gate, or release Checkpoint B beyond the current authorization.
 
 ## Source ledger
 
@@ -73,7 +73,7 @@ The following inventory keeps every canonical identifier in scope. Descriptions,
 | Scope | Canonical anchors | Bootstrap status |
 | --- | --- | --- |
 | Bootstrap | Baseline, immutable sources, environment, deterministic checker | Completed locally; pending review |
-| EXP-01 / X01-01–X01-17 | G1 §12.2; P0 §6 and §6.0 | Held; all cases NOT_RUN; no Checkpoint A claim |
+| EXP-01 / X01-01–X01-17 | G1 §12.2; P0 §6 and §6.0 | Checkpoint A recovery executed in the internal workspace: X01-01 `PASS`, X01-02 `PASS` for the retry and previously `BLOCKED` on the external volume, X01-03 `PASS`; X01-04–17 remain `NOT_RUN` |
 | EXP-02 / X02-01–X02-11 | EP-01–07, GAP-017/019/020/021/025/032, UB-03/04 | Not authorized; NOT_RUN |
 | EXP-03 / X03-01–X03-09 | GAP-001/003/004/008/017/025/035, UB-01/02/04 | Not authorized; NOT_RUN |
 | EXP-04 / X04-01–X04-10 | PKG-01–10, RS-01–20, GAP-006/007/008/014/015/016/021/022/029/031 | Not authorized; NOT_RUN |
@@ -91,3 +91,16 @@ The following inventory keeps every canonical identifier in scope. Descriptions,
 ## Evidence and status rules
 
 Future rows must retain the exact canonical IDs above, source references, scope (`PRE-ARCH`/`POST-ARCH`), mode, expected result, observed result, evidence path and status. Use only `PASS`, `FAIL`, `BLOCKED`, `NOT_RUN` or justified `NOT_APPLICABLE`; an expected-denial PASS requires a reachable positive control and independent proof that no effect occurred. Mock/local evidence cannot close the Hard Budget Validation Gate or promote historical findings wholesale.
+
+## EXP-01 Checkpoint A recovery disposition
+
+This is the new internal-SSD execution record. It does not overwrite the prior external-volume blocked attempt and does not advance Checkpoint B.
+
+| Case | Recovery status | Observed scope / evidence |
+| --- | --- | --- |
+| X01-01 | `PASS` | Internal workspace, `cabb131` baseline ancestry, approved P0 and eight knowledge hashes, Node/pnpm and disk checks; `evidence/EXP-01/retry-x01-a/execution-manifest.json` |
+| X01-02 | `PASS` | Exact registry metadata, tarball SHA-256 and complete pnpm lockfile verified; single install completed in 8.42s with lifecycle scripts disabled; `evidence/EXP-01/retry-x01-a/package-integrity.json` |
+| X01-03 | `PASS` | Public Gateway Client, Gateway Protocol/schema and Plugin SDK entry imports passed under Node 24.22.3; no Gateway startup or inference; `evidence/EXP-01/retry-x01-a/import-results.json` |
+| X01-04–17 | `NOT_RUN` | Explicitly unreleased; no Gateway startup, agent execution, provider call or Checkpoint B/C/D work |
+
+Package `gitHead` was absent from all three npm metadata responses. Tarball integrity is verified; package-to-commit/source equivalence is not claimed. The Hard Budget Validation Gate remains `OPEN`, and UB-01–08 remain unresolved.
