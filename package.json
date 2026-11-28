@@ -1,0 +1,14 @@
+{
+  "name": "mkt-agents-poc",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.22.3"
+  },
+  "packageManager": "pnpm@12.16.1",
+  "scripts": {
+    "test": "node --test",
+    "check:knowledge": "node scripts/check-knowledge.mjs"
+  }
+}

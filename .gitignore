@@ -1,0 +1,33 @@
+# Local bootstrap/toolchain state and all unreviewed evidence.
+.poc-local/
+evidence/
+raw/
+logs/
+tmp/
+temp/
+*.log
+*.raw
+*.jsonl
+
+# Dependencies and generated package-manager output.
+node_modules/
+*.tgz
+npm-debug.log*
+pnpm-debug.log*
+
+# Local secrets and environment files. Keep only an explicitly safe example.
+.env
+.env.*
+!.env.example
+secrets/
+credentials/
+*.pem
+*.key
+*.p12
+*.pfx
+*.secret
+
+# Host/editor noise and generated coverage directories.
+.DS_Store
+.coverage/
+coverage/
