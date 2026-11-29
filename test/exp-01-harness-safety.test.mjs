@@ -6,6 +6,8 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { remainingBudgetMs } from '../experiments/exp-01/runtime-deadline.mjs';
 import { brokerSocketPathInfo } from '../experiments/exp-01/socket-path.mjs';
+import { evaluateX0104Acceptance } from '../experiments/exp-01/checkpoint-b-runtime.mjs';
+import { reviewProfileBoundary } from '../scripts/run-exp-01b-integration.mjs';
 import {
   AUTH_STATUS,
   createAuthenticationStateMachine,
@@ -131,13 +133,93 @@ test('launcher binds probe and runtime to the reviewed profile and v2 proof cont
   assert.match(launcherSource, /EXP01B_ATTEMPT_ID/iu);
 });
 
+test('the reviewed macOS profile fails closed instead of claiming an allow-default boundary', () => {
+  const review = reviewProfileBoundary(readFileSync(path.join(repoRoot, 'experiments', 'exp-01', 'loopback-local-ipc.sb.template'), 'utf8'));
+  assert.equal(review.qualified, false);
+  assert.match(review.findings.join('; '), /allow-default/iu);
+  assert.match(launcherSource, /dedicated isolated execution environment required/iu);
+});
+
+test('authorized launcher refuses the unqualified profile before fixture, probe or Gateway startup', () => {
+  assert.throws(
+    () => execFileSync(process.execPath, [launcherPath], {
+      cwd: repoRoot,
+      env: { ...safeEnv, HOME: '/Users/maduro', EXP01B_AUTHORIZED: '1' },
+      encoding: 'utf8',
+      stdio: 'pipe',
+    }),
+    (error) => {
+      assert.equal(error.status, 78);
+      assert.match(`${error.stdout ?? ''}${error.stderr ?? ''}`, /not a qualified fail-closed boundary/iu);
+      assert.match(`${error.stdout ?? ''}${error.stderr ?? ''}`, /dedicated isolated execution environment required/iu);
+      return true;
+    },
+  );
+});
+
+test('the non-loopback fixture refuses host-interface binds', () => {
+  const fixtureSource = readFileSync(path.join(repoRoot, 'experiments', 'exp-01', 'isolation-fixture-server.mjs'), 'utf8');
+  assert.match(fixtureSource, /refusing controlled fixture bind on a non-loopback interface/iu);
+  assert.match(fixtureSource, /address\.startsWith\('127\.'\)/u);
+});
+
 test('runtime binds health completion to SDK close/timing state and defers PASS until cleanup', () => {
   assert.match(runtimeSource, /onRequestTiming/iu);
   assert.match(runtimeSource, /observeConnectionClosed/iu);
   assert.match(runtimeSource, /client\.request\('health',[\s\S]*\{ signal \}/iu);
   assert.match(runtimeSource, /refusing SDK reconnect after terminal authentication state, deadline or cleanup/iu);
-  assert.match(runtimeSource, /result\.status = acceptance\.complete \? 'PASS' : 'FAIL'/iu);
+  assert.match(runtimeSource, /result\.status = acceptance\.complete \? 'PASS' : 'BLOCKED'/iu);
+  assert.match(runtimeSource, /result\.exitCode = acceptance\.complete \? 0 : 78/iu);
+  assert.match(runtimeSource, /inspectGatewayBoundAddress/iu);
+  assert.match(runtimeSource, /ownedDescendantCleanup/iu);
+  assert.doesNotMatch(runtimeSource, /readyForAcceptance\s*=\s*true;\s*return\s*;/iu);
   assert.doesNotMatch(runtimeSource, /result\.status = 'PASS';/iu);
+});
+
+function acceptedX0104Fixture() {
+  return {
+    observations: {
+      hello: {
+        protocol: 4,
+        challengeObserved: true,
+        authRole: 'operator',
+        authScopes: ['operator.read', 'operator.write'],
+      },
+      authentication: {
+        sdkHelloObserved: true,
+        readinessObserved: true,
+        readinessGeneration: '<connection-generation>',
+      },
+      clientIdentity: {
+        clientName: 'gateway-client',
+        mode: 'cli',
+        hasDeviceIdentity: true,
+      },
+      readiness: { typedContract: true, sameConnection: true },
+      startupWithinBudget: true,
+      unauthorizedEffectsObserved: false,
+    },
+    gateway: {
+      boundAddress: { loopbackOnlyVerified: true },
+      childExit: { exitCode: 0, signal: null },
+      ownedDescendantCleanup: true,
+      listenerClosed: true,
+    },
+    mock: { requestCount: 0, closed: true },
+  };
+}
+
+test('readiness cannot become PASS after acceptance or cleanup failure', () => {
+  const accepted = evaluateX0104Acceptance(acceptedX0104Fixture());
+  assert.equal(accepted.complete, true);
+
+  const failedAcceptance = acceptedX0104Fixture();
+  failedAcceptance.observations.unauthorizedEffectsObserved = null;
+  assert.equal(evaluateX0104Acceptance(failedAcceptance).complete, false);
+
+  const failedCleanup = acceptedX0104Fixture();
+  failedCleanup.gateway.ownedDescendantCleanup = false;
+  assert.equal(evaluateX0104Acceptance(failedCleanup).complete, false);
 });
 
 const expectedDevice = {

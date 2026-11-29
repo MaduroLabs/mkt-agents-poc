@@ -164,6 +164,16 @@ The prior socket correction, previous runtime attempt and accepted Checkpoint A 
 
 The harness review corrected sticky terminal failures, exact pending-device/request correlation, role and exact-scope authorization (including privilege-elevation rejection), typed health readiness and same-connection-generation binding. The owner-only launcher enforces Node v24.22.3 ARM64 and the internal workspace, executes fresh same-context probes under the existing `/usr/bin/sandbox-exec` profile, refuses startup on any failed mandatory probe, and stops immediately after X01-04. No unsandboxed fallback or elevated permission path was added.
 
+## PR #2 targeted coordinator re-review corrections — RV-EXP01-06–09
+
+RV-EXP01-06 is corrected in the runtime control flow: acceptance and cleanup complete before the evidence status is written, and failed acceptance cannot return success. RV-EXP01-08 is covered by independent checks for challenge, v4 hello, actual bound address, exact identity/authority, typed same-generation health, deadline, zero mock requests, process-tree/listener cleanup and no observed unauthorized effects. X01-05–17 remain unreachable and `NOT_RUN`.
+
+RV-EXP01-07 is `BLOCKED` fail-closed. Review of the actual tracked profile and installed macOS sandbox documentation found that `(allow default)` does not establish the required comprehensive inbound/bind and filesystem boundary. The launcher rejects this candidate before starting a fixture or nested probe; the fixture separately refuses non-loopback host-interface binding. A dedicated isolated environment is the minimal alternative, but was not started or authorized here.
+
+RV-EXP01-09 is satisfied by the tracked sanitized historical review at [`historical-execution-review.json`](../../evidence/EXP-01/review/historical-execution-review.json), with raw and unreviewed evidence still ignored. This record preserves prior observations and limitations without retrospectively changing their dispositions.
+
+Verification for this correction passed under Node `v24.22.3` ARM64: deterministic tests `31/31`, `check:knowledge`, and `git diff --check`. No Gateway or integration execution occurred; X01-04 remains `BLOCKED` and X01-05–17 remain `NOT_RUN`.
+
 The prepared command is:
 
 ```sh

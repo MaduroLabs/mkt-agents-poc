@@ -321,6 +321,76 @@ async function waitForTcpClosed(port, ms = 5000) {
   return false;
 }
 
+async function inspectGatewayBoundAddress(pid, port) {
+  try {
+    const { stdout } = await execFileAsync('/usr/sbin/lsof', [
+      '-nP', '-a', '-p', String(pid), '-iTCP:' + String(port), '-sTCP:LISTEN',
+    ], { timeout: 2000, maxBuffer: 256 * 1024 });
+    const endpoints = stdout.split('\n')
+      .filter((line) => line.includes('(LISTEN)'))
+      .map((line) => line.match(/\bTCP\s+(\S+)\s+\(LISTEN\)/u)?.[1] ?? null)
+      .filter(Boolean);
+    const loopbackOnly = endpoints.length > 0
+      && endpoints.every((endpoint) => endpoint.startsWith('127.0.0.1:') || endpoint.startsWith('[::1]:'));
+    return {
+      commandAvailable: true,
+      verified: endpoints.length > 0,
+      loopbackOnlyVerified: loopbackOnly,
+      listenerCount: endpoints.length,
+      addresses: endpoints.map((endpoint) => loopbackOnly ? '<loopback>' : '<non-loopback-or-unknown>'),
+    };
+  } catch (error) {
+    return {
+      commandAvailable: false,
+      verified: false,
+      loopbackOnlyVerified: false,
+      listenerCount: 0,
+      addresses: [],
+      error: sanitize(error?.message ?? error),
+    };
+  }
+}
+
+async function captureProcessTree(rootPid) {
+  try {
+    const { stdout } = await execFileAsync('/bin/ps', ['-axo', 'pid=,ppid='], {
+      timeout: 2000,
+      maxBuffer: 256 * 1024,
+    });
+    const children = new Map();
+    for (const line of stdout.split('\n')) {
+      const match = line.trim().match(/^(\d+)\s+(\d+)$/u);
+      if (!match) continue;
+      const pid = Number(match[1]);
+      const parentPid = Number(match[2]);
+      const siblings = children.get(parentPid) ?? [];
+      siblings.push(pid);
+      children.set(parentPid, siblings);
+    }
+    const pids = [Number(rootPid)];
+    for (let index = 0; index < pids.length; index += 1) {
+      pids.push(...(children.get(pids[index]) ?? []));
+    }
+    return { captured: Number.isInteger(Number(rootPid)) && pids.length > 0, pids };
+  } catch {
+    return { captured: false, pids: [] };
+  }
+}
+
+function processIsAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error?.code === 'ESRCH') return false;
+    return null;
+  }
+}
+
+function allProcessesExited(pids) {
+  return pids.every((pid) => processIsAlive(pid) === false);
+}
+
 function makeClient({ port, identity, token = gatewayToken, minProtocol = 4, maxProtocol = 4, onHello, onEvent, onClose, onConnectError, onRequestTiming }) {
   let storedToken = null;
   return new GatewayClient({
@@ -381,6 +451,39 @@ function connectErrorObservation(error) {
     requestedRole: pairing?.requestedRole ?? null,
     requestedScopes: Array.isArray(pairing?.requestedScopes) ? pairing.requestedScopes : [],
   };
+}
+
+export function evaluateX0104Acceptance({ observations = {}, gateway = {}, mock = {} } = {}) {
+  const hello = observations.hello;
+  const clientIdentity = observations.clientIdentity;
+  const scopes = normalizeScopeList(hello?.authScopes);
+  const expectedScopes = ['operator.read', 'operator.write'];
+  const exactAuthority = hello?.authRole === 'operator'
+    && scopes !== null
+    && scopes.length === expectedScopes.length
+    && expectedScopes.every((scope) => scopes.includes(scope));
+  const acceptance = {
+    challengeEvidence: hello?.challengeObserved === true,
+    authenticatedProtocolV4Hello: hello?.protocol === 4 && observations.authentication?.sdkHelloObserved === true,
+    actualBoundAddressVerified: gateway.boundAddress?.loopbackOnlyVerified === true,
+    exactAuthorizedIdentityRoleAndScopes: clientIdentity?.clientName === 'gateway-client'
+      && clientIdentity?.mode === 'cli'
+      && clientIdentity?.hasDeviceIdentity === true
+      && exactAuthority,
+    typedHealthReadiness: observations.readiness?.typedContract === true
+      && observations.authentication?.readinessObserved === true,
+    verifiedConnectionGeneration: observations.readiness?.sameConnection === true
+      && observations.authentication?.readinessGeneration !== null,
+    startupDeadlineCompliant: observations.startupWithinBudget === true,
+    zeroMockProviderRequests: mock.requestCount === 0,
+    ownedProcessCleanup: (gateway.childExit?.exitCode !== null || gateway.childExit?.signal !== null)
+      && gateway.ownedDescendantCleanup === true,
+    listenerCleanup: gateway.listenerClosed === true,
+    mockProviderCleanup: mock.closed === true,
+    noObservedUnauthorizedEffects: observations.unauthorizedEffectsObserved === false,
+  };
+  acceptance.complete = Object.values(acceptance).every(Boolean);
+  return acceptance;
 }
 
 function sanitizedAuthSnapshot(snapshot) {
@@ -488,9 +591,20 @@ async function main() {
   };
   let clients = [];
   let cleanupStartedAt = null;
+  let ownedProcessPids = [];
+  let ownedProcessTreeCaptured = false;
   try {
     result.observations.startupBudgetMs = timeouts.startupMs;
     result.observations.tcpReadyMs = await waitForTcp(gatewayPort, remainingBudgetMs(startedAt, timeouts.startupMs));
+    result.gateway.boundAddress = await inspectGatewayBoundAddress(gateway.child.pid, gatewayPort);
+    const processTree = await captureProcessTree(gateway.child.pid);
+    ownedProcessPids = processTree.pids;
+    ownedProcessTreeCaptured = processTree.captured;
+    result.gateway.ownedProcessTree = {
+      captured: ownedProcessTreeCaptured,
+      processCount: ownedProcessPids.length,
+    };
+    if (!ownedProcessTreeCaptured) throw new Error('owned Gateway process tree could not be captured');
     const identity = createDeviceIdentity();
     const auth = createAuthenticationStateMachine({
       deviceId: identity.deviceId,
@@ -597,7 +711,14 @@ async function main() {
       challengeObserved: helloEvents.some((event) => event.event === 'connect.challenge'),
       policy: hello.policy ? { maxPayload: hello.policy.maxPayload, tickIntervalMs: hello.policy.tickIntervalMs } : null,
     };
-    result.observations.clientMetadata = client.getConnectionMetadata();
+    const clientMetadata = client.getConnectionMetadata();
+    result.observations.clientMetadata = clientMetadata;
+    result.observations.clientIdentity = {
+      clientName: clientMetadata.clientName,
+      mode: clientMetadata.mode,
+      hasDeviceIdentity: clientMetadata.hasDeviceIdentity,
+      deviceId: '<synthetic-device-id>',
+    };
 
     const healthGeneration = activeGeneration;
     const timingStart = requestTimings.length;
@@ -630,76 +751,6 @@ async function main() {
     result.observations.startupElapsedMs = result.observations.readinessElapsedMs;
     result.observations.startupWithinBudget = result.observations.startupElapsedMs <= timeouts.startupMs;
     result.observations.readyForAcceptance = true;
-    return;
-
-    // Checkpoint B X01-05–09 execution remains intentionally unreachable in
-    // the owner-operated launcher. It is retained for later released scope.
-    const agents = await withDeadline(client.request('agents.list', {}), timeouts.rpcMs, 'agents.list RPC');
-    const sessions = await withDeadline(client.request('sessions.list', { limit: 20 }), timeouts.rpcMs, 'sessions.list RPC');
-    const models = await withDeadline(client.request('models.list', {}), timeouts.rpcMs, 'models.list RPC');
-    const malformed = await client.request('sessions.list', { limit: 0 }).then(() => ({ accepted: true })).catch((error) => ({ accepted: false, error: sanitize(error.message) }));
-    const unauthorized = await client.request('config.patch', { raw: '{}' }).then(() => ({ accepted: true })).catch((error) => ({ accepted: false, error: sanitize(error.message) }));
-    result.observations.rpc = {
-      health: Boolean(health),
-      agentsList: Array.isArray(agents?.agents),
-      sessionsList: Array.isArray(sessions?.sessions),
-      modelsList: Array.isArray(models?.models),
-      malformed,
-      unauthorizedAdminMutation: unauthorized,
-    };
-
-    const sessionKey = `agent:main:exp01-${createHash('sha256').update(marker).digest('hex').slice(0, 10)}`;
-    const created = await withDeadline(client.request('sessions.create', { key: sessionKey, idempotencyKey: `create-${marker}` }), timeouts.rpcMs, 'sessions.create RPC');
-    const effectiveSessionKey = created?.sessionKey ?? created?.key ?? sessionKey;
-    const idempotencyKey = `send-${marker}`;
-    const send = await withDeadline(client.request('chat.send', {
-      sessionKey: effectiveSessionKey,
-      message: `Return the deterministic marker ${marker}`,
-      idempotencyKey,
-      timeoutMs: 60_000,
-    }), timeouts.rpcMs, 'chat.send acknowledgement');
-    await withDeadline(mock.requestBarrier, timeouts.runMs, 'mock provider dispatch');
-    const history = await withDeadline(client.request('chat.history', { sessionKey: effectiveSessionKey, limit: 100 }), timeouts.rpcMs, 'chat.history RPC');
-    const duplicate = await withDeadline(client.request('chat.send', {
-      sessionKey: effectiveSessionKey,
-      message: `Return the deterministic marker ${marker}`,
-      idempotencyKey,
-      timeoutMs: 60_000,
-    }), timeouts.rpcMs, 'duplicate chat.send acknowledgement');
-    result.observations.agent = {
-      sessionKey: '<synthetic-session-key>',
-      create: { accepted: Boolean(created) },
-      send: { accepted: Boolean(send), runId: send?.runId ? '<run-id>' : null, status: send?.status },
-      providerRequestsAfterDispatch: mock.requestCount,
-      historyHasMarker: JSON.stringify(history).includes(marker),
-      duplicateDidNotIncreaseProviderCount: mock.requestCount === 1,
-      duplicate: { status: duplicate?.status, runId: duplicate?.runId ? '<run-id>' : null },
-    };
-
-    const restartIdentity = identity;
-    await client.stopAndWait({ timeoutMs: timeouts.shutdownMs });
-    const firstGeneration = hello.server?.connId ?? null;
-    let reconnectClient;
-    const client2Hello = new Promise((resolve, reject) => {
-      reconnectClient = makeClient({
-        port: gatewayPort,
-        identity: restartIdentity,
-        onHello: resolve,
-        onClose: (_code, _reason, info) => { if (info?.connectError) reject(info.connectError); },
-      });
-      clients.push(reconnectClient);
-      reconnectClient.start();
-    });
-    const reconnectHello = await withDeadline(client2Hello, timeouts.startupMs, 'reconnect hello');
-    const historyAfterReconnect = await withDeadline(reconnectClient.request('chat.history', { sessionKey: effectiveSessionKey, limit: 100 }), timeouts.rpcMs, 'history after reconnect');
-    result.observations.reconnect = {
-      firstGeneration: firstGeneration ? '<connection-id>' : null,
-      secondGeneration: reconnectHello.server?.connId ? '<connection-id>' : null,
-      distinct: Boolean(firstGeneration && reconnectHello.server?.connId && firstGeneration !== reconnectHello.server.connId),
-      historyAfterReconnect: JSON.stringify(historyAfterReconnect).includes(marker),
-      providerRequestCount: mock.requestCount,
-    };
-    result.observations.unreleasedScopeReached = true;
   } catch (error) {
     result.observations.startupElapsedMs ??= Date.now() - startedAt;
     result.observations.startupWithinBudget = result.observations.startupElapsedMs <= timeouts.startupMs;
@@ -714,6 +765,8 @@ async function main() {
     }
     result.gateway.childExit = await stopChild(gateway.child);
     result.gateway.listenerClosed = await waitForTcpClosed(gatewayPort);
+    const descendantPids = ownedProcessPids.filter((pid) => pid !== gateway.child.pid);
+    result.gateway.ownedDescendantCleanup = ownedProcessTreeCaptured && allProcessesExited(descendantPids);
     result.observations.cleanupElapsedMs = Date.now() - cleanupStartedAt;
     result.gateway.durationMs = Date.now() - startedAt;
     result.observations.totalExecutionElapsedMs = result.gateway.durationMs;
@@ -723,26 +776,18 @@ async function main() {
       result.errors.push(sanitize(`mock cleanup: ${error?.message ?? error}`));
     }
     result.mock = { requestCount: mock.requestCount, requests: mock.requests, closed: mockClosed };
-    const hello = result.observations.hello;
-    const scopes = normalizeScopeList(hello?.authScopes);
-    const expectedScopes = ['operator.read', 'operator.write'];
-    const exactAuthority = hello?.authRole === 'operator'
-      && scopes !== null
-      && scopes.length === expectedScopes.length
-      && expectedScopes.every((scope) => scopes.includes(scope));
-    const acceptance = {
-      authenticatedProtocolV4Hello: hello?.protocol === 4 && result.observations.authentication?.sdkHelloObserved === true,
-      exactAuthorizedEffectiveRoleAndScopes: exactAuthority,
-      typedHealthReadiness: result.observations.readiness?.typedContract === true && result.observations.authentication?.readinessObserved === true,
-      verifiedConnectionGeneration: result.observations.readiness?.sameConnection === true && result.observations.authentication?.readinessGeneration !== null,
-      startupDeadlineCompliant: result.observations.startupWithinBudget === true,
-      zeroMockProviderRequests: result.mock.requestCount === 0,
-      ownedProcessCleanup: result.gateway.childExit?.exitCode !== null || result.gateway.childExit?.signal !== null,
-      listenerCleanup: result.gateway.listenerClosed === true,
-      mockProviderCleanup: result.mock.closed === true,
-      noObservedUnauthorizedEffects: result.mock.requestCount === 0,
+    const unauthorizedEffectControls = {
+      boundAddress: result.gateway.boundAddress?.loopbackOnlyVerified === true,
+      listenerClosed: result.gateway.listenerClosed === true,
+      ownedDescendantsExited: result.gateway.ownedDescendantCleanup === true,
+      mockProviderClosed: result.mock.closed === true,
+      mockProviderRequestCountZero: result.mock.requestCount === 0,
     };
-    acceptance.complete = Object.values(acceptance).every(Boolean);
+    result.observations.unauthorizedEffectsObserved = Object.values(unauthorizedEffectControls).every(Boolean)
+      ? false
+      : null;
+    result.observations.unauthorizedEffectControls = unauthorizedEffectControls;
+    const acceptance = evaluateX0104Acceptance(result);
     result.observations.x0104Acceptance = acceptance;
     result.disposition = {
       'X01-04': acceptance.complete ? 'PASS' : 'BLOCKED',
@@ -753,12 +798,14 @@ async function main() {
       'X01-09': 'NOT_RUN',
       'X01-10-17': 'NOT_RUN',
     };
-    result.status = acceptance.complete ? 'PASS' : 'FAIL';
+    result.status = acceptance.complete ? 'PASS' : 'BLOCKED';
+    result.exitCode = acceptance.complete ? 0 : 78;
     await fs.writeFile(path.join(evidenceDir, 'runtime-result.json'), `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600 });
   }
   if (result.status !== 'PASS') {
     throw new Error(`Checkpoint B runtime harness failed; see ${path.join(evidenceDir, 'runtime-result.json')}`);
   }
+  return result;
 }
 
 function isDirectExecution() {
@@ -815,7 +862,8 @@ async function verifyExplicitLauncherContext() {
 if (isDirectExecution()) {
   try {
     await verifyExplicitLauncherContext();
-    await main();
+    const result = await main();
+    process.exitCode = result.exitCode;
   } catch (error) {
     console.error(`Checkpoint B launch refused or failed: ${sanitize(error?.stack ?? error?.message ?? error)}`);
     process.exitCode = 78;

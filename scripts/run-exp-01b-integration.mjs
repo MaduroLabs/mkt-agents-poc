@@ -145,9 +145,32 @@ function verifyOwnerToolchainAndWorkspace() {
 function verifyReviewedProfile(profilePath) {
   const canonical = realpathSync(profilePath);
   if (canonical !== realpathSync(profileTemplatePath)) throw new Error('refusing integration launch: only the reviewed profile template is allowed');
-  const actualDigest = createHash('sha256').update(readFileSync(canonical)).digest('hex');
+  const profileSource = readFileSync(canonical, 'utf8');
+  const boundaryReview = reviewProfileBoundary(profileSource);
+  if (!boundaryReview.qualified) {
+    throw new Error(`refusing integration launch: reviewed macOS profile is not a qualified fail-closed boundary (${boundaryReview.findings.join('; ')}); dedicated isolated execution environment required`);
+  }
+  const actualDigest = createHash('sha256').update(profileSource).digest('hex');
   if (actualDigest !== profileDigest) throw new Error('refusing integration launch: reviewed profile digest mismatch');
   return { canonical, digest: actualDigest };
+}
+
+export function reviewProfileBoundary(profileSource) {
+  const findings = [];
+  const hasAllowDefault = /\(allow\s+default\)/u.test(profileSource);
+  const hasDefaultInboundDeny = /\(deny\s+network-inbound\)/u.test(profileSource);
+  const hasDefaultBindDeny = /\(deny\s+network-bind\)/u.test(profileSource);
+  const hasDefaultFilesystemDeny = /\(deny\s+file-(?:read|write)\*/u.test(profileSource);
+  if (hasAllowDefault) findings.push('allow-default grants unspecified resources');
+  if (!hasDefaultInboundDeny) findings.push('no default network-inbound denial');
+  if (!hasDefaultBindDeny) findings.push('no default network-bind denial');
+  if (!hasDefaultFilesystemDeny || hasAllowDefault) findings.push('filesystem access is not fail-closed');
+  return {
+    qualified: findings.length === 0,
+    findings,
+    loopbackRulesPresent: /\(allow\s+network-(?:outbound|inbound|bind)[\s\S]*?localhost/u.test(profileSource),
+    privateIpcRulesPresent: /\(allow\s+network-(?:bind|outbound)[\s\S]*?unix-socket/u.test(profileSource),
+  };
 }
 
 function sandboxArguments(options, command) {
@@ -196,6 +219,7 @@ async function stopFixture(child) {
 async function startFixture(options) {
   const host = findNonLoopbackIPv4();
   if (!host) throw new Error('no non-loopback IPv4 interface is available for the controlled positive endpoint');
+  throw new Error('refusing to create a non-loopback fixture on a host interface; dedicated isolated execution environment is required');
   const readyPath = path.join(options.ipcRoot, 'non-loopback-fixture.json');
   const child = spawn(nodePath, [fixtureServerPath, '--address', host, '--ready', readyPath], {
     cwd: repoRoot,

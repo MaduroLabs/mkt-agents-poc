@@ -1,7 +1,10 @@
 (version 1)
 
-; Reviewed EXP-01B profile template. The launcher supplies all parameters with
-; sandbox-exec -D and uses this exact file for both probes and the runtime.
+; Candidate EXP-01B profile retained for historical analysis only. It is not a
+; qualified fail-closed execution boundary: allow-default leaves unspecified
+; resources permitted, and the explicit rules below do not establish default
+; inbound/bind or filesystem confinement. The launcher must reject this file.
+; A dedicated isolated execution environment is required before Gateway launch.
 (allow default)
 (deny network-outbound)
 (allow network-outbound (remote ip "localhost:*"))

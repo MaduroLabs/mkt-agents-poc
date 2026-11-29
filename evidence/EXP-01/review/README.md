@@ -1,10 +1,15 @@
 # EXP-01B reviewed evidence
 
-This directory contains only the sanitized, tracked review record for PR #2's
-profile-template correction. It contains no credentials, device keys, raw
-runtime state, machine-specific home paths or unreviewed probe output.
+This directory contains only sanitized, tracked review records for PR #2's
+corrections. It contains no credentials, device keys, raw runtime state,
+machine-specific home paths or unreviewed probe output.
 
 The historical execution records remain separate under their original ignored
-run directories. The profile template is parameterized; the Owner launcher
-supplies the fresh canonical temporary root and derives the effective profile
-binding for each attempt.
+run directories; `historical-execution-review.json` records only their reviewed
+sanitized observations. The candidate profile is parameterized but is not a
+qualified fail-closed boundary because it contains `(allow default)`. The
+Owner launcher refuses it before any probe or Gateway startup and requires a
+separately approved dedicated isolated execution environment.
+
+`correction-verification.json` records the approved Node 24 deterministic
+verification and confirms that no Gateway or integration execution occurred.

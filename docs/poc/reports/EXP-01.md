@@ -366,3 +366,30 @@ scripts/run-exp-01b-integration.mjs
 ```
 
 The launcher derives a fresh short `0700` root below canonical `/private/tmp`, verifies the profile digest and complete socket pathname, starts the controlled non-loopback fixture, runs the nested sandboxed probes, and refuses Gateway startup on any incomplete or mismatched proof. Expected sanitized runtime evidence, if the Owner executes the command, is `evidence/EXP-01/owner-x01-04/runtime-result.json`; no such new runtime evidence is claimed in this review. X01-05–17 remain `NOT_RUN`, and the Hard Budget Validation Gate remains `OPEN`.
+
+## PR #2 targeted coordinator re-review corrections — RV-EXP01-06–09
+
+This is a separate static correction record for reviewed HEAD `2c4ce1a5c19ad146c22aaac00b11f003b3cfe968`. It preserves RV-EXP01-01–03 and all prior execution records. No Gateway, provider, integration launcher or model execution was performed for this correction.
+
+| Finding | Resolution status | Scope and evidence |
+| --- | --- | --- |
+| RV-EXP01-06 false-success exit code | `RESOLVED IN CODE` | The runtime no longer returns from the acceptance path before the final post-cleanup check. Evidence records `PASS`/exit `0` only after complete acceptance and cleanup; failed acceptance records `BLOCKED`/exit `78`. X01-05–17 remain unreachable and `NOT_RUN`. Regression coverage is in `test/exp-01-harness-safety.test.mjs`. |
+| RV-EXP01-07 isolation boundary | `BLOCKED; FAIL-CLOSED` | `sandbox-exec(1)`, `sandbox(7)` and `sandbox_init(3)` semantics were reviewed. The tracked candidate still contains `(allow default)`, lacks default inbound/bind denial and does not provide fail-closed filesystem confinement. The launcher rejects it before probe or Gateway startup. The non-loopback fixture now refuses host-interface binds. A dedicated isolated execution environment is required; no speculative profile expansion was made. |
+| RV-EXP01-08 complete X01-04 acceptance | `RESOLVED IN CODE; RUNTIME BLOCKED` | Acceptance now independently requires challenge evidence, protocol-v4 SDK hello, actual loopback-only bound-address verification, exact public client identity plus effective role/scopes, typed same-generation health, deadline compliance, zero mock requests, owned process-tree cleanup, listener closure, mock cleanup and an independently derived no-observed-unauthorized-effects result. Incomplete or ambiguous observations cannot produce `PASS`. |
+| RV-EXP01-09 evidence completeness | `RESOLVED IN REVIEW RECORD` | [`historical-execution-review.json`](../../../evidence/EXP-01/review/historical-execution-review.json) records sanitized prior observations and limitations without changing them. Raw state, credentials, device keys and unreviewed evidence remain ignored. The revised [`profile-template-review.json`](../../../evidence/EXP-01/review/profile-template-review.json) records the blocked boundary review. |
+
+### Boundary disposition
+
+The candidate profile's explicit loopback and private-IPC rules are retained as historical implementation material, but they are not treated as a comprehensive security boundary. The launcher now stops at profile review with a nonzero refusal before allocating the fixture or starting the nested probe. This is intentionally a `BLOCKED` result, not an isolation `PASS`; the current scope does not authorize Docker, a VM, privilege escalation or host-security changes.
+
+The corrected candidate template SHA-256 is `f69678a663e6f61e59782cffe08ccab9e8400f391ced5b7f66b54e990a1e4e04`; the earlier `47cb97a...` value remains only as historical evidence for the prior review record.
+
+The historical non-loopback positive-control design was also corrected fail-closed: no PoC-owned listener is created on a host interface. The existing probe contract therefore cannot be satisfied by this launcher until a separately approved isolated environment provides a safe controlled endpoint.
+
+### Verification for RV-EXP01-06–09
+
+- `pnpm test`: `31/31 PASS` under `/Users/maduro/.nvm/versions/node/v24.22.3/bin/node` (`v24.22.3`, ARM64); `pnpm check:knowledge`: `PASS`; `git diff --check`: `PASS`. Sanitized verification is [`correction-verification.json`](../../../evidence/EXP-01/review/correction-verification.json).
+- `git diff --check` is required to pass.
+- No dependency, package version, lockfile, immutable knowledge source or approved P0 source was changed.
+- Gateway, integration launcher, provider, model inference and external network execution were not performed.
+- X01-04 remains `BLOCKED`; X01-05–17 remain `NOT_RUN`; the Hard Budget Validation Gate remains `OPEN`.

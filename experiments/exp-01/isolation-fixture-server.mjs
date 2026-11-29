@@ -9,6 +9,9 @@ const readyPath = args[args.indexOf('--ready') + 1];
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   if (!address || !readyPath) throw new Error('fixture server requires --address and --ready');
+  if (!address.startsWith('127.') && address !== '::1' && address !== '[::1]') {
+    throw new Error('refusing controlled fixture bind on a non-loopback interface; dedicated isolated execution environment is required');
+  }
   const server = net.createServer((socket) => {
     socket.end('fixture\n');
   });
@@ -30,6 +33,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     socket.once('error', () => finish(false));
     socket.setTimeout(1000, () => finish(false));
   });
-  if (!positiveControl) throw new Error('unconfined non-loopback fixture positive control failed');
+  if (!positiveControl) throw new Error('controlled loopback fixture positive control failed');
   await fs.writeFile(readyPath, `${JSON.stringify({ address, port: bound.port, positiveControl })}\n`, { mode: 0o600 });
 }
