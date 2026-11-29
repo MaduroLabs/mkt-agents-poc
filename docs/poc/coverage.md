@@ -109,9 +109,9 @@ Package `gitHead` was absent from all three npm metadata responses. Tarball inte
 
 | Case | Status | Observed scope / evidence |
 | --- | --- | --- |
-| Isolation preflight | `PASS` for network controls; runtime boundary incomplete | `/usr/bin/sandbox-exec` allowed loopback and denied TEST-NET with `EPERM` in a descendant probe; [`isolation-probe.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-b/isolation-probe.json) |
-| Lifecycle completion | `PASS` within the sandboxed package-preparation scope | OpenClaw pending marker cleared once; [`lifecycle-completion.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-b/lifecycle-completion.json) |
-| X01-04 | `BLOCKED` | Gateway listener opened, but required OpenClaw worker Unix IPC and config notifications returned `EPERM`; no readiness or authenticated hello; [`runtime-attempt-2.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-b/runtime-attempt-2.json) |
+| Isolation preflight | `PASS` for network controls; runtime boundary incomplete | `/usr/bin/sandbox-exec` allowed loopback and denied TEST-NET with `EPERM` in a descendant probe; [`isolation-probe.json`](../../evidence/EXP-01/retry-x01-b/isolation-probe.json) |
+| Lifecycle completion | `PASS` within the sandboxed package-preparation scope | OpenClaw pending marker cleared once; [`lifecycle-completion.json`](../../evidence/EXP-01/retry-x01-b/lifecycle-completion.json) |
+| X01-04 | `BLOCKED` | Gateway listener opened, but required OpenClaw worker Unix IPC and config notifications returned `EPERM`; no readiness or authenticated hello; [`runtime-attempt-2.json`](../../evidence/EXP-01/retry-x01-b/runtime-attempt-2.json) |
 | X01-05–09 | `NOT_RUN` | No authenticated connection or accepted agent run existed after the X01-04 boundary failure |
 | X01-10–17 | `NOT_RUN` | Not released; no progression beyond Checkpoint B |
 
@@ -153,7 +153,7 @@ The required process-isolation preflight was attempted once in the actual launch
 | Scope | Status | Evidence / limitation |
 | --- | --- | --- |
 | Authentication harness correction | `PASS` | `experiments/exp-01/auth-state-machine.mjs`; public SDK and protocol contracts only |
-| Same-context isolation preflight | `BLOCKED` | [`preflight-attempt.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01d/preflight-attempt.json); outer execution boundary prevented probe application |
+| Same-context isolation preflight | `BLOCKED` | [`preflight-attempt.json`](../../evidence/EXP-01/retry-x01d/preflight-attempt.json); outer execution boundary prevented probe application |
 | X01-04 | `BLOCKED` | No Gateway launch, authenticated hello or readiness measurement in this execution |
 | X01-05–09 | `NOT_RUN` | X01-04 prerequisite not satisfied |
 | X01-10–17 | `NOT_RUN` | Not authorized |
@@ -172,3 +172,15 @@ PATH=/Users/maduro/.nvm/versions/node/v24.22.3/bin:/usr/bin:/bin EXP01B_AUTHORIZ
 ```
 
 This preparation has no runtime result. The next owner execution is expected to emit sanitized evidence under `evidence/EXP-01/owner-x01-04/`; X01-05–17 remain `NOT_RUN` regardless of X01-04 outcome.
+
+## PR #2 review-correction disposition
+
+| Finding | Status | Coverage anchor |
+| --- | --- | --- |
+| RV-EXP01-01 | `RESOLVED IN CODE` | `isolation-contracts.mjs` explicit-denial classifier and fixture-positive-control regressions |
+| RV-EXP01-02 | `RESOLVED IN CODE` | Attempt/root/profile-digest binding and complete-proof regression cases |
+| RV-EXP01-03 | `RESOLVED IN CODE` | SDK close/request-timing generation binding and connection-closure regressions |
+| RV-EXP01-04 | `RESOLVED IN CODE; RUNTIME PENDING` | Acceptance is finalized only after cleanup, deadline, typed health and zero-provider-request assertions |
+| RV-EXP01-05 | `RESOLVED IN CODE` | [`loopback-local-ipc.sb.template`](../../experiments/exp-01/loopback-local-ipc.sb.template) and [`profile-template-review.json`](../../evidence/EXP-01/review/profile-template-review.json) |
+
+The deterministic correction suite passed `27/27` under Node `v24.22.3`; knowledge/P0 integrity and whitespace checks passed. No Gateway or integration execution occurred. X01-04 remains `BLOCKED` pending Owner execution, and X01-05–17 remain `NOT_RUN`.

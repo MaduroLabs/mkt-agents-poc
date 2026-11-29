@@ -68,7 +68,7 @@ Resource observations after the single install: `node_modules` 681 MiB, isolated
 
 ## X01-03 — Installed public SDK imports
 
-Minimal reproducible test: [`test/exp-01-public-imports.test.mjs`](/Users/maduro/Developer/mkt-agents-poc/test/exp-01-public-imports.test.mjs). It imports only public package exports and asserts actual exported symbols and Gateway Protocol v4 schema structure.
+Minimal reproducible test: [`test/exp-01-public-imports.test.mjs`](../../../test/exp-01-public-imports.test.mjs). It imports only public package exports and asserts actual exported symbols and Gateway Protocol v4 schema structure.
 
 | Public entry | Result | Observable check |
 | --- | --- | --- |
@@ -99,17 +99,17 @@ Remaining limitations: package-to-commit provenance is unverified because `gitHe
 
 ### Isolation preflight
 
-The required process-level boundary was implemented with the macOS `/usr/bin/sandbox-exec` mechanism and the ignored profile [`loopback-only.sb`](/Users/maduro/Developer/mkt-agents-poc/.poc-local/retry-x01-b/loopback-only.sb). The profile denies network outbound by default and allows only localhost outbound, inbound and bind operations. A synthetic unconfined Node listener was reachable from a sandboxed parent and child process; a TCP probe to TEST-NET `192.0.2.1:80` failed immediately with `EPERM`. No credentials, provider or private data were used. See [`isolation-probe.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-b/isolation-probe.json).
+The required process-level boundary was implemented with the macOS `/usr/bin/sandbox-exec` mechanism and the ignored profile `.poc-local/retry-x01-b/loopback-only.sb`. The profile denies network outbound by default and allows only localhost outbound, inbound and bind operations. A synthetic unconfined Node listener was reachable from a sandboxed parent and child process; a TCP probe to TEST-NET `192.0.2.1:80` failed immediately with `EPERM`. No credentials, provider or private data were used. See [`isolation-probe.json`](../../../evidence/EXP-01/retry-x01-b/isolation-probe.json).
 
-The public SDK import test also passed under this profile with no Gateway or provider started; see [`import-network-safety.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-b/import-network-safety.json).
+The public SDK import test also passed under this profile with no Gateway or provider started; see [`import-network-safety.json`](../../../evidence/EXP-01/retry-x01-b/import-network-safety.json).
 
-The reviewed OpenClaw lifecycle completion ran once through the installed CLI `--help` path under the same profile. The pending lifecycle marker was removed, and no non-loopback network operation was observed. See [`lifecycle-completion.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-b/lifecycle-completion.json).
+The reviewed OpenClaw lifecycle completion ran once through the installed CLI `--help` path under the same profile. The pending lifecycle marker was removed, and no non-loopback network operation was observed. See [`lifecycle-completion.json`](../../../evidence/EXP-01/retry-x01-b/lifecycle-completion.json).
 
 ### Runtime boundary failure
 
-The prior harness, now corrected at [`experiments/exp-01/checkpoint-b-runtime.mjs`](/Users/maduro/Developer/mkt-agents-poc/experiments/exp-01/checkpoint-b-runtime.mjs), used the installed public `GatewayClient`, a synthetic Ed25519 identity, an isolated HOME/state/config/workspace, a loopback-only HTTP mock provider, and a physical request cap of 10. It launched one owned foreground Gateway with the documented `gateway run`, `--bind loopback`, `--auth token` and `--token` options. The generated config used the documented `models.providers` OpenAI-compatible loopback route with `models.mode: replace` and no fallback provider.
+The prior harness, now corrected at [`experiments/exp-01/checkpoint-b-runtime.mjs`](../../../experiments/exp-01/checkpoint-b-runtime.mjs), used the installed public `GatewayClient`, a synthetic Ed25519 identity, an isolated HOME/state/config/workspace, a loopback-only HTTP mock provider, and a physical request cap of 10. It launched one owned foreground Gateway with the documented `gateway run`, `--bind loopback`, `--auth token` and `--token` options. The generated config used the documented `models.providers` OpenAI-compatible loopback route with `models.mode: replace` and no fallback provider.
 
-The Gateway process opened a loopback listener, but the actual launch context could not complete runtime readiness. OpenClaw's model/plugin workers repeatedly attempted to use a private temporary Unix `resource.sock` and received `EPERM`; the config watcher also reported that directory notifications were unavailable. Therefore no authenticated v4 hello, pairing request, RPC result or mock-provider request was obtained. The owned harness, Gateway and worker descendants were terminated after this first bounded failure. No provider request was observed; the retained evidence does not claim impossible external egress. See [`runtime-attempt-2.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-b/runtime-attempt-2.json). The earlier public-mode parameter rejection is preserved separately in [`runtime-attempt-1.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-b/runtime-attempt-1.json).
+The Gateway process opened a loopback listener, but the actual launch context could not complete runtime readiness. OpenClaw's model/plugin workers repeatedly attempted to use a private temporary Unix `resource.sock` and received `EPERM`; the config watcher also reported that directory notifications were unavailable. Therefore no authenticated v4 hello, pairing request, RPC result or mock-provider request was obtained. The owned harness, Gateway and worker descendants were terminated after this first bounded failure. No provider request was observed; the retained evidence does not claim impossible external egress. See [`runtime-attempt-2.json`](../../../evidence/EXP-01/retry-x01-b/runtime-attempt-2.json). The earlier public-mode parameter rejection is preserved separately in [`runtime-attempt-1.json`](../../../evidence/EXP-01/retry-x01-b/runtime-attempt-1.json).
 
 The missing prerequisite is an enforced process-level boundary that continues to deny non-loopback network while permitting the pinned OpenClaw runtime's required private Unix IPC and filesystem notification primitives. No profile relaxation, administrator privilege, system firewall change, Docker/VM, foreign installation or second Gateway retry was attempted. Minimal options for Coordinator review are: approve a separately reviewed equivalent isolation mechanism with those narrowly required local primitives, or approve a revised macOS sandbox profile after its exact rules and positive/negative probes are independently reviewed.
 
@@ -131,7 +131,7 @@ The Checkpoint A commit remains the only commit created. All Checkpoint B harnes
 
 ### Harness correction
 
-The prior executable was moved from `test/exp-01-checkpoint-b-runtime.mjs` to [`experiments/exp-01/checkpoint-b-runtime.mjs`](/Users/maduro/Developer/mkt-agents-poc/experiments/exp-01/checkpoint-b-runtime.mjs). The `pnpm test` script now enumerates the three deterministic unit-test files explicitly. The runtime executable has no top-level Gateway/provider side effects when imported, and direct execution requires explicit authorization, the integration-launcher context, and a same-context isolation proof. [`scripts/run-exp-01b-integration.mjs`](/Users/maduro/Developer/mkt-agents-poc/scripts/run-exp-01b-integration.mjs) is the separate launcher and refuses execution without authorization or a passing proof.
+The prior executable was moved from `test/exp-01-checkpoint-b-runtime.mjs` to [`experiments/exp-01/checkpoint-b-runtime.mjs`](../../../experiments/exp-01/checkpoint-b-runtime.mjs). The `pnpm test` script now enumerates the three deterministic unit-test files explicitly. The runtime executable has no top-level Gateway/provider side effects when imported, and direct execution requires explicit authorization, the integration-launcher context, and a same-context isolation proof. [`scripts/run-exp-01b-integration.mjs`](../../../scripts/run-exp-01b-integration.mjs) is the separate launcher and refuses execution without authorization or a passing proof.
 
 The post-correction deterministic suite passed 7/7, including regression checks that default test execution does not start Gateway, runtime workers or provider requests. The previous accidental node:test discovery is recorded as a safety deviation: its retained evidence shows that an owned Gateway listener opened, authenticated hello did not complete, no mock-provider request was observed, and owned processes were terminated. The evidence does not claim impossible egress or retrospective absence of sensitive access.
 
@@ -147,9 +147,9 @@ One bounded recovery attempt used the internal workspace, Node `v24.22.3` ARM64,
 
 | Case | Status | Observed scope / evidence |
 | --- | --- | --- |
-| Harness correction | `PASS` | Explicit test discovery, import inertness, authorization guard and launcher refusal tests; [`harness-correction.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01b/harness-correction.json) |
-| Isolation qualification | `BLOCKED` | Standalone primitive probes passed, but the actual OpenClaw broker socket fell back outside the permitted root; [`isolation-probe.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01b/isolation-probe.json), [`recovery-result.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01b/recovery-result.json) |
-| X01-04 | `BLOCKED` | Listener opened; broker IPC returned `EPERM`; no readiness, health response or authenticated hello; [`runtime-result.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-b/runtime-result.json) |
+| Harness correction | `PASS` | Explicit test discovery, import inertness, authorization guard and launcher refusal tests; [`harness-correction.json`](../../../evidence/EXP-01/retry-x01b/harness-correction.json) |
+| Isolation qualification | `BLOCKED` | Standalone primitive probes passed, but the actual OpenClaw broker socket fell back outside the permitted root; [`isolation-probe.json`](../../../evidence/EXP-01/retry-x01b/isolation-probe.json), [`recovery-result.json`](../../../evidence/EXP-01/retry-x01b/recovery-result.json) |
+| X01-04 | `BLOCKED` | Listener opened; broker IPC returned `EPERM`; no readiness, health response or authenticated hello; [`runtime-result.json`](../../../evidence/EXP-01/retry-x01-b/runtime-result.json) |
 | X01-05 | `NOT_RUN` | No authenticated connection or native pairing completion |
 | X01-06 | `NOT_RUN` | No authenticated RPC session |
 | X01-07 | `NOT_RUN` | No agent execution, stream/history proof or mock-provider dispatch |
@@ -197,10 +197,10 @@ The single authorized Gateway retry used the corrected root and reached a loopba
 
 | Case | Status | Observed scope / evidence |
 | --- | --- | --- |
-| Socket-path correction | `PASS` | 118-byte prior path corrected to 79 bytes; fallback not required; [`socket-path-correction.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01c/socket-path-correction.json) |
+| Socket-path correction | `PASS` | 118-byte prior path corrected to 79 bytes; fallback not required; [`socket-path-correction.json`](../../../evidence/EXP-01/retry-x01c/socket-path-correction.json) |
 | Isolation preflight | `PASS` | Required local primitives passed and non-loopback remained denied before Gateway startup |
-| Startup deadline regression | `PASS` | 9/9 deterministic tests; absolute 120-second budget retained; [`deadline-verification.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01c/deadline-verification.json) |
-| X01-04 | `BLOCKED` | Listener opened and broker path was valid, but authenticated SDK hello/readiness was not recorded because silent pairing did not produce a pending request; [`runtime-attempt.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01c/runtime-attempt.json) |
+| Startup deadline regression | `PASS` | 9/9 deterministic tests; absolute 120-second budget retained; [`deadline-verification.json`](../../../evidence/EXP-01/retry-x01c/deadline-verification.json) |
+| X01-04 | `BLOCKED` | Listener opened and broker path was valid, but authenticated SDK hello/readiness was not recorded because silent pairing did not produce a pending request; [`runtime-attempt.json`](../../../evidence/EXP-01/retry-x01c/runtime-attempt.json) |
 | X01-05–09 | `NOT_RUN` | No recorded authenticated hello/run was available to release the downstream cases |
 | X01-10–17 | `NOT_RUN` | Outside this authorization |
 
@@ -253,10 +253,10 @@ At the end of that prior attempt, HEAD remained `b81b31c4fdafea1b83d1033e94ee5b9
 
 Selected sanitized evidence:
 
-- [`execution-manifest.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-a/execution-manifest.json)
-- [`package-integrity.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-a/package-integrity.json)
-- [`import-results.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-a/import-results.json)
-- [`lifecycle-review.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-a/lifecycle-review.json)
+- [`execution-manifest.json`](../../../evidence/EXP-01/retry-x01-a/execution-manifest.json)
+- [`package-integrity.json`](../../../evidence/EXP-01/retry-x01-a/package-integrity.json)
+- [`import-results.json`](../../../evidence/EXP-01/retry-x01-a/import-results.json)
+- [`lifecycle-review.json`](../../../evidence/EXP-01/retry-x01-a/lifecycle-review.json)
 
 Raw package/cache/install state remains ignored under `.poc-local/retry-x01-a/`; raw runtime state and synthetic credentials remain ignored under `.poc-local/retry-x01-b/`. No raw logs, device keys, real credentials or user profiles were captured in the report. Checkpoint A is finalized in the authorized local commit; Checkpoint B changes and evidence remain uncommitted pending review. No push, PR, merge or Checkpoint C/D action was performed.
 
@@ -285,9 +285,9 @@ The one authorized retry stopped before Gateway startup because the required sam
 
 | Case | `retry-x01d` status | Evidence |
 | --- | --- | --- |
-| Authentication state-machine correction | `PASS` | [`auth-correction.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01d/auth-correction.json) |
-| Deterministic authentication regressions | `PASS` | [`test-results.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01d/test-results.json) |
-| Same-context isolation preflight | `BLOCKED` | [`preflight-attempt.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01d/preflight-attempt.json) |
+| Authentication state-machine correction | `PASS` | [`auth-correction.json`](../../../evidence/EXP-01/retry-x01d/auth-correction.json) |
+| Deterministic authentication regressions | `PASS` | [`test-results.json`](../../../evidence/EXP-01/retry-x01d/test-results.json) |
+| Same-context isolation preflight | `BLOCKED` | [`preflight-attempt.json`](../../../evidence/EXP-01/retry-x01d/preflight-attempt.json) |
 | X01-04 | `BLOCKED` | Required precondition failed before Gateway startup |
 | X01-05–09 | `NOT_RUN` | X01-04 was not released |
 | X01-10–17 | `NOT_RUN` | Outside this authorization |
@@ -330,3 +330,39 @@ Isolation proof PASS: loopback=true privateIpc=true fsWatch=true nonLoopbackDeni
 Expected evidence output is sanitized under `evidence/EXP-01/owner-x01-04/`, including `runtime-result.json`; ignored raw state and synthetic credentials remain under `.poc-local/retry-x01-b/`. A failed mandatory probe exits 78 before Gateway startup. A failed X01-04 attempt also exits 78 after owned cleanup and records a blocked runtime result. On success, the owned Gateway receives SIGTERM with a 10-second graceful limit, SIGKILL verification has up to 5 additional seconds, and the private temporary root is removed only after canonical-path revalidation.
 
 Current preparation status: authentication correction `PASS` by 21/21 deterministic tests; Owner-operated isolation/runtime execution `PENDING OWNER REVIEW`. X01-05–17 remain `NOT_RUN`; the Hard Budget Validation Gate remains `OPEN`.
+
+## PR #2 coordinator code-review corrections — RV-EXP01-01–05
+
+This is a separate review-correction record for reviewed HEAD `acbdd0bea500d90cf9b189653e73b790d1432c3a`. It preserves all earlier blocked execution records and does not represent a Gateway or integration execution.
+
+| Finding | Resolution status | Scope and evidence |
+| --- | --- | --- |
+| RV-EXP01-01 isolation false positives | `RESOLVED IN CODE` | Explicit policy denial is limited to `EPERM`/`EACCES`; endpoint and protected-fixture positive controls are required; `ENOENT`, `ECONNREFUSED`, `ENETUNREACH`, `EHOSTUNREACH` and timeout observations fail closed. Regression coverage is in `test/exp-01-harness-safety.test.mjs`. |
+| RV-EXP01-02 same-context proof binding | `RESOLVED IN CODE` | Proof version, attempt ID, canonical temporary root, reviewed profile template digest, complete mandatory probe set and positive controls are bound and checked by both launcher and runtime. |
+| RV-EXP01-03 connection generation binding | `RESOLVED IN CODE` | Public SDK `onClose`, `onRequestTiming`, `onHelloOk`, `request(..., { signal })` and `stopAndWait()` contracts are used. Readiness is rejected on close/replacement, timing-generation mismatch or deadline cancellation; late pairing cannot restart after terminal failure, expiry or cleanup. |
+| RV-EXP01-04 complete X01-04 acceptance | `RESOLVED IN CODE; RUNTIME PENDING` | PASS is assigned only after typed health, exact authority, same-generation timing, startup deadline, zero mock requests, listener/process cleanup and no observed unauthorized effect all succeed. No runtime result exists yet; X01-04 remains `BLOCKED` pending Owner execution. |
+| RV-EXP01-05 reviewable configuration/evidence | `RESOLVED IN CODE` | Tracked parameterized profile [`loopback-local-ipc.sb.template`](../../../experiments/exp-01/loopback-local-ipc.sb.template) and sanitized review record [`profile-template-review.json`](../../../evidence/EXP-01/review/profile-template-review.json) added. Raw `.poc-local/` and unreviewed `evidence/` remain ignored. |
+
+The launcher now runs an unconfined probe coordinator only to establish real positive controls for the synthetic protected fixture and controlled non-loopback endpoint. That coordinator launches the actual descendant probe under `/usr/bin/sandbox-exec` with the reviewed template and exact per-attempt parameters. The Gateway runtime is launched separately under the same profile and binding; environment flags and JSON fields are not accepted as a substitute for the OS boundary.
+
+### Verification for PR #2 corrections
+
+- Node `v24.22.3` ARM64 via the existing pnpm `12.16.1` shim.
+- `pnpm test`: `27/27 PASS`.
+- `pnpm check:knowledge`: `PASS`; approved P0 and all eight knowledge hashes unchanged.
+- `git diff --check`: `PASS`.
+- Dependency versions and lockfile unchanged; immutable knowledge/P0 sources unchanged.
+- Gateway, integration launcher, providers, model inference and Owner runtime were not executed.
+- Reviewed profile template SHA-256: `47cb97a897d40ed332f2027402fc0bd9fbf2959306b89a9d9b00a62c2a2173f8`.
+
+### Exact Owner-operated X01-04 command after PR #2 corrections
+
+```sh
+cd /Users/maduro/Developer/mkt-agents-poc
+PATH=/Users/maduro/.nvm/versions/node/v24.22.3/bin:/usr/bin:/bin \
+EXP01B_AUTHORIZED=1 \
+/Users/maduro/.nvm/versions/node/v24.22.3/bin/node \
+scripts/run-exp-01b-integration.mjs
+```
+
+The launcher derives a fresh short `0700` root below canonical `/private/tmp`, verifies the profile digest and complete socket pathname, starts the controlled non-loopback fixture, runs the nested sandboxed probes, and refuses Gateway startup on any incomplete or mismatched proof. Expected sanitized runtime evidence, if the Owner executes the command, is `evidence/EXP-01/owner-x01-04/runtime-result.json`; no such new runtime evidence is claimed in this review. X01-05–17 remain `NOT_RUN`, and the Hard Budget Validation Gate remains `OPEN`.

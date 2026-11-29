@@ -1,8 +1,21 @@
-import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
-import os from 'node:os';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import os, { networkInterfaces } from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { isCompleteIsolationProof } from '../experiments/exp-01/isolation-contracts.mjs';
 import { brokerSocketPathInfo } from '../experiments/exp-01/socket-path.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -11,23 +24,25 @@ const expectedRepoRoot = path.join(os.homedir(), 'Developer', 'mkt-agents-poc');
 const expectedNodePath = path.join(os.homedir(), '.nvm', 'versions', 'node', 'v24.22.3', 'bin', 'node');
 const sandboxExec = '/usr/bin/sandbox-exec';
 const probePath = path.join(repoRoot, 'experiments', 'exp-01', 'isolation-probe.mjs');
+const fixtureServerPath = path.join(repoRoot, 'experiments', 'exp-01', 'isolation-fixture-server.mjs');
 const runtimePath = path.join(repoRoot, 'experiments', 'exp-01', 'checkpoint-b-runtime.mjs');
+const profileTemplatePath = path.join(repoRoot, 'experiments', 'exp-01', 'loopback-local-ipc.sb.template');
 const runtimeRoot = path.join(repoRoot, '.poc-local', 'retry-x01-b');
-const defaultProfile = path.join(runtimeRoot, 'loopback-local-ipc.sb');
 const defaultProof = path.join(runtimeRoot, 'isolation-proof.json');
 const privateTempParent = '/private/tmp';
+const profileTemplateRelative = path.relative(repoRoot, profileTemplatePath);
+const profileDigest = createHash('sha256').update(readFileSync(profileTemplatePath)).digest('hex');
 
 function parseArgs(argv) {
-  const options = { profile: defaultProfile, proof: defaultProof, root: runtimeRoot };
+  const options = { profile: profileTemplatePath, proof: defaultProof };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--profile') options.profile = path.resolve(argv[++index]);
     else if (arg === '--proof') options.proof = path.resolve(argv[++index]);
-    else if (arg === '--root') options.root = path.resolve(argv[++index]);
     else if (arg === '--probe-only') options.probeOnly = true;
     else if (arg === '--help') {
-      console.log('Usage: EXP01B_AUTHORIZED=1 node scripts/run-exp-01b-integration.mjs [--probe-only] [--profile path] [--proof path] [--root path]');
-      process.exit(0);
+      console.log('Usage: EXP01B_AUTHORIZED=1 node scripts/run-exp-01b-integration.mjs [--probe-only] [--profile reviewed-template] [--proof path]');
+      options.help = true;
     } else throw new Error(`unknown argument: ${arg}`);
   }
   return options;
@@ -52,6 +67,15 @@ function sanitizedEnv(extra = {}) {
     OPENCLAW_SKIP_CHANNELS: '1',
     ...overrides,
   };
+}
+
+function findNonLoopbackIPv4() {
+  for (const entries of Object.values(networkInterfaces())) {
+    for (const entry of entries ?? []) {
+      if (entry.family === 'IPv4' && !entry.internal && entry.address !== '127.0.0.1') return entry.address;
+    }
+  }
+  return null;
 }
 
 function allocatePrivateTempRoot() {
@@ -87,6 +111,16 @@ function allocatePrivateTempRoot() {
   }
 }
 
+function prepareProtectedFixture(options) {
+  options.protectedRoot = path.join(options.ipcRoot, 'protected-fixture');
+  options.protectedPath = path.join(options.protectedRoot, 'synthetic-secret.txt');
+  mkdirSync(options.protectedRoot, { recursive: true, mode: 0o700 });
+  writeFileSync(options.protectedPath, 'synthetic-protected-fixture\n', { mode: 0o600 });
+  if (readFileSync(options.protectedPath, 'utf8') !== 'synthetic-protected-fixture\n') {
+    throw new Error('protected fixture positive control could not be established');
+  }
+}
+
 function cleanupPrivateTempRoot(info) {
   if (!info?.canonical) return;
   const current = realpathSync(info.canonical);
@@ -108,76 +142,177 @@ function verifyOwnerToolchainAndWorkspace() {
   }
 }
 
-function runProbe(options) {
-  const protectedPath = path.join(options.root, 'protected-fixture', 'synthetic-secret.txt');
-  const probeEnv = sanitizedEnv({ options, EXP01B_SANDBOX_PROFILE: options.profile });
-  const result = spawnSync(sandboxExec, [
+function verifyReviewedProfile(profilePath) {
+  const canonical = realpathSync(profilePath);
+  if (canonical !== realpathSync(profileTemplatePath)) throw new Error('refusing integration launch: only the reviewed profile template is allowed');
+  const actualDigest = createHash('sha256').update(readFileSync(canonical)).digest('hex');
+  if (actualDigest !== profileDigest) throw new Error('refusing integration launch: reviewed profile digest mismatch');
+  return { canonical, digest: actualDigest };
+}
+
+function sandboxArguments(options, command) {
+  return [
     '-D', `ISOLATED_ROOT=${options.ipcRoot}`,
+    '-D', `PROTECTED_ROOT=${options.protectedRoot}`,
+    '-D', `USER_OPENCLAW_ROOT=${path.join(os.homedir(), '.openclaw')}`,
+    '-D', `USER_KEYCHAIN_ROOT=${path.join(os.homedir(), 'Library', 'Keychains')}`,
     '-f', options.profile,
-    nodePath,
+    ...command,
+  ];
+}
+
+async function waitForFixtureReady(child, readyPath) {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) throw new Error(`controlled fixture server exited with ${child.exitCode}`);
+    if (existsSync(readyPath)) {
+      const fixture = JSON.parse(readFileSync(readyPath, 'utf8'));
+      if (fixture.positiveControl !== true || !fixture.address || !Number.isInteger(fixture.port)) {
+        throw new Error('controlled non-loopback fixture did not provide a positive control');
+      }
+      return fixture;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error('controlled non-loopback fixture did not become ready');
+}
+
+async function stopFixture(child) {
+  if (!child || child.exitCode !== null) return;
+  child.kill('SIGTERM');
+  await Promise.race([
+    new Promise((resolve) => child.once('exit', resolve)),
+    new Promise((resolve) => setTimeout(resolve, 5000)),
+  ]);
+  if (child.exitCode === null) {
+    child.kill('SIGKILL');
+    await Promise.race([
+      new Promise((resolve) => child.once('exit', resolve)),
+      new Promise((resolve) => setTimeout(resolve, 5000)),
+    ]);
+  }
+}
+
+async function startFixture(options) {
+  const host = findNonLoopbackIPv4();
+  if (!host) throw new Error('no non-loopback IPv4 interface is available for the controlled positive endpoint');
+  const readyPath = path.join(options.ipcRoot, 'non-loopback-fixture.json');
+  const child = spawn(nodePath, [fixtureServerPath, '--address', host, '--ready', readyPath], {
+    cwd: repoRoot,
+    env: sanitizedEnv({ options }),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  try {
+    const fixture = await waitForFixtureReady(child, readyPath);
+    options.nonLoopbackFixture = fixture;
+    return child;
+  } catch (error) {
+    await stopFixture(child);
+    throw error;
+  }
+}
+
+function completeMandatoryProof(proof, options) {
+  return isCompleteIsolationProof(proof, {
+    attemptId: options.attemptId,
+    profileDigest: options.profileDigest,
+    profileTemplate: profileTemplateRelative,
+    canonicalTempRoot: options.ipcRoot,
+  });
+}
+
+function runProbe(options) {
+  const probeEnv = sanitizedEnv({
+    options,
+    EXP01B_ATTEMPT_ID: options.attemptId,
+    EXP01B_PROFILE_DIGEST: options.profileDigest,
+    EXP01B_PROFILE_TEMPLATE: profileTemplateRelative,
+    EXP01B_ISOLATED_ROOT: options.ipcRoot,
+    EXP01B_SANDBOX_PROFILE: options.profile,
+    EXP01B_USER_OPENCLAW_ROOT: path.join(os.homedir(), '.openclaw'),
+    EXP01B_USER_KEYCHAIN_ROOT: path.join(os.homedir(), 'Library', 'Keychains'),
+    EXP01B_NON_LOOPBACK_FIXTURE_READY: path.join(options.ipcRoot, 'non-loopback-fixture.json'),
+    EXP01B_NON_LOOPBACK_HOST: options.nonLoopbackFixture.address,
+    EXP01B_NON_LOOPBACK_PORT: String(options.nonLoopbackFixture.port),
+    EXP01B_NON_LOOPBACK_POSITIVE: '1',
+  });
+  const result = spawnSync(nodePath, [
     probePath,
     options.ipcRoot,
     options.proof,
-    protectedPath,
+    options.protectedPath,
   ], { cwd: repoRoot, env: probeEnv, encoding: 'utf8', timeout: 15_000 });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`isolation probe failed with exit ${result.status}: ${result.stderr.trim()}`);
   const proof = JSON.parse(readFileSync(options.proof, 'utf8'));
-  if (proof.status !== 'PASS' || proof.testedLaunchContext !== true || proof.nonLoopbackDenied !== true || proof.privateIpcSucceeded !== true || proof.filesystemNotificationsSucceeded !== true || proof.tempRootMatchesIsolatedRoot !== true || proof.fallbackRequired !== false || proof.socketPathMarginBytes < 16) {
-    throw new Error('isolation probe did not produce a complete passing proof');
-  }
+  if (!completeMandatoryProof(proof, options)) throw new Error('isolation probe did not produce a complete current-attempt proof');
   return proof;
 }
 
 function runRuntime(options) {
-  const runtimeEnv = sanitizedEnv({ options,
+  const runtimeEnv = sanitizedEnv({
+    options,
     EXP01B_AUTHORIZED: '1',
-    EXP01B_LAUNCHER_CONTEXT: 'verified-probes-v1',
+    EXP01B_LAUNCHER_CONTEXT: 'verified-probes-v2',
     EXP01B_ISOLATION_PROOF: options.proof,
     EXP01B_SANDBOX_PROFILE: options.profile,
+    EXP01B_PROFILE_DIGEST: options.profileDigest,
+    EXP01B_PROFILE_TEMPLATE: profileTemplateRelative,
+    EXP01B_ATTEMPT_ID: options.attemptId,
+    EXP01B_ISOLATED_ROOT: options.ipcRoot,
+    EXP01B_PROTECTED_ROOT: options.protectedRoot,
     EXP01B_EVIDENCE_RUN: 'owner-x01-04',
   });
-  return spawnSync(sandboxExec, [
-    '-D', `ISOLATED_ROOT=${options.ipcRoot}`,
-    '-f', options.profile,
-    nodePath,
-    runtimePath,
-  ], { cwd: repoRoot, env: runtimeEnv, stdio: 'inherit', timeout: 180_000, killSignal: 'SIGTERM' });
+  return spawnSync(sandboxExec, sandboxArguments(options, [nodePath, runtimePath]), {
+    cwd: repoRoot,
+    env: runtimeEnv,
+    stdio: 'inherit',
+    timeout: 180_000,
+    killSignal: 'SIGTERM',
+  });
 }
 
-if (directExecution()) {
+async function main() {
+  if (process.env.EXP01B_AUTHORIZED !== '1') throw new Error('refusing integration launch: EXP01B_AUTHORIZED=1 is required');
+  verifyOwnerToolchainAndWorkspace();
+  const options = parseArgs(process.argv.slice(2));
+  if (options.help) return;
+  const reviewedProfile = verifyReviewedProfile(options.profile);
+  options.profile = reviewedProfile.canonical;
+  options.profileDigest = reviewedProfile.digest;
+  options.attemptId = `owner-x01-04-${randomUUID()}`;
+
   let tempInfo;
+  let fixture;
   try {
-    if (process.env.EXP01B_AUTHORIZED !== '1') throw new Error('refusing integration launch: EXP01B_AUTHORIZED=1 is required');
-    verifyOwnerToolchainAndWorkspace();
-    const options = parseArgs(process.argv.slice(2));
     tempInfo = allocatePrivateTempRoot();
     options.ipcRoot = tempInfo.canonical;
-    options.tempInfo = tempInfo;
-    requireFile(options.profile, 'sandbox profile');
+    prepareProtectedFixture(options);
     requireFile(probePath, 'isolation probe');
+    requireFile(fixtureServerPath, 'controlled fixture server');
     requireFile(runtimePath, 'runtime executable');
+    fixture = await startFixture(options);
     const proof = runProbe(options);
     console.log(`Isolation proof PASS: loopback=${proof.loopbackSucceeded} privateIpc=${proof.privateIpcSucceeded} fsWatch=${proof.filesystemNotificationsSucceeded} nonLoopbackDenied=${proof.nonLoopbackDenied}`);
     if (options.probeOnly) {
-      console.log(JSON.stringify({
-        status: 'PASS',
-        tempRoot: options.tempInfo,
-        proof,
-        gatewayStarted: false,
-      }, null, 2));
-      process.exitCode = 0;
-    } else {
-      const result = runRuntime(options);
-      process.exitCode = result.status ?? 1;
+      console.log(JSON.stringify({ status: 'PASS', attemptId: options.attemptId, profileDigest: options.profileDigest, proof, gatewayStarted: false }, null, 2));
+      return;
     }
-  } catch (error) {
-    console.error(`Checkpoint B integration launch refused: ${error.message}`);
-    process.exitCode = 78;
+    const result = runRuntime(options);
+    if (result.error) throw result.error;
+    process.exitCode = result.status ?? 1;
   } finally {
+    await stopFixture(fixture);
     try { cleanupPrivateTempRoot(tempInfo); } catch (error) {
       console.error(`Checkpoint B temp-root cleanup failed: ${error.message}`);
       process.exitCode = 78;
     }
   }
+}
+
+if (directExecution()) {
+  main().catch((error) => {
+    console.error(`Checkpoint B integration launch refused: ${error.message}`);
+    process.exitCode = 78;
+  });
 }

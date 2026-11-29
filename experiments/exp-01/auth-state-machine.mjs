@@ -49,6 +49,10 @@ function nonEmptyString(value) {
   return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
+function validGeneration(value) {
+  return (Number.isSafeInteger(value) && value > 0) || Boolean(nonEmptyString(value));
+}
+
 /** Scope arrays are untrusted protocol/listing data. Duplicates and blanks are malformed. */
 export function normalizeScopeList(value) {
   if (!Array.isArray(value) || value.length === 0) return null;
@@ -174,6 +178,7 @@ export function createAuthenticationStateMachine(expected) {
     readinessGeneration: null,
     effectiveRole: null,
     effectiveScopes: [],
+    connectionClosed: false,
     transitions: [],
   };
 
@@ -196,7 +201,7 @@ export function createAuthenticationStateMachine(expected) {
       beginEvent();
       if (state.terminalFailure) return ignoreEvent('sdk-hello');
       const connectionGeneration = generation ?? hello?.server?.connId;
-      if (!nonEmptyString(connectionGeneration) || (state.connectionGeneration && state.connectionGeneration !== connectionGeneration)) {
+      if (!validGeneration(connectionGeneration) || (state.connectionGeneration && state.connectionGeneration !== connectionGeneration)) {
         setTerminal(AUTH_STATUS.AMBIGUOUS, 'stop', { reason: 'missing-or-conflicting-connection-generation' });
         return thisSnapshot();
       }
@@ -204,6 +209,7 @@ export function createAuthenticationStateMachine(expected) {
       const actualScopes = normalizeScopeList(hello?.auth?.scopes);
       state.sdkHelloObserved = true;
       state.connectionGeneration = connectionGeneration;
+      state.connectionClosed = false;
       state.effectiveRole = hello?.auth?.role ?? null;
       state.effectiveScopes = actualScopes ?? [];
       if (hello?.type !== 'hello-ok' || hello?.protocol !== 4) {
@@ -224,7 +230,7 @@ export function createAuthenticationStateMachine(expected) {
       beginEvent();
       if (state.terminalFailure) return ignoreEvent('readiness');
       if (state.status === AUTH_STATUS.READY) return ignoreEvent('readiness-duplicate');
-      if (state.status !== AUTH_STATUS.AUTHENTICATED || !nonEmptyString(generation) || generation !== state.connectionGeneration) {
+      if (state.status !== AUTH_STATUS.AUTHENTICATED || !validGeneration(generation) || generation !== state.connectionGeneration || state.connectionClosed) {
         setTerminal(AUTH_STATUS.AMBIGUOUS, 'stop', { reason: 'readiness-not-bound-to-authenticated-generation' });
         return thisSnapshot();
       }
@@ -240,9 +246,21 @@ export function createAuthenticationStateMachine(expected) {
       return thisSnapshot();
     },
 
+    observeConnectionClosed({ generation = null, reason = 'connection-closed' } = {}) {
+      beginEvent();
+      if (state.terminalFailure || state.status === AUTH_STATUS.READY) return ignoreEvent('connection-closed-late');
+      if (!validGeneration(generation) || generation !== state.connectionGeneration) {
+        setTerminal(AUTH_STATUS.AMBIGUOUS, 'stop', { reason: 'connection-closed-generation-unknown' });
+        return thisSnapshot();
+      }
+      state.connectionClosed = true;
+      setTerminal(AUTH_STATUS.AMBIGUOUS, 'stop', { reason, generation: '<connection-generation>' });
+      return thisSnapshot();
+    },
+
     observeSdkError({ code = null, requestId = null, reason = null, deviceId = null, requestedRole = null, requestedScopes = null, generation = null } = {}) {
       beginEvent();
-      if (state.terminalFailure) return ignoreEvent('sdk-connect-error', { code });
+      if (state.terminalFailure || state.status === AUTH_STATUS.READY) return ignoreEvent('sdk-connect-error-late', { code });
       if (generation && state.connectionGeneration && generation !== state.connectionGeneration) {
         setTerminal(AUTH_STATUS.AMBIGUOUS, 'stop', { reason: 'conflicting-error-generation' });
         return thisSnapshot();

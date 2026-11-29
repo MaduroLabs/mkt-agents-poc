@@ -1,0 +1,43 @@
+{
+  "recordType": "reviewed-sanitized-profile-template",
+  "experiment": "EXP-01B",
+  "reviewStatus": "prepared-not-executed",
+  "mechanism": "/usr/bin/sandbox-exec",
+  "template": "experiments/exp-01/loopback-local-ipc.sb.template",
+  "templateSha256": "47cb97a897d40ed332f2027402fc0bd9fbf2959306b89a9d9b00a62c2a2173f8",
+  "runtimeParameters": [
+    "ISOLATED_ROOT",
+    "PROTECTED_ROOT",
+    "USER_OPENCLAW_ROOT",
+    "USER_KEYCHAIN_ROOT"
+  ],
+  "allowedNetwork": [
+    "loopback TCP bind/inbound/outbound",
+    "private Unix socket bind/connect below ISOLATED_ROOT"
+  ],
+  "deniedNetwork": [
+    "non-loopback outbound by default"
+  ],
+  "protectedReadFixtures": [
+    "PROTECTED_ROOT",
+    "USER_OPENCLAW_ROOT",
+    "USER_KEYCHAIN_ROOT"
+  ],
+  "reviewedProbeRequirements": [
+    "loopback TCP positive control",
+    "private Unix IPC positive control",
+    "filesystem notification positive control",
+    "descendant worker communication",
+    "controlled non-loopback endpoint positive control plus explicit policy denial",
+    "existing synthetic protected fixture positive control plus explicit policy denial",
+    "owned-path positive control",
+    "Darwin broker socket path margin"
+  ],
+  "historicalEvidenceReferences": [
+    "evidence/EXP-01/retry-x01b/isolation-probe.json",
+    "evidence/EXP-01/retry-x01b/recovery-result.json",
+    "evidence/EXP-01/retry-x01d/preflight-attempt.json"
+  ],
+  "executionNote": "This review record documents the tracked template and required assertions. No Gateway or integration probe was executed for this correction.",
+  "sensitiveData": "none"
+}

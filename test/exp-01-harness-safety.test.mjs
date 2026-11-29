@@ -12,10 +12,18 @@ import {
   isHealthReadyResponse,
   normalizeScopeList,
 } from '../experiments/exp-01/auth-state-machine.mjs';
+import {
+  hasCompleteMandatoryProbeResults,
+  isCompleteIsolationProof,
+  isExplicitPolicyDenial,
+  MANDATORY_ISOLATION_PROBES,
+} from '../experiments/exp-01/isolation-contracts.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const runtimePath = path.join(repoRoot, 'experiments', 'exp-01', 'checkpoint-b-runtime.mjs');
 const launcherPath = path.join(repoRoot, 'scripts', 'run-exp-01b-integration.mjs');
+const launcherSource = readFileSync(launcherPath, 'utf8');
+const runtimeSource = readFileSync(runtimePath, 'utf8');
 const packageJson = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
 const safeEnv = {
   PATH: process.env.PATH ?? '/usr/bin:/bin',
@@ -74,6 +82,62 @@ test('startup polling timeout never exceeds the remaining budget', () => {
   assert.equal(remainingBudgetMs(1_000, 120_000, 120_999), 1);
   assert.equal(remainingBudgetMs(1_000, 120_000, 121_000), 0);
   assert.equal(remainingBudgetMs(1_000, 120_000, 121_001), 0);
+});
+
+test('isolation denial classification fails closed for unavailable endpoints and missing files', () => {
+  assert.equal(isExplicitPolicyDenial({ result: 'error', code: 'EPERM' }), true);
+  assert.equal(isExplicitPolicyDenial({ result: 'error', code: 'EACCES' }), true);
+  for (const code of ['ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH', 'ENOENT', 'TIMEOUT']) {
+    assert.equal(isExplicitPolicyDenial({ result: 'error', code }), false, code);
+  }
+});
+
+test('isolation proof requires every current-attempt mandatory result and positive controls', () => {
+  const binding = {
+    attemptId: 'attempt-1',
+    profileDigest: 'digest-1',
+    profileTemplate: 'experiments/exp-01/loopback-local-ipc.sb.template',
+    canonicalTempRoot: '/private/tmp/exp01b-test',
+  };
+  const proof = {
+    proofVersion: 2,
+    status: 'PASS',
+    testedLaunchContext: true,
+    sandboxMechanism: '/usr/bin/sandbox-exec',
+    attemptId: binding.attemptId,
+    profileDigest: binding.profileDigest,
+    profileTemplate: binding.profileTemplate,
+    canonicalTempRoot: binding.canonicalTempRoot,
+    nonLoopbackObservation: { endpointPositiveControl: true },
+    protectedFixturePositiveControl: true,
+    mandatoryProbeResults: { ...MANDATORY_ISOLATION_PROBES },
+    tempRootMatchesIsolatedRoot: true,
+    fallbackRequired: false,
+    socketPathMarginBytes: 16,
+  };
+  assert.equal(hasCompleteMandatoryProbeResults(proof.mandatoryProbeResults), true);
+  assert.equal(isCompleteIsolationProof(proof, binding), true);
+  assert.equal(isCompleteIsolationProof({ ...proof, attemptId: 'stale' }, binding), false);
+  assert.equal(isCompleteIsolationProof({ ...proof, profileDigest: 'other' }, binding), false);
+  assert.equal(isCompleteIsolationProof({ ...proof, mandatoryProbeResults: { loopbackTcp: true } }, binding), false);
+  assert.equal(isCompleteIsolationProof({ ...proof, nonLoopbackObservation: { endpointPositiveControl: false } }, binding), false);
+});
+
+test('launcher binds probe and runtime to the reviewed profile and v2 proof context', () => {
+  assert.match(launcherSource, /loopback-local-ipc\.sb\.template/iu);
+  assert.match(launcherSource, /EXP01B_LAUNCHER_CONTEXT.*verified-probes-v2/iu);
+  assert.match(launcherSource, /sandboxArguments\(options, \[nodePath, runtimePath\]\)/iu);
+  assert.match(launcherSource, /EXP01B_PROFILE_DIGEST/iu);
+  assert.match(launcherSource, /EXP01B_ATTEMPT_ID/iu);
+});
+
+test('runtime binds health completion to SDK close/timing state and defers PASS until cleanup', () => {
+  assert.match(runtimeSource, /onRequestTiming/iu);
+  assert.match(runtimeSource, /observeConnectionClosed/iu);
+  assert.match(runtimeSource, /client\.request\('health',[\s\S]*\{ signal \}/iu);
+  assert.match(runtimeSource, /refusing SDK reconnect after terminal authentication state, deadline or cleanup/iu);
+  assert.match(runtimeSource, /result\.status = acceptance\.complete \? 'PASS' : 'FAIL'/iu);
+  assert.doesNotMatch(runtimeSource, /result\.status = 'PASS';/iu);
 });
 
 const expectedDevice = {
@@ -219,4 +283,31 @@ test('readiness must use the authenticated connection generation and typed healt
   const lateListing = machine.observeDeviceListing({ paired: [{ ...expectedDevice, approvedVia: 'silent' }] });
   assert.equal(lateListing.status, AUTH_STATUS.AMBIGUOUS);
   assert.equal(lateListing.lastEventIgnored, true);
+});
+
+test('connection closure invalidates authenticated readiness for that generation', () => {
+  const machine = createAuthenticationStateMachine(expectedDevice);
+  machine.observeSdkHello({
+    type: 'hello-ok',
+    protocol: 4,
+    server: { connId: 'server-generation' },
+    auth: { role: 'operator', scopes: ['operator.read', 'operator.write'] },
+  }, { generation: 1 });
+  const closed = machine.observeConnectionClosed({ generation: 1, reason: 'replacement' });
+  assert.equal(closed.status, AUTH_STATUS.AMBIGUOUS);
+  assert.equal(closed.action, 'stop');
+  const lateReady = machine.observeReadiness({ ok: true, coreReady: true, ts: 1 }, { generation: 1 });
+  assert.equal(lateReady.status, AUTH_STATUS.AMBIGUOUS);
+  assert.equal(lateReady.lastEventIgnored, true);
+});
+
+test('connection closure with an unknown generation fails closed', () => {
+  const machine = createAuthenticationStateMachine(expectedDevice);
+  machine.observeSdkHello({
+    type: 'hello-ok',
+    protocol: 4,
+    server: { connId: 'server-generation' },
+    auth: { role: 'operator', scopes: ['operator.read', 'operator.write'] },
+  }, { generation: 1 });
+  assert.equal(machine.observeConnectionClosed({ generation: 2 }).status, AUTH_STATUS.AMBIGUOUS);
 });

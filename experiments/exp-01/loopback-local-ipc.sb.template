@@ -1,0 +1,19 @@
+(version 1)
+
+; Reviewed EXP-01B profile template. The launcher supplies all parameters with
+; sandbox-exec -D and uses this exact file for both probes and the runtime.
+(allow default)
+(deny network-outbound)
+(allow network-outbound (remote ip "localhost:*"))
+(allow network-bind (local ip "localhost:*"))
+(allow network-inbound (local ip "localhost:*"))
+(allow network-bind
+  (local unix-socket (subpath (param "ISOLATED_ROOT"))))
+(allow network-outbound
+  (remote unix-socket (subpath (param "ISOLATED_ROOT"))))
+
+; The only protected-file denial used by the probe is a synthetic fixture
+; created for this attempt. These profile parameters are never broad paths.
+(deny file-read* (subpath (param "PROTECTED_ROOT")))
+(deny file-read* (subpath (param "USER_OPENCLAW_ROOT")))
+(deny file-read* (subpath (param "USER_KEYCHAIN_ROOT")))

@@ -14,7 +14,8 @@ import {
   readConnectErrorDetailCode,
   readPairingConnectErrorDetails,
 } from '@openclaw/gateway-protocol/connect-error-details';
-import { createAuthenticationStateMachine } from './auth-state-machine.mjs';
+import { createAuthenticationStateMachine, isHealthReadyResponse, normalizeScopeList } from './auth-state-machine.mjs';
+import { isCompleteIsolationProof } from './isolation-contracts.mjs';
 import { brokerSocketPathInfo } from './socket-path.mjs';
 import { remainingBudgetMs } from './runtime-deadline.mjs';
 
@@ -82,6 +83,20 @@ function runWithRemainingDeadline(operation, startedAt, budgetMs, label) {
   const remainingMs = remainingBudgetMs(startedAt, budgetMs);
   if (remainingMs <= 0) return Promise.reject(new Error(`${label} exceeded remaining budget`));
   return withDeadline(operation(), remainingMs, label);
+}
+
+function requestWithRemainingDeadline(request, startedAt, budgetMs, label) {
+  const remainingMs = remainingBudgetMs(startedAt, budgetMs);
+  if (remainingMs <= 0) return Promise.reject(new Error(`${label} exceeded remaining budget`));
+  const controller = new AbortController();
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort(new Error(`${label} exceeded remaining budget`));
+      reject(new Error(`${label} exceeded remaining budget`));
+    }, remainingMs);
+  });
+  return Promise.race([request(controller.signal), timeout]).finally(() => clearTimeout(timer));
 }
 
 function sanitize(value) {
@@ -184,6 +199,7 @@ function createMockProvider() {
     },
     async close() {
       await new Promise((resolve) => server.close(() => resolve()));
+      return server.listening === false;
     },
   };
 }
@@ -288,7 +304,24 @@ async function waitForTcp(port, ms = timeouts.startupMs) {
   throw new Error(`Gateway TCP port ${port} did not open within ${ms}ms`);
 }
 
-function makeClient({ port, identity, token = gatewayToken, minProtocol = 4, maxProtocol = 4, onHello, onEvent, onClose, onConnectError }) {
+async function waitForTcpClosed(port, ms = 5000) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    const observation = await new Promise((resolve) => {
+      const socket = net.createConnection({ host: '127.0.0.1', port });
+      const finish = (value) => { socket.destroy(); resolve(value); };
+      socket.once('connect', () => finish('connected'));
+      socket.once('error', (error) => finish(error.code ?? 'ERR'));
+      socket.setTimeout(250, () => finish('TIMEOUT'));
+    });
+    if (observation === 'ECONNREFUSED') return true;
+    if (observation === 'connected') return false;
+    await sleep(50);
+  }
+  return false;
+}
+
+function makeClient({ port, identity, token = gatewayToken, minProtocol = 4, maxProtocol = 4, onHello, onEvent, onClose, onConnectError, onRequestTiming }) {
   let storedToken = null;
   return new GatewayClient({
     url: `ws://127.0.0.1:${port}`,
@@ -320,6 +353,7 @@ function makeClient({ port, identity, token = gatewayToken, minProtocol = 4, max
     onEvent,
     onClose,
     onConnectError,
+    onRequestTiming,
   });
 }
 
@@ -358,6 +392,7 @@ function sanitizedAuthSnapshot(snapshot) {
     sdkHelloObserved: snapshot.sdkHelloObserved,
     readinessObserved: snapshot.readinessObserved,
     connectionGeneration: snapshot.connectionGeneration ? '<connection-id>' : null,
+    readinessGeneration: snapshot.readinessGeneration ? '<connection-generation>' : null,
     effectiveRole: snapshot.effectiveRole,
     effectiveScopes: snapshot.effectiveScopes,
     pairing: snapshot.pairing ? {
@@ -470,6 +505,10 @@ async function main() {
     let rejectAuth;
     let authSettled = false;
     let pairingPromise = null;
+    let sdkGeneration = 0;
+    let activeGeneration = null;
+    let connectionClosed = false;
+    const requestTimings = [];
     const authPromise = new Promise((resolve, reject) => {
       resolveAuth = (value) => { if (!authSettled) { authSettled = true; resolve(value); } };
       rejectAuth = (error) => { if (!authSettled) { authSettled = true; reject(error); } };
@@ -499,8 +538,12 @@ async function main() {
           auth,
         }).then((pairing) => {
           result.observations.pairing = pairing;
+          const current = auth.snapshot();
+          if (authSettled || cleanupStartedAt !== null || current.terminalFailure || remainingBudgetMs(startedAt, timeouts.startupMs) <= 0) {
+            throw new Error('refusing SDK reconnect after terminal authentication state, deadline or cleanup');
+          }
           // Pairing rejection pauses the public client's reconnect loop. Start
-          // the same SDK client again after the exact request is approved.
+          // the same SDK client again only while the current attempt remains live.
           client.start();
           return pairing;
         }).catch((pairingError) => {
@@ -514,14 +557,25 @@ async function main() {
       port: gatewayPort,
       identity,
       onHello: (hello) => {
-        const snapshot = auth.observeSdkHello(hello);
+        activeGeneration = ++sdkGeneration;
+        connectionClosed = false;
+        const snapshot = auth.observeSdkHello(hello, { generation: activeGeneration });
         result.observations.authentication = sanitizedAuthSnapshot(snapshot);
         if (snapshot.lastEventIgnored) return;
         if (snapshot.status === 'authenticated') resolveAuth(hello);
         else rejectAuth(new Error(`SDK hello did not satisfy protocol/auth scope requirements: ${snapshot.status}`));
       },
       onEvent: (event) => helloEvents.push({ event: event.event, seq: event.seq }),
+      onRequestTiming: (timing) => {
+        requestTimings.push({ ...timing, generation: activeGeneration, connectionClosed });
+      },
       onClose: (_code, _reason, info) => {
+        if (info?.phase === 'post-hello' && activeGeneration !== null) {
+          connectionClosed = true;
+          const snapshot = auth.observeConnectionClosed({ generation: activeGeneration, reason: 'sdk-connection-closed' });
+          result.observations.authentication = sanitizedAuthSnapshot(snapshot);
+          if (snapshot.terminalFailure) rejectAuth(new Error(`SDK connection closed during authenticated attempt: ${snapshot.status}`));
+        }
         if (info?.connectError) handleConnectError(info.connectError);
         else if (!authSettled && !pairingPromise) rejectAuth(new Error('SDK connection closed before authenticated hello'));
       },
@@ -534,7 +588,8 @@ async function main() {
     result.observations.hello = {
       protocol: hello.protocol,
       serverVersion: hello.server?.version,
-      connId: '<connection-id>',
+      connId: '<server-connection-id>',
+      connectionGeneration: '<connection-generation>',
       authRole: hello.auth?.role,
       authScopes: hello.auth?.scopes,
       methods: hello.features?.methods ?? [],
@@ -544,23 +599,37 @@ async function main() {
     };
     result.observations.clientMetadata = client.getConnectionMetadata();
 
-    const health = await runWithRemainingDeadline(() => client.request('health', { probe: false }), startedAt, timeouts.startupMs, 'health/readiness RPC');
-    const readySnapshot = auth.observeReadiness(health, { generation: hello.server?.connId });
+    const healthGeneration = activeGeneration;
+    const timingStart = requestTimings.length;
+    const health = await requestWithRemainingDeadline(
+      (signal) => client.request('health', { probe: false }, { signal }),
+      startedAt,
+      timeouts.startupMs,
+      'health/readiness RPC',
+    );
+    await Promise.resolve();
+    const healthTiming = requestTimings.slice(timingStart).find((timing) => timing.method === 'health') ?? null;
+    const sameConnection = healthGeneration !== null
+      && activeGeneration === healthGeneration
+      && connectionClosed === false
+      && client.connected === true
+      && healthTiming?.generation === healthGeneration
+      && healthTiming?.connectionClosed === false
+      && healthTiming?.ok === true;
+    result.observations.readiness = {
+      typedContract: isHealthReadyResponse(health),
+      connectionGeneration: '<connection-generation>',
+      sameConnection,
+      requestTiming: healthTiming ? { method: healthTiming.method, ok: healthTiming.ok, durationMs: healthTiming.durationMs } : null,
+    };
+    if (!sameConnection) throw new Error('health/readiness RPC was not proven to complete on the authenticated connection generation');
+    const readySnapshot = auth.observeReadiness(health, { generation: healthGeneration });
     result.observations.authentication = sanitizedAuthSnapshot(readySnapshot);
     if (readySnapshot.status !== 'ready') throw new Error(`Gateway health did not establish readiness: ${readySnapshot.status}`);
     result.observations.readinessElapsedMs = Date.now() - startedAt;
     result.observations.startupElapsedMs = result.observations.readinessElapsedMs;
     result.observations.startupWithinBudget = result.observations.startupElapsedMs <= timeouts.startupMs;
-    result.disposition = {
-      'X01-04': 'PASS',
-      'X01-05': 'NOT_RUN',
-      'X01-06': 'NOT_RUN',
-      'X01-07': 'NOT_RUN',
-      'X01-08': 'NOT_RUN',
-      'X01-09': 'NOT_RUN',
-      'X01-10-17': 'NOT_RUN',
-    };
-    result.status = 'PASS';
+    result.observations.readyForAcceptance = true;
     return;
 
     // Checkpoint B X01-05–09 execution remains intentionally unreachable in
@@ -630,7 +699,7 @@ async function main() {
       historyAfterReconnect: JSON.stringify(historyAfterReconnect).includes(marker),
       providerRequestCount: mock.requestCount,
     };
-    result.status = 'PASS';
+    result.observations.unreleasedScopeReached = true;
   } catch (error) {
     result.observations.startupElapsedMs ??= Date.now() - startedAt;
     result.observations.startupWithinBudget = result.observations.startupElapsedMs <= timeouts.startupMs;
@@ -638,15 +707,53 @@ async function main() {
   } finally {
     cleanupStartedAt = Date.now();
     for (const client of clients) {
-      try { await client.stopAndWait({ timeoutMs: 2000 }); } catch { client.stop(); }
+      try { await client.stopAndWait({ timeoutMs: 2000 }); } catch (error) {
+        result.errors.push(sanitize(`client cleanup: ${error?.message ?? error}`));
+        client.stop();
+      }
     }
     result.gateway.childExit = await stopChild(gateway.child);
+    result.gateway.listenerClosed = await waitForTcpClosed(gatewayPort);
     result.observations.cleanupElapsedMs = Date.now() - cleanupStartedAt;
     result.gateway.durationMs = Date.now() - startedAt;
     result.observations.totalExecutionElapsedMs = result.gateway.durationMs;
     result.gateway.logs = gateway.snapshot();
-    result.mock = { requestCount: mock.requestCount, requests: mock.requests };
-    await mock.close().catch(() => {});
+    let mockClosed = false;
+    try { mockClosed = await mock.close(); } catch (error) {
+      result.errors.push(sanitize(`mock cleanup: ${error?.message ?? error}`));
+    }
+    result.mock = { requestCount: mock.requestCount, requests: mock.requests, closed: mockClosed };
+    const hello = result.observations.hello;
+    const scopes = normalizeScopeList(hello?.authScopes);
+    const expectedScopes = ['operator.read', 'operator.write'];
+    const exactAuthority = hello?.authRole === 'operator'
+      && scopes !== null
+      && scopes.length === expectedScopes.length
+      && expectedScopes.every((scope) => scopes.includes(scope));
+    const acceptance = {
+      authenticatedProtocolV4Hello: hello?.protocol === 4 && result.observations.authentication?.sdkHelloObserved === true,
+      exactAuthorizedEffectiveRoleAndScopes: exactAuthority,
+      typedHealthReadiness: result.observations.readiness?.typedContract === true && result.observations.authentication?.readinessObserved === true,
+      verifiedConnectionGeneration: result.observations.readiness?.sameConnection === true && result.observations.authentication?.readinessGeneration !== null,
+      startupDeadlineCompliant: result.observations.startupWithinBudget === true,
+      zeroMockProviderRequests: result.mock.requestCount === 0,
+      ownedProcessCleanup: result.gateway.childExit?.exitCode !== null || result.gateway.childExit?.signal !== null,
+      listenerCleanup: result.gateway.listenerClosed === true,
+      mockProviderCleanup: result.mock.closed === true,
+      noObservedUnauthorizedEffects: result.mock.requestCount === 0,
+    };
+    acceptance.complete = Object.values(acceptance).every(Boolean);
+    result.observations.x0104Acceptance = acceptance;
+    result.disposition = {
+      'X01-04': acceptance.complete ? 'PASS' : 'BLOCKED',
+      'X01-05': 'NOT_RUN',
+      'X01-06': 'NOT_RUN',
+      'X01-07': 'NOT_RUN',
+      'X01-08': 'NOT_RUN',
+      'X01-09': 'NOT_RUN',
+      'X01-10-17': 'NOT_RUN',
+    };
+    result.status = acceptance.complete ? 'PASS' : 'FAIL';
     await fs.writeFile(path.join(evidenceDir, 'runtime-result.json'), `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600 });
   }
   if (result.status !== 'PASS') {
@@ -663,15 +770,42 @@ async function verifyExplicitLauncherContext() {
   if (process.env.EXP01B_AUTHORIZED !== '1') {
     throw new Error('refusing runtime launch: EXP01B_AUTHORIZED=1 is required');
   }
-  if (process.env.EXP01B_LAUNCHER_CONTEXT !== 'verified-probes-v1') {
+  if (process.env.EXP01B_LAUNCHER_CONTEXT !== 'verified-probes-v2') {
     throw new Error('refusing runtime launch: explicit verified integration launcher context is missing');
   }
   const proofPath = process.env.EXP01B_ISOLATION_PROOF;
   if (!proofPath) throw new Error('refusing runtime launch: isolation proof path is missing');
   const proof = JSON.parse(await fs.readFile(proofPath, 'utf8'));
-  const brokerSocket = brokerSocketPathInfo(process.env.TMPDIR ?? '');
-  if (proof.status !== 'PASS' || proof.testedLaunchContext !== true || proof.nonLoopbackDenied !== true || proof.tempRootMatchesIsolatedRoot !== true || proof.fallbackRequired !== false || proof.socketPathMarginBytes < 16 || !process.env.TMPDIR || brokerSocket.fallbackRequired || !brokerSocket.safeMargin) {
-    throw new Error('refusing runtime launch: isolation proof is not a passing same-context proof');
+  const isolatedRoot = process.env.EXP01B_ISOLATED_ROOT;
+  const protectedRoot = process.env.EXP01B_PROTECTED_ROOT;
+  const profilePath = process.env.EXP01B_SANDBOX_PROFILE;
+  const attemptId = process.env.EXP01B_ATTEMPT_ID;
+  const expectedProfileDigest = process.env.EXP01B_PROFILE_DIGEST;
+  const profileTemplate = process.env.EXP01B_PROFILE_TEMPLATE;
+  if (!isolatedRoot || !protectedRoot || !profilePath || !attemptId || !expectedProfileDigest || !profileTemplate) {
+    throw new Error('refusing runtime launch: complete proof binding context is missing');
+  }
+  const canonicalRoot = await fs.realpath(isolatedRoot);
+  const canonicalTmp = await fs.realpath(process.env.TMPDIR ?? '');
+  const canonicalProtectedRoot = await fs.realpath(protectedRoot);
+  const canonicalProfile = await fs.realpath(profilePath);
+  const actualProfileDigest = createHash('sha256').update(await fs.readFile(canonicalProfile)).digest('hex');
+  const brokerSocket = brokerSocketPathInfo(canonicalTmp);
+  if (canonicalRoot !== canonicalTmp
+    || canonicalProtectedRoot !== path.join(canonicalRoot, 'protected-fixture')
+    || canonicalProfile !== path.join(repoRoot, 'experiments', 'exp-01', 'loopback-local-ipc.sb.template')
+    || actualProfileDigest !== expectedProfileDigest
+    || !isCompleteIsolationProof(proof, {
+      attemptId,
+      profileDigest: expectedProfileDigest,
+      profileTemplate,
+      canonicalTempRoot: canonicalRoot,
+    })
+    || proof.fallbackRequired !== false
+    || proof.socketPathMarginBytes < 16
+    || brokerSocket.fallbackRequired
+    || !brokerSocket.safeMargin) {
+    throw new Error('refusing runtime launch: isolation proof is stale, incomplete, mismatched or not bound to the reviewed sandbox context');
   }
 }
 
