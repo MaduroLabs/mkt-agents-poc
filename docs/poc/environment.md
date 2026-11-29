@@ -1,6 +1,6 @@
 # Bootstrap environment record
 
-Status: **Bootstrap record retained; EXP-01 Checkpoint A accepted within tested scope; Checkpoint B pending**. This file includes separate recovery/retry records; it does not qualify production behavior or close the Hard Budget Validation Gate.
+Status: **Bootstrap record retained; EXP-01 Checkpoint A accepted within tested scope; EXP-01B authentication-correction recovery blocked before Gateway startup**. This file includes separate recovery/retry records; it does not qualify production behavior or close the Hard Budget Validation Gate.
 
 ## EXP-01 Checkpoint A recovery record
 
@@ -30,6 +30,26 @@ The pre-existing internal partial clone found at the requested path was preserve
 | Selected evidence | `/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-a` |
 
 All listed paths resolve to the internal filesystem. No global pnpm configuration, administrator privilege, Docker, Bun, Python, Ollama, Gateway, provider, credential, model download or runtime state was used.
+
+## EXP-01 Checkpoint B runtime attempt
+
+Checkpoint A local finalization commit: `b81b31c4fdafea1b83d1033e94ee5b906abca165`.
+
+The B preflight and owned runtime attempt used only the internal workspace and the ignored runtime root `/Users/maduro/Developer/mkt-agents-poc/.poc-local/retry-x01-b/`. Its `home`, `state`, `config`, `workspace`, `tmp` and evidence paths were isolated under that root; no personal HOME, OpenClaw profile, credentials or external-volume path was used. The effective Node executable was `/Users/maduro/.nvm/versions/node/v24.22.3/bin/node`.
+
+The prior process boundary was `/usr/bin/sandbox-exec` with the ignored [`loopback-only.sb`](/Users/maduro/Developer/mkt-agents-poc/.poc-local/retry-x01-b/loopback-only.sb) profile. Controlled probes confirmed loopback TCP success and descendant non-loopback TCP denial with `EPERM`, but the actual Gateway failed on private Unix IPC and directory notifications. This prior record is preserved and was not treated as a successful runtime isolation proof; no provider request was observed, but the evidence does not claim impossible external egress.
+
+### EXP-01B recovery
+
+The corrected harness is [`experiments/exp-01/checkpoint-b-runtime.mjs`](/Users/maduro/Developer/mkt-agents-poc/experiments/exp-01/checkpoint-b-runtime.mjs), outside default unit-test discovery. `pnpm test` explicitly lists the deterministic unit tests, and [`scripts/run-exp-01b-integration.mjs`](/Users/maduro/Developer/mkt-agents-poc/scripts/run-exp-01b-integration.mjs) refuses launch without authorization and a same-context proof. The post-correction suite passed 7/7; importing the runtime was inert and no Gateway/provider request occurred during unit tests.
+
+The candidate profile added the documented local Unix bind/connect rules and passed standalone descendant probes for loopback TCP, private Unix IPC, filesystem notifications, worker communication, owned paths and synthetic credential denial, while non-loopback TCP returned `EPERM`. The actual Gateway still failed because the long internal TMPDIR path exceeded OpenClaw's pinned Darwin 103-byte socket limit and caused its broker to fall back to `/tmp/oc-br-*/resource.sock`, outside the allowed profile root. X01-04 is therefore `BLOCKED`; X01-05–09 and X01-10–17 remain `NOT_RUN`. The Gateway and descendants were cleaned up, and no second attempt was made. See [`recovery-result.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01b/recovery-result.json) and [`runtime-result.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-b/runtime-result.json).
+
+### EXP-01B targeted Unix socket correction
+
+The previous broker template was 118 UTF-8 bytes and required OpenClaw's `/tmp` fallback. The targeted launcher now allocates a unique canonical `0700` directory under `/private/tmp`, verifies ownership and emptiness, and passes it as the actual inherited `TMPDIR` plus the sandbox's exact `ISOLATED_ROOT`. The corrected broker template was 79 bytes with a 24-byte margin below Darwin's 103-byte limit. Probe-only qualification passed private Unix IPC, filesystem notifications, descendant communication, loopback access, non-loopback denial and unauthorized-fixture denial before Gateway startup.
+
+The one corrected Gateway retry opened its loopback listener without broker-socket EPERM. The device listing showed silent pairing (`paired`, `connected`, `approvedVia: silent`) instead of a pending request; the harness therefore did not record the authenticated SDK hello and X01-04 remains `BLOCKED`. X01-05–09 remain `NOT_RUN`; the mock-provider count was 0. The 120-second startup budget remains unchanged; deterministic deadline tests passed in the 9-test suite, with cleanup now measured separately. Evidence: [`socket-path-correction.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01c/socket-path-correction.json), [`runtime-attempt.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01c/runtime-attempt.json), [`deadline-verification.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01c/deadline-verification.json).
 
 ## Authorization and baseline
 
@@ -136,3 +156,32 @@ The Coordinator independently compared the repository R5 source with the canonic
 The Coordinator verified that only seven checkpoint-closure and review-metadata lines differ; technical content, evidence and approved policies are unchanged. Project Knowledge v1.2 §30 establishes the accepted R5 checkpoint status.
 
 Disposition: preserve the repository R5 file and baseline `05a9c25` exactly. Do not replace or rehash the committed repository input against the canonical final document. The bootstrap checker continues to protect the repository's preserved R5 bytes; this discrepancy creates no experiment result, evidence promotion, architecture decision or source edit.
+
+## EXP-01B authentication-correction execution environment — `retry-x01d`
+
+The active workspace remained `/Users/maduro/Developer/mkt-agents-poc` on `poc/exp-01`; the previous external SSD workspace was not accessed. The accepted Checkpoint A commit and prior `retry-x01b`/`retry-x01c` evidence were preserved. The package versions, complete lockfile, Node `v24.22.3` ARM64 executable and pnpm `12.16.1` were unchanged. The existing short-root profile `.poc-local/retry-x01-b/loopback-local-ipc.sb` was not modified.
+
+The authentication correction was unit-tested without starting OpenClaw. It uses only the installed public Gateway Client callback and public Gateway Protocol connect-error-details entry point. The installed source inspection was limited to documenting the CLI silent-pairing helper; no private module was imported or executed directly.
+
+The preflight command was run once:
+
+```text
+EXP01B_AUTHORIZED=1 node scripts/run-exp-01b-integration.mjs --probe-only
+```
+
+It failed before the PoC profile could be applied with `sandbox-exec: sandbox_apply: Operation not permitted`. The observed source is the outer Codex execution sandbox rejecting nested macOS `sandbox-exec`; this attempt did not establish a new same-context proof and did not start Gateway. The existing passing proof from `retry-x01b` remains historical evidence only. No permission escalation, sandbox weakening, profile change, external network contact, provider request or credential access was used.
+
+`pnpm test` passed 16/16 and `pnpm check:knowledge` passed the approved P0 plus all eight knowledge hashes. Because the preflight was blocked, no runtime startup, authentication, readiness, startup timing or cleanup timing was measured for `retry-x01d`; X01-04 is BLOCKED and X01-05–17 remain NOT_RUN.
+
+## Owner-operated X01-04 preparation
+
+The exact manual command is documented in the EXP-01 report and is reproduced here:
+
+```sh
+cd /Users/maduro/Developer/mkt-agents-poc
+PATH=/Users/maduro/.nvm/versions/node/v24.22.3/bin:/usr/bin:/bin EXP01B_AUTHORIZED=1 /Users/maduro/.nvm/versions/node/v24.22.3/bin/node scripts/run-exp-01b-integration.mjs
+```
+
+The launcher verifies the canonical internal repository, pinned Node v24.22.3 ARM64, the existing installed package tree and the existing sandbox profile. It creates a fresh short private `/private/tmp/exp01b-*` root, runs all mandatory isolation probes in the actual launch context, and only then starts the owned foreground Gateway under the same profile. Any probe failure is fail-closed; no unsandboxed fallback is present.
+
+The prepared runtime stops after X01-04 readiness. Its acceptance evidence requires the public SDK's v4 `hello-ok`, exact `gateway-client` identity policy, effective operator role and exactly the requested scopes, plus a typed `health` payload with `ok === true` and `coreReady === true` bound to the same `server.connId`. The corrected deterministic suite passed 21/21. Evidence is written to `evidence/EXP-01/owner-x01-04/`; raw state remains ignored. The command has not been run here.

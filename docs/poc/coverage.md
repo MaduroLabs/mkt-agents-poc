@@ -1,6 +1,6 @@
 # Canonical coverage scaffold
 
-Status: **Bootstrap scaffold plus accepted EXP-01 Checkpoint A evidence**. Historical rows remain governed by their stated dispositions; only X01-01–03 have executed evidence in the recovery record. This file does not promote historical E0/E1/E2 analysis, close the Hard Budget Validation Gate, or release Checkpoint B beyond the current authorization.
+Status: **Accepted EXP-01 Checkpoint A evidence plus blocked EXP-01B socket-path and authentication-harness recovery**. Historical rows remain governed by their stated dispositions; X01-01–03 have accepted evidence and X01-04 remains blocked before Gateway startup in the latest bounded recovery. This file does not promote historical E0/E1/E2 analysis, close the Hard Budget Validation Gate, or release Checkpoint C/D.
 
 ## Source ledger
 
@@ -73,7 +73,7 @@ The following inventory keeps every canonical identifier in scope. Descriptions,
 | Scope | Canonical anchors | Bootstrap status |
 | --- | --- | --- |
 | Bootstrap | Baseline, immutable sources, environment, deterministic checker | Completed locally; pending review |
-| EXP-01 / X01-01–X01-17 | G1 §12.2; P0 §6 and §6.0 | Checkpoint A recovery executed in the internal workspace: X01-01 `PASS`, X01-02 `PASS` for the retry and previously `BLOCKED` on the external volume, X01-03 `PASS`; X01-04–17 remain `NOT_RUN` |
+| EXP-01 / X01-01–X01-17 | G1 §12.2; P0 §6 and §6.0 | Checkpoint A recovery executed in the internal workspace: X01-01 `PASS`, X01-02 `PASS` for the retry and previously `BLOCKED` on the external volume, X01-03 `PASS`; EXP-01B X01-04 `BLOCKED`, X01-05–17 remain `NOT_RUN` |
 | EXP-02 / X02-01–X02-11 | EP-01–07, GAP-017/019/020/021/025/032, UB-03/04 | Not authorized; NOT_RUN |
 | EXP-03 / X03-01–X03-09 | GAP-001/003/004/008/017/025/035, UB-01/02/04 | Not authorized; NOT_RUN |
 | EXP-04 / X04-01–X04-10 | PKG-01–10, RS-01–20, GAP-006/007/008/014/015/016/021/022/029/031 | Not authorized; NOT_RUN |
@@ -104,3 +104,71 @@ This is the new internal-SSD execution record. It does not overwrite the prior e
 | X01-04–17 | `NOT_RUN` | Explicitly unreleased; no Gateway startup, agent execution, provider call or Checkpoint B/C/D work |
 
 Package `gitHead` was absent from all three npm metadata responses. Tarball integrity is verified; package-to-commit/source equivalence is not claimed. The Hard Budget Validation Gate remains `OPEN`, and UB-01–08 remain unresolved.
+
+## EXP-01 Checkpoint B runtime disposition
+
+| Case | Status | Observed scope / evidence |
+| --- | --- | --- |
+| Isolation preflight | `PASS` for network controls; runtime boundary incomplete | `/usr/bin/sandbox-exec` allowed loopback and denied TEST-NET with `EPERM` in a descendant probe; [`isolation-probe.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-b/isolation-probe.json) |
+| Lifecycle completion | `PASS` within the sandboxed package-preparation scope | OpenClaw pending marker cleared once; [`lifecycle-completion.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-b/lifecycle-completion.json) |
+| X01-04 | `BLOCKED` | Gateway listener opened, but required OpenClaw worker Unix IPC and config notifications returned `EPERM`; no readiness or authenticated hello; [`runtime-attempt-2.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01-b/runtime-attempt-2.json) |
+| X01-05–09 | `NOT_RUN` | No authenticated connection or accepted agent run existed after the X01-04 boundary failure |
+| X01-10–17 | `NOT_RUN` | Not released; no progression beyond Checkpoint B |
+
+Checkpoint B is `BLOCKED`, not a PASS based on a listening port. The prior profile denied required private Unix IPC. EXP-01B's candidate profile passed standalone local-primitive probes but did not qualify the actual Gateway because the pinned OpenClaw broker socket fell back to `/tmp/oc-br-*/resource.sock` after the long internal TMPDIR exceeded the Darwin path limit. Checkpoint B code/evidence changes remain uncommitted pending Coordinator review; the only commit is the accepted Checkpoint A commit.
+
+### EXP-01B harness correction disposition
+
+| Case | Status | Observed scope / evidence |
+| --- | --- | --- |
+| Test discovery correction | `PASS` | `pnpm test` explicitly enumerated 3 unit files; runtime executable moved outside `test/` |
+| Runtime import guard | `PASS` | Runtime import had no Gateway/provider side effects; direct execution refused without authorization/proof |
+| Isolation qualification | `BLOCKED` | Standalone probes passed, actual OpenClaw broker path was not permitted |
+| X01-04 | `BLOCKED` | Gateway listener opened but readiness and authenticated hello did not complete |
+| X01-05–09 | `NOT_RUN` | No authenticated session/run was available |
+| X01-10–17 | `NOT_RUN` | Not released |
+
+The recovery preserved the accepted Checkpoint A commit and prior B evidence, made no B commit, left no owned process/listener, and stops at Pending Checkpoint B Coordinator Review. A short internal temporary root plus a re-reviewed exact profile rule is the minimal next technical option; it was not run in this bounded recovery.
+
+### EXP-01B targeted Unix socket correction
+
+| Case | Status | Observed scope / evidence |
+| --- | --- | --- |
+| Previous broker path | `BLOCKED` | Internal TMPDIR template measured 118 bytes; OpenClaw required `/tmp` fallback |
+| Corrected broker path | `PASS` | Unique canonical `/private/tmp` root; 79 bytes, 24-byte margin; no fallback |
+| Isolation preflight | `PASS` | Private IPC, fs notifications, descendants, loopback, denial and protected-fixture probes passed before Gateway startup |
+| Deadline regression | `PASS` | 9/9 tests; 120-second startup budget retained and cleanup separated |
+| X01-04 | `BLOCKED` | No SDK hello/readiness recorded because Gateway silently paired the synthetic CLI device while harness waited for pending pairing |
+| X01-05–09 | `NOT_RUN` | No recorded authenticated hello/run released downstream tests |
+| X01-10–17 | `NOT_RUN` | Not released |
+
+The remaining blocker is the harness's unhandled supported silent-pairing observation. No second retry was made. The Hard Budget Validation Gate remains `OPEN`.
+
+### EXP-01B authentication and silent-pairing correction — `retry-x01d`
+
+This execution records the targeted harness correction separately from the earlier silent-pairing observation. The state machine covers exact pending SDK pairing, supported silent/already-paired observation, unrelated paired/pending devices, authentication rejection, scope/protocol mismatch, ambiguous close and deadline expiry. It never treats a CLI device listing or silent approval as SDK authentication proof. `pnpm test` passed 16/16, including the seven new authentication/readiness regression cases; `pnpm check:knowledge` passed the approved P0 and all eight knowledge hashes.
+
+The required process-isolation preflight was attempted once in the actual launch context and was blocked by the outer Codex sandbox rejecting nested `/usr/bin/sandbox-exec` (`sandbox_apply: Operation not permitted`). No Gateway startup followed. This does not change the earlier standalone probe result and does not establish a new runtime isolation PASS.
+
+| Scope | Status | Evidence / limitation |
+| --- | --- | --- |
+| Authentication harness correction | `PASS` | `experiments/exp-01/auth-state-machine.mjs`; public SDK and protocol contracts only |
+| Same-context isolation preflight | `BLOCKED` | [`preflight-attempt.json`](/Users/maduro/Developer/mkt-agents-poc/evidence/EXP-01/retry-x01d/preflight-attempt.json); outer execution boundary prevented probe application |
+| X01-04 | `BLOCKED` | No Gateway launch, authenticated hello or readiness measurement in this execution |
+| X01-05–09 | `NOT_RUN` | X01-04 prerequisite not satisfied |
+| X01-10–17 | `NOT_RUN` | Not authorized |
+
+The prior socket correction, previous runtime attempt and accepted Checkpoint A evidence remain separate. Mock-provider request count for this execution was 0. No evidence of external egress, credential access or unauthorized dispatch was produced; absence of such contact is limited to the fact that Gateway was not started.
+
+### Owner-operated X01-04 preparation
+
+The harness review corrected sticky terminal failures, exact pending-device/request correlation, role and exact-scope authorization (including privilege-elevation rejection), typed health readiness and same-connection-generation binding. The owner-only launcher enforces Node v24.22.3 ARM64 and the internal workspace, executes fresh same-context probes under the existing `/usr/bin/sandbox-exec` profile, refuses startup on any failed mandatory probe, and stops immediately after X01-04. No unsandboxed fallback or elevated permission path was added.
+
+The prepared command is:
+
+```sh
+cd /Users/maduro/Developer/mkt-agents-poc
+PATH=/Users/maduro/.nvm/versions/node/v24.22.3/bin:/usr/bin:/bin EXP01B_AUTHORIZED=1 /Users/maduro/.nvm/versions/node/v24.22.3/bin/node scripts/run-exp-01b-integration.mjs
+```
+
+This preparation has no runtime result. The next owner execution is expected to emit sanitized evidence under `evidence/EXP-01/owner-x01-04/`; X01-05–17 remain `NOT_RUN` regardless of X01-04 outcome.

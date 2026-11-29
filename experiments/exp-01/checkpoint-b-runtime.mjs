@@ -1,0 +1,689 @@
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import path from 'node:path';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import { pathToFileURL } from 'node:url';
+
+import { GatewayClient } from '@openclaw/gateway-client';
+import {
+  ConnectErrorDetailCodes,
+  classifyGatewayConnectFailure,
+  readConnectErrorDetailCode,
+  readPairingConnectErrorDetails,
+} from '@openclaw/gateway-protocol/connect-error-details';
+import { createAuthenticationStateMachine } from './auth-state-machine.mjs';
+import { brokerSocketPathInfo } from './socket-path.mjs';
+import { remainingBudgetMs } from './runtime-deadline.mjs';
+
+const execFileAsync = promisify(execFile);
+const nodePath = process.execPath;
+const repoRoot = process.cwd();
+const runtimeRoot = path.join(repoRoot, '.poc-local', 'retry-x01-b');
+const stateDir = path.join(runtimeRoot, 'state');
+const configDir = path.join(runtimeRoot, 'config');
+const homeDir = path.join(runtimeRoot, 'home');
+const workspaceDir = path.join(runtimeRoot, 'workspace');
+const evidenceDir = path.join(repoRoot, 'evidence', 'EXP-01', process.env.EXP01B_EVIDENCE_RUN ?? 'retry-x01-d');
+const openclawEntrypoint = path.join(repoRoot, 'node_modules', 'openclaw', 'openclaw.mjs');
+const sandboxProfile = process.env.EXP01B_SANDBOX_PROFILE ?? path.join(runtimeRoot, 'loopback-only.sb');
+const gatewayToken = `exp01-b-gateway-${createHash('sha256').update(String(process.pid)).digest('hex').slice(0, 20)}`;
+const marker = `EXP01-B-MOCK-${createHash('sha256').update(`${Date.now()}:${process.pid}`).digest('hex').slice(0, 12)}`;
+const maxRequests = 10;
+const timeouts = {
+  startupMs: 120_000,
+  rpcMs: 15_000,
+  runMs: 60_000,
+  shutdownMs: 10_000,
+};
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function ensureDirs() {
+  await Promise.all([
+    fs.mkdir(configDir, { recursive: true, mode: 0o700 }),
+    fs.mkdir(stateDir, { recursive: true, mode: 0o700 }),
+    fs.mkdir(homeDir, { recursive: true, mode: 0o700 }),
+    fs.mkdir(workspaceDir, { recursive: true, mode: 0o700 }),
+    fs.mkdir(evidenceDir, { recursive: true, mode: 0o700 }),
+  ]);
+}
+
+async function freePort(host = '127.0.0.1') {
+  const server = net.createServer();
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, host, resolve);
+  });
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  await new Promise((resolve) => server.close(resolve));
+  if (!port) throw new Error('free port allocation returned no port');
+  return port;
+}
+
+function withDeadline(promise, ms, label) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} exceeded ${ms}ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+function withRemainingDeadline(promise, startedAt, budgetMs, label) {
+  const remainingMs = remainingBudgetMs(startedAt, budgetMs);
+  if (remainingMs <= 0) return Promise.reject(new Error(`${label} exceeded remaining budget`));
+  return withDeadline(promise, remainingMs, label);
+}
+
+function runWithRemainingDeadline(operation, startedAt, budgetMs, label) {
+  const remainingMs = remainingBudgetMs(startedAt, budgetMs);
+  if (remainingMs <= 0) return Promise.reject(new Error(`${label} exceeded remaining budget`));
+  return withDeadline(operation(), remainingMs, label);
+}
+
+function sanitize(value) {
+  return String(value ?? '')
+    .replaceAll(gatewayToken, '<synthetic-gateway-token>')
+    .replaceAll(/exp01-b-gateway-[a-z0-9]+/giu, '<synthetic-gateway-token>')
+    .replaceAll(/(authorization\s*[:=]\s*bearer\s+)[^\s,}]+/giu, '$1<redacted>')
+    .replaceAll(/(token|password|deviceToken|signature|privateKeyPem)\s*([:=])\s*["']?[^,"'}\s]+/giu, '$1$2<redacted>');
+}
+
+function publicKeyRawBase64UrlFromPem(publicKeyPem) {
+  const der = createPublicKey(publicKeyPem).export({ type: 'spki', format: 'der' });
+  return der.subarray(-32).toString('base64url');
+}
+
+function createDeviceIdentity() {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const privateKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const publicKeyPem = publicKey.export({ type: 'spki', format: 'pem' });
+  const publicKeyRaw = publicKey.export({ type: 'spki', format: 'der' }).subarray(-32);
+  return {
+    deviceId: createHash('sha256').update(publicKeyRaw).digest('hex'),
+    privateKeyPem,
+    publicKeyPem,
+  };
+}
+
+function createMockProvider() {
+  let requestCount = 0;
+  let firstRequest;
+  let delayedRequest;
+  let releaseDelayed;
+  const requests = [];
+  const requestBarrier = new Promise((resolve) => { firstRequest = resolve; });
+  const delayedBarrier = new Promise((resolve) => { delayedRequest = resolve; });
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const bodyText = Buffer.concat(chunks).toString('utf8');
+    let body = null;
+    try { body = JSON.parse(bodyText); } catch { /* recorded as malformed fixture data */ }
+    requestCount += 1;
+    const entry = {
+      count: requestCount,
+      method: req.method,
+      url: req.url,
+      bodySha256: createHash('sha256').update(bodyText).digest('hex'),
+      stream: body?.stream === true,
+      messageMarker: typeof body?.messages?.at(-1)?.content === 'string' ? body.messages.at(-1).content.includes(marker) : false,
+    };
+    requests.push(entry);
+    if (requestCount === 1) firstRequest(entry);
+    if (requestCount > maxRequests) {
+      res.writeHead(429, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'request cap exceeded' } }));
+      return;
+    }
+    if (req.method === 'GET' && req.url?.endsWith('/models')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ object: 'list', data: [{ id: 'mock-model', object: 'model', owned_by: 'exp-01' }] }));
+      return;
+    }
+    if (req.method !== 'POST' || !req.url?.endsWith('/chat/completions')) {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'not found' } }));
+      return;
+    }
+    const isDelayed = typeof body?.messages?.at(-1)?.content === 'string' && body.messages.at(-1).content.includes('EXP01-CANCEL');
+    if (isDelayed) {
+      delayedRequest(entry);
+      await new Promise((resolve) => { releaseDelayed = resolve; });
+    }
+    if (res.destroyed) return;
+    const now = Math.floor(Date.now() / 1000);
+    const common = { id: `chatcmpl-${marker}`, object: 'chat.completion.chunk', created: now, model: 'mock-model' };
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache',
+      connection: 'keep-alive',
+    });
+    res.write(`data: ${JSON.stringify({ ...common, choices: [{ index: 0, delta: { role: 'assistant', content: `${marker}-PART-1` }, finish_reason: null }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ ...common, choices: [{ index: 0, delta: { content: '-PART-2' }, finish_reason: null }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ ...common, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
+    res.end('data: [DONE]\n\n');
+  });
+  return {
+    server,
+    requestBarrier,
+    delayedBarrier,
+    releaseDelayed: () => releaseDelayed?.(),
+    requests,
+    get requestCount() { return requestCount; },
+    async listen() {
+      const port = await freePort();
+      await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(port, '127.0.0.1', resolve);
+      });
+      return port;
+    },
+    async close() {
+      await new Promise((resolve) => server.close(() => resolve()));
+    },
+  };
+}
+
+function runtimeEnv(port, mockPort) {
+  const runtimeTempDir = process.env.TMPDIR ?? path.join(runtimeRoot, 'tmp');
+  return {
+    PATH: `${path.dirname(nodePath)}:/usr/bin:/bin`,
+    HOME: homeDir,
+    TMPDIR: runtimeTempDir,
+    OPENCLAW_STATE_DIR: stateDir,
+    OPENCLAW_CONFIG_PATH: path.join(configDir, 'openclaw.json'),
+    OPENCLAW_WORKSPACE_DIR: workspaceDir,
+    OPENCLAW_SKIP_CHANNELS: '1',
+    OPENCLAW_GATEWAY_PORT: String(port),
+    OPENCLAW_GATEWAY_TOKEN: gatewayToken,
+    OPENCLAW_LOG_LEVEL: 'warn',
+    NODE_NO_WARNINGS: '1',
+    EXP01_MOCK_PORT: String(mockPort),
+  };
+}
+
+async function writeConfig(port, mockPort) {
+  const config = {
+    gateway: {
+      mode: 'local',
+      bind: 'loopback',
+      port,
+      auth: { mode: 'token', token: gatewayToken },
+    },
+    agents: {
+      defaults: {
+        workspace: workspaceDir,
+        skipBootstrap: true,
+        model: { primary: 'mock/mock-model', fallbacks: [] },
+        timeoutSeconds: 60,
+        maxConcurrent: 1,
+      },
+    },
+    models: {
+      mode: 'replace',
+      providers: {
+        mock: {
+          baseUrl: `http://127.0.0.1:${mockPort}/v1`,
+          api: 'openai-completions',
+          auth: 'none',
+          timeoutSeconds: 2,
+          models: [{
+            id: 'mock-model',
+            name: 'EXP-01 loopback mock',
+            reasoning: false,
+            input: ['text'],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            contextWindow: 4096,
+            contextTokens: 3072,
+            maxTokens: 256,
+            compat: { supportsTools: false, supportsTemperature: false },
+          }],
+        },
+      },
+    },
+    channels: {},
+  };
+  await fs.writeFile(path.join(configDir, 'openclaw.json'), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+}
+
+function spawnGateway(port, mockPort) {
+  const stdout = [];
+  const stderr = [];
+  const child = spawn(nodePath, [openclawEntrypoint, 'gateway', 'run', '--port', String(port), '--bind', 'loopback', '--auth', 'token', '--token', gatewayToken, '--verbose'], {
+    cwd: repoRoot,
+    env: runtimeEnv(port, mockPort),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout.on('data', (chunk) => stdout.push(chunk.toString()));
+  child.stderr.on('data', (chunk) => stderr.push(chunk.toString()));
+  return {
+    child,
+    stdout,
+    stderr,
+    snapshot() { return { stdout: sanitize(stdout.join('')).slice(-12000), stderr: sanitize(stderr.join('')).slice(-12000) }; },
+  };
+}
+
+async function waitForTcp(port, ms = timeouts.startupMs) {
+  const started = Date.now();
+  while (Date.now() - started < ms) {
+    try {
+      await new Promise((resolve, reject) => {
+        const socket = net.createConnection({ host: '127.0.0.1', port });
+        socket.once('connect', () => { socket.destroy(); resolve(); });
+        socket.once('error', reject);
+        socket.setTimeout(500, () => { socket.destroy(); reject(new Error('tcp probe timeout')); });
+      });
+      return Date.now() - started;
+    } catch {
+      const remaining = ms - (Date.now() - started);
+      if (remaining <= 0) break;
+      await sleep(Math.min(100, remaining));
+    }
+  }
+  throw new Error(`Gateway TCP port ${port} did not open within ${ms}ms`);
+}
+
+function makeClient({ port, identity, token = gatewayToken, minProtocol = 4, maxProtocol = 4, onHello, onEvent, onClose, onConnectError }) {
+  let storedToken = null;
+  return new GatewayClient({
+    url: `ws://127.0.0.1:${port}`,
+    token,
+    clientName: 'gateway-client',
+    clientVersion: 'exp-01-checkpoint-b',
+    platform: 'macos',
+    deviceFamily: 'exp-01-synthetic',
+    mode: 'cli',
+    role: 'operator',
+    scopes: ['operator.read', 'operator.write'],
+    minProtocol,
+    maxProtocol,
+    requestTimeoutMs: timeouts.rpcMs,
+    preauthHandshakeTimeoutMs: 30_000,
+    deviceIdentity: identity,
+    hostDeps: {
+      signDevicePayload(privateKeyPem, payload) {
+        return sign(null, Buffer.from(payload), createPrivateKey(privateKeyPem)).toString('base64url');
+      },
+      publicKeyRawBase64UrlFromPem,
+      loadDeviceAuthToken() { return storedToken ? { token: storedToken.token, scopes: storedToken.scopes } : null; },
+      storeDeviceAuthToken({ token: nextToken, scopes }) { storedToken = { token: nextToken, scopes }; },
+      clearDeviceAuthToken() { storedToken = null; },
+      logDebug() {},
+      logError() {},
+    },
+    onHelloOk: onHello,
+    onEvent,
+    onClose,
+    onConnectError,
+  });
+}
+
+async function cliJson(args, port, timeoutMs = timeouts.rpcMs) {
+  const result = await execFileAsync(nodePath, [openclawEntrypoint, ...args, '--url', `ws://127.0.0.1:${port}`, '--token', gatewayToken, '--json'], {
+    cwd: repoRoot,
+    env: runtimeEnv(port, 0),
+    timeout: timeoutMs,
+    maxBuffer: 2 * 1024 * 1024,
+  });
+  return JSON.parse(result.stdout);
+}
+
+function connectErrorObservation(error) {
+  const details = error?.details;
+  const pairing = readPairingConnectErrorDetails(details);
+  const classification = classifyGatewayConnectFailure({ details, message: error?.message });
+  const code = readConnectErrorDetailCode(details) ?? (classification.kind === 'pairing-required' ? ConnectErrorDetailCodes.PAIRING_REQUIRED : null);
+  return {
+    code,
+    kind: classification.kind,
+    requestId: pairing?.requestId ?? null,
+    reason: pairing?.reason ?? null,
+    deviceId: pairing?.deviceId ?? null,
+    requestedRole: pairing?.requestedRole ?? null,
+    requestedScopes: Array.isArray(pairing?.requestedScopes) ? pairing.requestedScopes : [],
+  };
+}
+
+function sanitizedAuthSnapshot(snapshot) {
+  return {
+    status: snapshot.status,
+    action: snapshot.action,
+    terminalFailure: snapshot.terminalFailure,
+    lastEventIgnored: snapshot.lastEventIgnored,
+    sdkHelloObserved: snapshot.sdkHelloObserved,
+    readinessObserved: snapshot.readinessObserved,
+    connectionGeneration: snapshot.connectionGeneration ? '<connection-id>' : null,
+    effectiveRole: snapshot.effectiveRole,
+    effectiveScopes: snapshot.effectiveScopes,
+    pairing: snapshot.pairing ? {
+      requestId: snapshot.pairing.requestId ? '<synthetic-pairing-request>' : null,
+      reason: snapshot.pairing.reason ?? null,
+      approvedVia: snapshot.pairing.approvedVia ?? null,
+      exactDevice: snapshot.pairing.exactDevice ?? false,
+    } : null,
+    transitions: snapshot.transitions,
+  };
+}
+
+async function inspectAndApproveExactPairing({ port, identity, pairingDetails, startupStartedAt, auth }) {
+  let last = { pendingCount: 0, pairedCount: 0, exactPending: false, exactPaired: false };
+  while (remainingBudgetMs(startupStartedAt, timeouts.startupMs) > 0) {
+    const remainingMs = remainingBudgetMs(startupStartedAt, timeouts.startupMs);
+    try {
+      const listing = await cliJson(['devices', 'list'], port, Math.min(timeouts.rpcMs, remainingMs));
+      const observed = auth.observeDeviceListing(listing);
+      const pending = Array.isArray(listing.pending) ? listing.pending : (Array.isArray(listing.pendingRequests) ? listing.pendingRequests : []);
+      const paired = Array.isArray(listing.paired) ? listing.paired : [];
+      const request = auth.selectExactPendingRequest(listing);
+      last = {
+        pendingCount: pending.length,
+        pairedCount: paired.length,
+        exactPending: observed.transitions.at(-1)?.exactPending === true,
+        exactPaired: observed.transitions.at(-1)?.exactPaired === true,
+      };
+      if (request) {
+        const approvalRemainingMs = remainingBudgetMs(startupStartedAt, timeouts.startupMs);
+        if (approvalRemainingMs <= 0) break;
+        const approved = await cliJson(['devices', 'approve', request.requestId], port, Math.min(timeouts.rpcMs, approvalRemainingMs));
+        return {
+          disposition: 'approved-exact-sdk-device',
+          requestId: '<synthetic-pairing-request>',
+          approved: Boolean(approved),
+          cliProbeIdentityDistinct: true,
+          last,
+        };
+      }
+      if (last.exactPaired) {
+        return {
+          disposition: 'already-or-silently-paired-exact-sdk-device',
+          requestId: '<synthetic-pairing-request>',
+          approved: false,
+          cliProbeIdentityDistinct: true,
+          last,
+        };
+      }
+    } catch {
+      // The CLI is an administrative observation/approval path only. SDK hello remains the proof.
+    }
+    const afterProbeMs = remainingBudgetMs(startupStartedAt, timeouts.startupMs);
+    if (afterProbeMs > 0) await sleep(Math.min(250, afterProbeMs));
+  }
+  throw new Error(`exact SDK pairing transition did not complete: ${JSON.stringify(last)}`);
+}
+
+async function stopChild(child) {
+  if (!child || child.exitCode !== null) return { exitCode: child?.exitCode ?? null, signal: child?.signalCode ?? null };
+  child.kill('SIGTERM');
+  const exited = await Promise.race([
+    new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal }))),
+    sleep(timeouts.shutdownMs).then(() => null),
+  ]);
+  if (!exited) {
+    child.kill('SIGKILL');
+    return await withDeadline(new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal }))), 5000, 'owned-child termination');
+  }
+  return { exitCode: exited.code, signal: exited.signal };
+}
+
+async function main() {
+  await ensureDirs();
+  const mock = createMockProvider();
+  const mockPort = await mock.listen();
+  const gatewayPort = await freePort();
+  await writeConfig(gatewayPort, mockPort);
+  const gateway = spawnGateway(gatewayPort, mockPort);
+  const startedAt = Date.now();
+  const result = {
+    status: 'FAIL',
+    mechanism: '/usr/bin/sandbox-exec',
+    profile: sandboxProfile,
+    node: { executable: nodePath, version: process.version },
+    runtime: {
+      tempDir: process.env.TMPDIR ?? null,
+      brokerSocket: process.env.TMPDIR ? brokerSocketPathInfo(process.env.TMPDIR) : null,
+    },
+    gateway: { port: gatewayPort, mockPort, pid: gateway.child.pid, executable: nodePath },
+    observations: {},
+    errors: [],
+  };
+  let clients = [];
+  let cleanupStartedAt = null;
+  try {
+    result.observations.startupBudgetMs = timeouts.startupMs;
+    result.observations.tcpReadyMs = await waitForTcp(gatewayPort, remainingBudgetMs(startedAt, timeouts.startupMs));
+    const identity = createDeviceIdentity();
+    const auth = createAuthenticationStateMachine({
+      deviceId: identity.deviceId,
+      publicKey: publicKeyRawBase64UrlFromPem(identity.publicKeyPem),
+      clientId: 'gateway-client',
+      clientMode: 'cli',
+      role: 'operator',
+      scopes: ['operator.read', 'operator.write'],
+    });
+    const helloEvents = [];
+    let resolveAuth;
+    let rejectAuth;
+    let authSettled = false;
+    let pairingPromise = null;
+    const authPromise = new Promise((resolve, reject) => {
+      resolveAuth = (value) => { if (!authSettled) { authSettled = true; resolve(value); } };
+      rejectAuth = (error) => { if (!authSettled) { authSettled = true; reject(error); } };
+    });
+    const handleConnectError = (error) => {
+      const observed = connectErrorObservation(error);
+      result.observations.connectErrors ??= [];
+      result.observations.connectErrors.push({
+        code: observed.code,
+        kind: observed.kind,
+        requestId: observed.requestId ? '<synthetic-pairing-request>' : null,
+        reason: observed.reason,
+      });
+      const snapshot = auth.observeSdkError(observed);
+      result.observations.authentication = sanitizedAuthSnapshot(snapshot);
+      if (snapshot.lastEventIgnored) return;
+      if (snapshot.terminalFailure) {
+        rejectAuth(new Error(`SDK authentication state rejected: ${snapshot.status}`));
+        return;
+      }
+      if (observed.code === ConnectErrorDetailCodes.PAIRING_REQUIRED && !pairingPromise) {
+        pairingPromise = inspectAndApproveExactPairing({
+          port: gatewayPort,
+          identity,
+          pairingDetails: observed,
+          startupStartedAt: startedAt,
+          auth,
+        }).then((pairing) => {
+          result.observations.pairing = pairing;
+          // Pairing rejection pauses the public client's reconnect loop. Start
+          // the same SDK client again after the exact request is approved.
+          client.start();
+          return pairing;
+        }).catch((pairingError) => {
+          rejectAuth(pairingError);
+        });
+      } else if (observed.code !== ConnectErrorDetailCodes.PAIRING_REQUIRED) {
+        rejectAuth(new Error(`SDK authentication rejected: ${observed.code ?? observed.kind}`));
+      }
+    };
+    const client = makeClient({
+      port: gatewayPort,
+      identity,
+      onHello: (hello) => {
+        const snapshot = auth.observeSdkHello(hello);
+        result.observations.authentication = sanitizedAuthSnapshot(snapshot);
+        if (snapshot.lastEventIgnored) return;
+        if (snapshot.status === 'authenticated') resolveAuth(hello);
+        else rejectAuth(new Error(`SDK hello did not satisfy protocol/auth scope requirements: ${snapshot.status}`));
+      },
+      onEvent: (event) => helloEvents.push({ event: event.event, seq: event.seq }),
+      onClose: (_code, _reason, info) => {
+        if (info?.connectError) handleConnectError(info.connectError);
+        else if (!authSettled && !pairingPromise) rejectAuth(new Error('SDK connection closed before authenticated hello'));
+      },
+      onConnectError: handleConnectError,
+    });
+    clients.push(client);
+    client.start();
+    const hello = await withRemainingDeadline(authPromise, startedAt, timeouts.startupMs, 'authenticated Gateway hello');
+    result.observations.authenticationElapsedMs = Date.now() - startedAt - result.observations.tcpReadyMs;
+    result.observations.hello = {
+      protocol: hello.protocol,
+      serverVersion: hello.server?.version,
+      connId: '<connection-id>',
+      authRole: hello.auth?.role,
+      authScopes: hello.auth?.scopes,
+      methods: hello.features?.methods ?? [],
+      events: hello.features?.events ?? [],
+      challengeObserved: helloEvents.some((event) => event.event === 'connect.challenge'),
+      policy: hello.policy ? { maxPayload: hello.policy.maxPayload, tickIntervalMs: hello.policy.tickIntervalMs } : null,
+    };
+    result.observations.clientMetadata = client.getConnectionMetadata();
+
+    const health = await runWithRemainingDeadline(() => client.request('health', { probe: false }), startedAt, timeouts.startupMs, 'health/readiness RPC');
+    const readySnapshot = auth.observeReadiness(health, { generation: hello.server?.connId });
+    result.observations.authentication = sanitizedAuthSnapshot(readySnapshot);
+    if (readySnapshot.status !== 'ready') throw new Error(`Gateway health did not establish readiness: ${readySnapshot.status}`);
+    result.observations.readinessElapsedMs = Date.now() - startedAt;
+    result.observations.startupElapsedMs = result.observations.readinessElapsedMs;
+    result.observations.startupWithinBudget = result.observations.startupElapsedMs <= timeouts.startupMs;
+    result.disposition = {
+      'X01-04': 'PASS',
+      'X01-05': 'NOT_RUN',
+      'X01-06': 'NOT_RUN',
+      'X01-07': 'NOT_RUN',
+      'X01-08': 'NOT_RUN',
+      'X01-09': 'NOT_RUN',
+      'X01-10-17': 'NOT_RUN',
+    };
+    result.status = 'PASS';
+    return;
+
+    // Checkpoint B X01-05–09 execution remains intentionally unreachable in
+    // the owner-operated launcher. It is retained for later released scope.
+    const agents = await withDeadline(client.request('agents.list', {}), timeouts.rpcMs, 'agents.list RPC');
+    const sessions = await withDeadline(client.request('sessions.list', { limit: 20 }), timeouts.rpcMs, 'sessions.list RPC');
+    const models = await withDeadline(client.request('models.list', {}), timeouts.rpcMs, 'models.list RPC');
+    const malformed = await client.request('sessions.list', { limit: 0 }).then(() => ({ accepted: true })).catch((error) => ({ accepted: false, error: sanitize(error.message) }));
+    const unauthorized = await client.request('config.patch', { raw: '{}' }).then(() => ({ accepted: true })).catch((error) => ({ accepted: false, error: sanitize(error.message) }));
+    result.observations.rpc = {
+      health: Boolean(health),
+      agentsList: Array.isArray(agents?.agents),
+      sessionsList: Array.isArray(sessions?.sessions),
+      modelsList: Array.isArray(models?.models),
+      malformed,
+      unauthorizedAdminMutation: unauthorized,
+    };
+
+    const sessionKey = `agent:main:exp01-${createHash('sha256').update(marker).digest('hex').slice(0, 10)}`;
+    const created = await withDeadline(client.request('sessions.create', { key: sessionKey, idempotencyKey: `create-${marker}` }), timeouts.rpcMs, 'sessions.create RPC');
+    const effectiveSessionKey = created?.sessionKey ?? created?.key ?? sessionKey;
+    const idempotencyKey = `send-${marker}`;
+    const send = await withDeadline(client.request('chat.send', {
+      sessionKey: effectiveSessionKey,
+      message: `Return the deterministic marker ${marker}`,
+      idempotencyKey,
+      timeoutMs: 60_000,
+    }), timeouts.rpcMs, 'chat.send acknowledgement');
+    await withDeadline(mock.requestBarrier, timeouts.runMs, 'mock provider dispatch');
+    const history = await withDeadline(client.request('chat.history', { sessionKey: effectiveSessionKey, limit: 100 }), timeouts.rpcMs, 'chat.history RPC');
+    const duplicate = await withDeadline(client.request('chat.send', {
+      sessionKey: effectiveSessionKey,
+      message: `Return the deterministic marker ${marker}`,
+      idempotencyKey,
+      timeoutMs: 60_000,
+    }), timeouts.rpcMs, 'duplicate chat.send acknowledgement');
+    result.observations.agent = {
+      sessionKey: '<synthetic-session-key>',
+      create: { accepted: Boolean(created) },
+      send: { accepted: Boolean(send), runId: send?.runId ? '<run-id>' : null, status: send?.status },
+      providerRequestsAfterDispatch: mock.requestCount,
+      historyHasMarker: JSON.stringify(history).includes(marker),
+      duplicateDidNotIncreaseProviderCount: mock.requestCount === 1,
+      duplicate: { status: duplicate?.status, runId: duplicate?.runId ? '<run-id>' : null },
+    };
+
+    const restartIdentity = identity;
+    await client.stopAndWait({ timeoutMs: timeouts.shutdownMs });
+    const firstGeneration = hello.server?.connId ?? null;
+    let reconnectClient;
+    const client2Hello = new Promise((resolve, reject) => {
+      reconnectClient = makeClient({
+        port: gatewayPort,
+        identity: restartIdentity,
+        onHello: resolve,
+        onClose: (_code, _reason, info) => { if (info?.connectError) reject(info.connectError); },
+      });
+      clients.push(reconnectClient);
+      reconnectClient.start();
+    });
+    const reconnectHello = await withDeadline(client2Hello, timeouts.startupMs, 'reconnect hello');
+    const historyAfterReconnect = await withDeadline(reconnectClient.request('chat.history', { sessionKey: effectiveSessionKey, limit: 100 }), timeouts.rpcMs, 'history after reconnect');
+    result.observations.reconnect = {
+      firstGeneration: firstGeneration ? '<connection-id>' : null,
+      secondGeneration: reconnectHello.server?.connId ? '<connection-id>' : null,
+      distinct: Boolean(firstGeneration && reconnectHello.server?.connId && firstGeneration !== reconnectHello.server.connId),
+      historyAfterReconnect: JSON.stringify(historyAfterReconnect).includes(marker),
+      providerRequestCount: mock.requestCount,
+    };
+    result.status = 'PASS';
+  } catch (error) {
+    result.observations.startupElapsedMs ??= Date.now() - startedAt;
+    result.observations.startupWithinBudget = result.observations.startupElapsedMs <= timeouts.startupMs;
+    result.errors.push(sanitize(error?.stack ?? error?.message ?? error));
+  } finally {
+    cleanupStartedAt = Date.now();
+    for (const client of clients) {
+      try { await client.stopAndWait({ timeoutMs: 2000 }); } catch { client.stop(); }
+    }
+    result.gateway.childExit = await stopChild(gateway.child);
+    result.observations.cleanupElapsedMs = Date.now() - cleanupStartedAt;
+    result.gateway.durationMs = Date.now() - startedAt;
+    result.observations.totalExecutionElapsedMs = result.gateway.durationMs;
+    result.gateway.logs = gateway.snapshot();
+    result.mock = { requestCount: mock.requestCount, requests: mock.requests };
+    await mock.close().catch(() => {});
+    await fs.writeFile(path.join(evidenceDir, 'runtime-result.json'), `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600 });
+  }
+  if (result.status !== 'PASS') {
+    throw new Error(`Checkpoint B runtime harness failed; see ${path.join(evidenceDir, 'runtime-result.json')}`);
+  }
+}
+
+function isDirectExecution() {
+  const entry = process.argv[1];
+  return Boolean(entry && import.meta.url === pathToFileURL(path.resolve(entry)).href);
+}
+
+async function verifyExplicitLauncherContext() {
+  if (process.env.EXP01B_AUTHORIZED !== '1') {
+    throw new Error('refusing runtime launch: EXP01B_AUTHORIZED=1 is required');
+  }
+  if (process.env.EXP01B_LAUNCHER_CONTEXT !== 'verified-probes-v1') {
+    throw new Error('refusing runtime launch: explicit verified integration launcher context is missing');
+  }
+  const proofPath = process.env.EXP01B_ISOLATION_PROOF;
+  if (!proofPath) throw new Error('refusing runtime launch: isolation proof path is missing');
+  const proof = JSON.parse(await fs.readFile(proofPath, 'utf8'));
+  const brokerSocket = brokerSocketPathInfo(process.env.TMPDIR ?? '');
+  if (proof.status !== 'PASS' || proof.testedLaunchContext !== true || proof.nonLoopbackDenied !== true || proof.tempRootMatchesIsolatedRoot !== true || proof.fallbackRequired !== false || proof.socketPathMarginBytes < 16 || !process.env.TMPDIR || brokerSocket.fallbackRequired || !brokerSocket.safeMargin) {
+    throw new Error('refusing runtime launch: isolation proof is not a passing same-context proof');
+  }
+}
+
+// This file is executable only through the explicit integration launcher. It
+// has no top-level Gateway/runtime side effects when imported by any module or
+// discovered by node:test.
+if (isDirectExecution()) {
+  try {
+    await verifyExplicitLauncherContext();
+    await main();
+  } catch (error) {
+    console.error(`Checkpoint B launch refused or failed: ${sanitize(error?.stack ?? error?.message ?? error)}`);
+    process.exitCode = 78;
+  }
+}
