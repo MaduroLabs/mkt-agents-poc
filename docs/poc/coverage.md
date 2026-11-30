@@ -203,7 +203,7 @@ The deterministic correction suite passed `27/27` under Node `v24.22.3`; knowled
 | Exact dependency preparation | `PASS` | OpenClaw and both public SDK packages remain `2026.11.10`; lifecycle scripts disabled during install; complete lockfile preserved |
 | Container resource policy | `PASS` | 2GB/3GB memory, 2 CPUs, PID 256, log rotation, restart disabled and ownership labels inspected on the actual container |
 | Runtime network/filesystem boundary | `PASS` within tested Docker scope | `--network none`, loopback/private IPC/fs notifications/workers, no configured non-loopback addresses or routes, protected fixture `EACCES`, no host mounts or published ports |
-| Deterministic container verification | `PASS` | `35 PASS, 0 FAIL, 0 SKIP`; `check:knowledge` passed; container removed |
+| Deterministic container verification | `PASS` | `34 PASS, 0 FAIL, 1 SKIP` (macOS-only launcher test); host suite `35/35`; `check:knowledge` passed; container removed |
 | X01-04 Gateway startup | `BLOCKED / NOT_RUN` | Prepared launcher only; no Gateway process, authenticated hello, agent execution, provider request or inference |
 | X01-05–17 | `NOT_RUN` | Checkpoint progression was not authorized |
 

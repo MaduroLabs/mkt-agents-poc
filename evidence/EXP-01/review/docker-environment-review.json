@@ -85,7 +85,7 @@
     "runId": "verify-only-1796039188248",
     "status": "PASS",
     "containerExitCode": 0,
-    "deterministicTests": "35 PASS, 0 FAIL, 0 SKIP",
+    "deterministicTests": "34 PASS, 0 FAIL, 1 SKIP (macOS-only launcher test)",
     "knowledgeCheck": "PASS",
     "peakObservedMemory": "227.9MiB / 2GiB",
     "observedCpu": "128.11%",
