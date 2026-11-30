@@ -1,0 +1,124 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import {
+  DOCKER_LIMITS,
+  DOCKER_NETWORK_MODE,
+  DOCKER_PROJECT_LABELS,
+  DOCKER_RUNTIME_USER,
+  dockerResourceArgs,
+  inspectMatchesPolicy,
+  isOwnedResource,
+  policyPasses,
+} from '../docker/exp-01b/docker-policy.mjs';
+import {
+  hasCompleteDockerProbeResults,
+  isCompleteDockerIsolationProof,
+  MANDATORY_DOCKER_PROBES,
+} from '../experiments/exp-01/isolation-contracts.mjs';
+
+const repoRoot = path.resolve(import.meta.dirname, '..');
+const runnerSource = readFileSync(path.join(repoRoot, 'scripts', 'run-exp-01b-docker.mjs'), 'utf8');
+const cleanupSource = readFileSync(path.join(repoRoot, 'scripts', 'cleanup-exp-01b-docker.mjs'), 'utf8');
+
+function inspectedFixture(overrides = {}) {
+  return [{
+    Config: { User: DOCKER_RUNTIME_USER, Labels: { ...DOCKER_PROJECT_LABELS } },
+    HostConfig: {
+      NetworkMode: DOCKER_NETWORK_MODE,
+      PortBindings: {},
+      Privileged: false,
+      ReadonlyRootfs: true,
+      CapDrop: ['ALL'],
+      SecurityOpt: ['no-new-privileges:true'],
+      Memory: DOCKER_LIMITS.memoryBytes,
+      MemorySwap: DOCKER_LIMITS.memorySwapBytes,
+      NanoCpus: DOCKER_LIMITS.nanoCpus,
+      PidsLimit: DOCKER_LIMITS.pidsLimit,
+      LogConfig: { Type: 'json-file', Config: { ...DOCKER_LIMITS.logOptions } },
+      RestartPolicy: { Name: 'no' },
+    },
+    Mounts: [
+      { Type: 'tmpfs', Destination: '/tmp' },
+      { Type: 'tmpfs', Destination: '/run' },
+      { Type: 'tmpfs', Destination: '/workspace/.poc-local' },
+      { Type: 'tmpfs', Destination: '/workspace/evidence/EXP-01' },
+    ],
+    ...overrides,
+  }];
+}
+
+test('Docker launch policy enforces bounded non-root network-none containers', () => {
+  const args = dockerResourceArgs({ name: 'owned', image: 'image:tag', command: ['node', '--version'] });
+  assert.deepEqual(args.slice(0, 4), ['create', '--name', 'owned', '--init']);
+  assert.ok(args.includes('--network'));
+  assert.ok(args.includes('none'));
+  assert.ok(args.includes('--memory'));
+  assert.ok(args.includes('2g'));
+  assert.ok(args.includes('--memory-swap'));
+  assert.ok(args.includes('3g'));
+  assert.ok(args.includes('--pids-limit'));
+  assert.ok(args.includes('256'));
+  assert.ok(args.includes('--restart'));
+  assert.ok(args.includes('no'));
+  assert.equal(args.includes('--privileged'), false);
+  assert.equal(args.includes('-p'), false);
+  assert.equal(args.includes('--network=host'), false);
+  assert.match(args.join(' '), /--cap-drop ALL/iu);
+  assert.match(args.join(' '), /--security-opt no-new-privileges:true/iu);
+});
+
+test('Docker host inspection requires every actual boundary and resource control', () => {
+  const inspected = inspectedFixture();
+  assert.equal(isOwnedResource(inspected[0]), true);
+  assert.equal(policyPasses(inspected), true);
+  assert.equal(inspectMatchesPolicy(inspected).noHostMounts, true);
+
+  assert.equal(policyPasses(inspectedFixture({ HostConfig: { ...inspected[0].HostConfig, NetworkMode: 'host' } })), false);
+  assert.equal(policyPasses(inspectedFixture({ Mounts: [{ Type: 'bind', Destination: '/Users' }] })), false);
+  assert.equal(policyPasses(inspectedFixture({ Config: { User: '0:0', Labels: { ...DOCKER_PROJECT_LABELS } } })), false);
+  assert.equal(policyPasses(inspectedFixture({ HostConfig: { ...inspected[0].HostConfig, PortBindings: { '18789/tcp': [{}] } } })), false);
+});
+
+test('Docker isolation proof requires complete current-attempt probes and host policy', () => {
+  const binding = {
+    attemptId: 'docker-attempt-1',
+    profileDigest: 'digest-1',
+    profileTemplate: 'docker/exp-01b/runtime-boundary.json',
+  };
+  const proof = {
+    proofVersion: 1,
+    status: 'PASS',
+    testedLaunchContext: true,
+    sandboxMechanism: 'docker-network-none',
+    attemptId: binding.attemptId,
+    profileDigest: binding.profileDigest,
+    profileTemplate: binding.profileTemplate,
+    canonicalTempRoot: '/tmp',
+    mandatoryProbeResults: { ...MANDATORY_DOCKER_PROBES },
+    hostPolicy: inspectMatchesPolicy(inspectedFixture()),
+  };
+  assert.equal(hasCompleteDockerProbeResults(proof.mandatoryProbeResults), true);
+  assert.equal(isCompleteDockerIsolationProof(proof, binding), true);
+  assert.equal(isCompleteDockerIsolationProof({ ...proof, attemptId: 'stale' }, binding), false);
+  assert.equal(isCompleteDockerIsolationProof({ ...proof, mandatoryProbeResults: { loopbackTcp: true } }, binding), false);
+  assert.equal(isCompleteDockerIsolationProof({
+    ...proof,
+    mandatoryProbeResults: { ...proof.mandatoryProbeResults, protectedFixturePolicyDenied: false },
+  }, binding), false);
+  assert.equal(isCompleteDockerIsolationProof({
+    ...proof,
+    mandatoryProbeResults: { ...proof.mandatoryProbeResults, noNonLoopbackInterfaces: false },
+  }, binding), false);
+  assert.equal(isCompleteDockerIsolationProof({ ...proof, hostPolicy: { ...proof.hostPolicy, networkNone: false } }, binding), false);
+});
+
+test('Docker lifecycle scripts use project ownership and never global prune', () => {
+  assert.match(runnerSource, /dockerResourceArgs/iu);
+  assert.match(runnerSource, /ensureOwnedContainerRemoved/iu);
+  assert.match(runnerSource, /docker\/exp-01b\/current-isolation-proof\.json/iu);
+  assert.match(cleanupSource, /isOwnedResource/iu);
+  assert.doesNotMatch(cleanupSource, /docker\s+(system|volume|image)\s+prune/iu);
+  assert.doesNotMatch(cleanupSource, /builder\s+prune/iu);
+});

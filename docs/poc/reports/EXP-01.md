@@ -393,3 +393,27 @@ The historical non-loopback positive-control design was also corrected fail-clos
 - No dependency, package version, lockfile, immutable knowledge source or approved P0 source was changed.
 - Gateway, integration launcher, provider, model inference and external network execution were not performed.
 - X01-04 remains `BLOCKED`; X01-05–17 remain `NOT_RUN`; the Hard Budget Validation Gate remains `OPEN`.
+
+## EXP-01B dedicated Docker PoC environment preparation
+
+This is a separate preparation record after the accepted macOS sandbox block. The Owner authorized temporary Docker infrastructure; earlier macOS observations and evidence remain unchanged. No Gateway, agent, inference, provider or X01-04 execution was performed.
+
+Docker Desktop was verified through `desktop-linux` (CLI/server `28.2.2`, Linux ARM64 engine). Global Docker Desktop resource settings were not changed. The official base is `node:24.22.3-bookworm-slim` pinned to `sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530`. The project image is `mkt-agents-exp01b:node-24.22.3-pnpm-12.16.1`, digest `sha256:ea3971b254a633aa9fba330ffe0f46c1f54bcee207531bcfd2e415a513d5d72c`, Linux ARM64, runtime UID/GID `10001:10001`.
+
+Dependency installation is a separate build stage with lifecycle scripts disabled and exact OpenClaw, Gateway Client, Gateway Protocol, Node and pnpm versions preserved. Runtime containers use `--network none`, no published ports, no host networking, no host mounts, non-root/read-only execution, all capabilities dropped, `no-new-privileges`, `2g` memory, `3g` memory-plus-swap, two CPUs, PID limit 256, `json-file` logs with `5m`/2-file rotation and restart disabled. The image has no Gateway default command.
+
+The actual constrained probe passed: loopback TCP, private Unix IPC, filesystem notifications, worker/descendant communication, no configured non-loopback addresses, no default route, controlled non-loopback denial (`ENETUNREACH`), synthetic protected-fixture denial (`EACCES`), absent credential paths and a 57-byte socket path with 46-byte margin. The separate constrained deterministic verification passed `35 PASS, 0 FAIL, 0 SKIP`; `check:knowledge` passed. Evidence is summarized in [`docker-environment-review.json`](../../../evidence/EXP-01/review/docker-environment-review.json); raw per-run Docker snapshots remain ignored.
+
+The verification container observed `227.9MiB / 2GiB`, `128.11%` CPU and 15 PIDs, captured 4,238 log bytes, and was removed successfully. The probe container and all project-owned volumes were also removed. One current project image remains. Docker build cache was observed at approximately `3.839GB` and retained because cache ownership is not established; no global prune was run.
+
+The prepared, not-yet-authorized X01-04 command is:
+
+```sh
+cd /Users/maduro/Developer/mkt-agents-poc
+PATH=/Users/maduro/.nvm/versions/node/v24.22.3/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin \
+EXP01B_AUTHORIZED=1 \
+/Users/maduro/.nvm/versions/node/v24.22.3/bin/node \
+scripts/run-exp-01b-docker.mjs --x01-04
+```
+
+The launcher reruns same-context probes, refuses startup on incomplete proof, uses one owned bounded container and removes it on completion/failure. It has not been run. X01-04 remains `BLOCKED` pending Coordinator review and explicit runtime release; X01-05–17 remain `NOT_RUN`; the Hard Budget Validation Gate remains `OPEN`.

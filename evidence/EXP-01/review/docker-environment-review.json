@@ -1,0 +1,109 @@
+{
+  "recordType": "EXP-01B-docker-environment-preparation",
+  "status": "PREPARED_NOT_EXECUTED",
+  "scope": "Docker environment qualification only; no Gateway, agent, inference or provider execution",
+  "workspace": {
+    "pathClass": "internal-SSD-workspace",
+    "branch": "poc/exp-01",
+    "previousMacOSBlockedRecordPreserved": true
+  },
+  "docker": {
+    "context": "desktop-linux",
+    "cliVersion": "28.2.2",
+    "serverVersion": "28.2.2",
+    "engineArchitecture": "aarch64",
+    "engineOS": "linux",
+    "globalDesktopResourceSettingsChanged": false,
+    "baseImage": "node:24.22.3-bookworm-slim",
+    "baseImageDigest": "sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530",
+    "image": "mkt-agents-exp01b:node-24.22.3-pnpm-12.16.1",
+    "imageDigest": "sha256:ea3971b254a633aa9fba330ffe0f46c1f54bcee207531bcfd2e415a513d5d72c",
+    "imageInspectSizeBytes": 417900354,
+    "dockerSystemDfImageSize": "1.84GB",
+    "imageArchitecture": "arm64",
+    "imageOS": "linux",
+    "runtimeUser": "10001:10001"
+  },
+  "dependencies": {
+    "node": "24.22.3",
+    "pnpm": "12.16.1",
+    "openclaw": "2026.11.10",
+    "gatewayClient": "2026.11.10",
+    "gatewayProtocol": "2026.11.10",
+    "lockfile": "pnpm-lock.yaml",
+    "lifecycleScripts": "disabled",
+    "dependencyInstall": "separate build stage; not performed by runtime containers"
+  },
+  "containerPolicy": {
+    "memory": "2g",
+    "memorySwap": "3g",
+    "cpus": "2",
+    "pidsLimit": 256,
+    "network": "none",
+    "publishedPorts": false,
+    "hostNetwork": false,
+    "privileged": false,
+    "nonRoot": true,
+    "readOnlyRoot": true,
+    "capDrop": "ALL",
+    "noNewPrivileges": true,
+    "restart": "no",
+    "logDriver": "json-file",
+    "logRotation": {
+      "maxSize": "5m",
+      "maxFile": 2
+    },
+    "hostMounts": false,
+    "labels": {
+      "com.madurolabs.project": "mkt-agents-poc",
+      "com.madurolabs.experiment": "EXP-01B",
+      "com.madurolabs.lifecycle": "temporary-poc"
+    }
+  },
+  "probeRun": {
+    "runId": "probe-only-1796039176148",
+    "status": "PASS",
+    "proofVersion": 1,
+    "profileTemplate": "docker/exp-01b/runtime-boundary.json",
+    "profileDigest": "a7da7dcf00cc26d9f1e1967bc0e3a7b7c85eae775cc2487942d0c6f902e1f350",
+    "loopbackTcp": true,
+    "privateUnixIpc": true,
+    "filesystemNotifications": true,
+    "workerDescendantCommunication": true,
+    "configuredNonLoopbackInterfaces": 0,
+    "routeCount": 0,
+    "controlledNonLoopbackAttempt": "ENETUNREACH",
+    "protectedFixture": "EACCES",
+    "credentialPathsAbsent": true,
+    "socketPathBytes": 57,
+    "socketPathMarginBytes": 46,
+    "policyInspection": "PASS",
+    "containerExitCode": 0,
+    "cleanupRemovedContainer": true
+  },
+  "verificationRun": {
+    "runId": "verify-only-1796039188248",
+    "status": "PASS",
+    "containerExitCode": 0,
+    "deterministicTests": "35 PASS, 0 FAIL, 0 SKIP",
+    "knowledgeCheck": "PASS",
+    "peakObservedMemory": "227.9MiB / 2GiB",
+    "observedCpu": "128.11%",
+    "observedPids": 15,
+    "capturedLogBytes": 4238,
+    "cleanupRemovedContainer": true
+  },
+  "inventory": {
+    "ownedContainersAfter": 0,
+    "ownedVolumesAfter": 0,
+    "currentOwnedImages": 1,
+    "buildCache": "3.839GB observed; retained because cache ownership is not established",
+    "globalPrune": false
+  },
+  "limitations": [
+    "This qualifies the Docker Linux ARM64 preparation boundary only; it is not native macOS, Windows or Ubuntu compatibility evidence.",
+    "X01-04 was not launched. X01-05 through X01-17 remain NOT_RUN.",
+    "The image contains the pinned OpenClaw packages, but no Gateway process or provider request was executed.",
+    "The Docker daemon reports an 8.2GB engine memory limit; no global Docker Desktop setting was changed and no increase was requested."
+  ]
+}

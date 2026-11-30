@@ -194,3 +194,17 @@ This preparation has no runtime result. The next owner execution is expected to 
 | RV-EXP01-05 | `RESOLVED IN CODE` | [`loopback-local-ipc.sb.template`](../../experiments/exp-01/loopback-local-ipc.sb.template) and [`profile-template-review.json`](../../evidence/EXP-01/review/profile-template-review.json) |
 
 The deterministic correction suite passed `27/27` under Node `v24.22.3`; knowledge/P0 integrity and whitespace checks passed. No Gateway or integration execution occurred. X01-04 remains `BLOCKED` pending Owner execution, and X01-05–17 remain `NOT_RUN`.
+
+## EXP-01B Docker preparation coverage
+
+| Area | Status | Evidence / limitation |
+| --- | --- | --- |
+| Official ARM64 base and pinned image | `PASS` | Node `24.22.3` Bookworm slim, base digest and project image digest recorded in [`docker-environment-review.json`](../../evidence/EXP-01/review/docker-environment-review.json) |
+| Exact dependency preparation | `PASS` | OpenClaw and both public SDK packages remain `2026.11.10`; lifecycle scripts disabled during install; complete lockfile preserved |
+| Container resource policy | `PASS` | 2GB/3GB memory, 2 CPUs, PID 256, log rotation, restart disabled and ownership labels inspected on the actual container |
+| Runtime network/filesystem boundary | `PASS` within tested Docker scope | `--network none`, loopback/private IPC/fs notifications/workers, no configured non-loopback addresses or routes, protected fixture `EACCES`, no host mounts or published ports |
+| Deterministic container verification | `PASS` | `35 PASS, 0 FAIL, 0 SKIP`; `check:knowledge` passed; container removed |
+| X01-04 Gateway startup | `BLOCKED / NOT_RUN` | Prepared launcher only; no Gateway process, authenticated hello, agent execution, provider request or inference |
+| X01-05–17 | `NOT_RUN` | Checkpoint progression was not authorized |
+
+Docker Linux ARM64 preparation does not promote native platform compatibility or resolve the previously blocked macOS runtime result. The Hard Budget Validation Gate remains open.

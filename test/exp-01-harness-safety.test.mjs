@@ -36,7 +36,7 @@ const safeEnv = {
 test('default pnpm test enumerates only deterministic unit tests', () => {
   assert.equal(
     packageJson.scripts.test,
-    'node --test test/knowledge-baseline.test.mjs test/exp-01-public-imports.test.mjs test/exp-01-harness-safety.test.mjs',
+    'node --test test/knowledge-baseline.test.mjs test/exp-01-public-imports.test.mjs test/exp-01-harness-safety.test.mjs test/exp-01-docker-boundary.test.mjs',
   );
   assert.doesNotMatch(packageJson.scripts.test, /checkpoint-b-runtime|openclaw\.mjs|gateway\b/iu);
 });
@@ -140,7 +140,7 @@ test('the reviewed macOS profile fails closed instead of claiming an allow-defau
   assert.match(launcherSource, /dedicated isolated execution environment required/iu);
 });
 
-test('authorized launcher refuses the unqualified profile before fixture, probe or Gateway startup', () => {
+test('authorized launcher refuses the unqualified profile before fixture, probe or Gateway startup', { skip: process.platform !== 'darwin' }, () => {
   assert.throws(
     () => execFileSync(process.execPath, [launcherPath], {
       cwd: repoRoot,

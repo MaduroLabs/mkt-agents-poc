@@ -15,13 +15,14 @@ import {
   readPairingConnectErrorDetails,
 } from '@openclaw/gateway-protocol/connect-error-details';
 import { createAuthenticationStateMachine, isHealthReadyResponse, normalizeScopeList } from './auth-state-machine.mjs';
-import { isCompleteIsolationProof } from './isolation-contracts.mjs';
+import { isCompleteDockerIsolationProof, isCompleteIsolationProof } from './isolation-contracts.mjs';
 import { brokerSocketPathInfo } from './socket-path.mjs';
 import { remainingBudgetMs } from './runtime-deadline.mjs';
 
 const execFileAsync = promisify(execFile);
 const nodePath = process.execPath;
 const repoRoot = process.cwd();
+const runtimeMode = process.env.EXP01B_RUNTIME_MODE ?? 'macos-sandbox';
 const runtimeRoot = path.join(repoRoot, '.poc-local', 'retry-x01-b');
 const stateDir = path.join(runtimeRoot, 'state');
 const configDir = path.join(runtimeRoot, 'config');
@@ -29,7 +30,9 @@ const homeDir = path.join(runtimeRoot, 'home');
 const workspaceDir = path.join(runtimeRoot, 'workspace');
 const evidenceDir = path.join(repoRoot, 'evidence', 'EXP-01', process.env.EXP01B_EVIDENCE_RUN ?? 'retry-x01-d');
 const openclawEntrypoint = path.join(repoRoot, 'node_modules', 'openclaw', 'openclaw.mjs');
-const sandboxProfile = process.env.EXP01B_SANDBOX_PROFILE ?? path.join(runtimeRoot, 'loopback-only.sb');
+const sandboxProfile = runtimeMode === 'docker-linux'
+  ? path.join(repoRoot, 'docker', 'exp-01b', 'runtime-boundary.json')
+  : process.env.EXP01B_SANDBOX_PROFILE ?? path.join(runtimeRoot, 'loopback-only.sb');
 const gatewayToken = `exp01-b-gateway-${createHash('sha256').update(String(process.pid)).digest('hex').slice(0, 20)}`;
 const marker = `EXP01-B-MOCK-${createHash('sha256').update(`${Date.now()}:${process.pid}`).digest('hex').slice(0, 12)}`;
 const maxRequests = 10;
@@ -578,7 +581,7 @@ async function main() {
   const startedAt = Date.now();
   const result = {
     status: 'FAIL',
-    mechanism: '/usr/bin/sandbox-exec',
+    mechanism: runtimeMode === 'docker-linux' ? 'docker-network-none' : '/usr/bin/sandbox-exec',
     profile: sandboxProfile,
     node: { executable: nodePath, version: process.version },
     runtime: {
@@ -817,11 +820,34 @@ async function verifyExplicitLauncherContext() {
   if (process.env.EXP01B_AUTHORIZED !== '1') {
     throw new Error('refusing runtime launch: EXP01B_AUTHORIZED=1 is required');
   }
-  if (process.env.EXP01B_LAUNCHER_CONTEXT !== 'verified-probes-v2') {
-    throw new Error('refusing runtime launch: explicit verified integration launcher context is missing');
+  const expectedLauncherContext = runtimeMode === 'docker-linux' ? 'verified-docker-v1' : 'verified-probes-v2';
+  if (process.env.EXP01B_LAUNCHER_CONTEXT !== expectedLauncherContext) {
+    throw new Error(`refusing runtime launch: explicit ${runtimeMode} launcher context is missing`);
   }
   const proofPath = process.env.EXP01B_ISOLATION_PROOF;
   if (!proofPath) throw new Error('refusing runtime launch: isolation proof path is missing');
+  if (runtimeMode === 'docker-linux') {
+    const canonicalProof = await fs.realpath(proofPath);
+    const expectedProof = path.join(repoRoot, 'docker', 'exp-01b', 'current-isolation-proof.json');
+    const profileTemplate = process.env.EXP01B_PROFILE_TEMPLATE;
+    const expectedProfileDigest = process.env.EXP01B_PROFILE_DIGEST;
+    const attemptId = process.env.EXP01B_ATTEMPT_ID;
+    const proof = JSON.parse(await fs.readFile(canonicalProof, 'utf8'));
+    const actualProfileDigest = createHash('sha256').update(await fs.readFile(sandboxProfile)).digest('hex');
+    if (canonicalProof !== expectedProof
+      || profileTemplate !== 'docker/exp-01b/runtime-boundary.json'
+      || expectedProfileDigest !== actualProfileDigest
+      || !isCompleteDockerIsolationProof(proof, {
+        attemptId,
+        profileDigest: expectedProfileDigest,
+        profileTemplate,
+      })
+      || brokerSocketPathInfo('/tmp').fallbackRequired
+      || !brokerSocketPathInfo('/tmp').safeMargin) {
+      throw new Error('refusing runtime launch: Docker isolation proof is stale, incomplete or not bound to the read-only reviewed image');
+    }
+    return;
+  }
   const proof = JSON.parse(await fs.readFile(proofPath, 'utf8'));
   const isolatedRoot = process.env.EXP01B_ISOLATED_ROOT;
   const protectedRoot = process.env.EXP01B_PROTECTED_ROOT;

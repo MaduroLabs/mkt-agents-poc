@@ -13,3 +13,8 @@ separately approved dedicated isolated execution environment.
 
 `correction-verification.json` records the approved Node 24 deterministic
 verification and confirms that no Gateway or integration execution occurred.
+
+`docker-environment-review.json` records the Owner-authorized Docker Linux
+ARM64 preparation, pinned base/image digests, actual constrained probe,
+resource observations and cleanup. Per-run Docker snapshots remain ignored;
+the tracked record contains no credentials, raw state or sensitive logs.
