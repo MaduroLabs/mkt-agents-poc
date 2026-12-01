@@ -437,3 +437,23 @@ The bounded synthetic lifecycle smoke used run ID `lifecycle-smoke-1796138707915
 Docker resource observations were captured before and after: the project image remained, no owned container or volume remained, and the existing 6.746GB build cache was retained because ownership was not established. No global prune ran. The tracked sanitized record is [`docker-lifecycle-review.json`](../../../evidence/EXP-01/review/docker-lifecycle-review.json); raw per-run state remains ignored.
 
 Verification under Node `v24.22.3` ARM64 and pnpm `12.16.1`: host deterministic tests `35/35 PASS`, Docker build verification `34 PASS, 0 FAIL, 1 SKIP` (macOS-only launcher guard), `check:knowledge PASS`, and `git diff --check PASS`. X01-04 remains unreleased/`BLOCKED`; X01-05–17 remain `NOT_RUN`; the Hard Budget Validation Gate remains `OPEN`.
+
+## EXP-01B final corrections and conditional X01-04 attempt — RV-EXP01-15–17
+
+This separate record starts from reviewed HEAD `64b73fd36a7e37e982bb6e209b282021f6a717bf` and preserves all prior Docker preparation and synthetic-smoke evidence.
+
+| Finding | Status | Correction and verification |
+| --- | --- | --- |
+| RV-EXP01-15 fail-closed cleanup | `RESOLVED IN CODE; TEST PASS` | Inventory queries now return an explicit success state; query or JSON parsing errors fail closed rather than becoming empty lists. Container creation cleans partially created resources when inspection fails. Lifecycle tests verify cleanup and inventory success. |
+| RV-EXP01-16 image identity/concurrency | `RESOLVED IN CODE; TEST PASS` | The exact qualified project image ID is inspected and passed to `docker create`; `--pull never`, base/project identity separation, atomic exclusive locking and resource limits remain enforced. A replacement image was required for the in-container probe-exit gate and was qualified before execution. |
+| RV-EXP01-17 negative lifecycle verification | `RESOLVED IN CODE; TEST PASS` | The runtime entrypoint requires probe exit `0` plus a complete current-attempt proof. Host failure mode returned `78` for a synthetic container exit `23`; missing, malformed and truncated evidence failed closed; bounded log collection occurs during execution; failure cleanup was verified. |
+
+### Conditional X01-04 result
+
+The one authorized Docker X01-04 attempt was `BLOCKED_BEFORE_GATEWAY_STARTUP`. Run ID: `x01-04-1796142018065`; attempt ID: `docker-x01-04-c50ccbe7-4ee6-4fad-8bb3-eeb1b521d0a3`. The fresh in-container probe exited `0` and produced a valid current-attempt proof. The runtime then performed the installed-package lifecycle check; OpenClaw reported `package lifecycle is incomplete` and refused `--help` under the read-only root with `EROFS`, instructing that package scripts be enabled before retry. No unreviewed lifecycle scripts were run.
+
+Because the prerequisite failed, the runtime stopped before Gateway startup. There was no Gateway PID, listener, protocol-v4 hello, readiness response, startup duration, or provider dispatch. Mock-provider requests were `0`. The container returned `78`, was removed, and successful post-cleanup inventory verified zero owned containers and volumes. No automatic retry was made.
+
+The replacement qualified project image is `mkt-agents-exp01b:node-24.22.3-pnpm-12.16.1`, ID `sha256:d376d3d7bc6a551c1b442810319ce63527775c762fab14908a9c72cbc3d10c31`, Linux ARM64, 418,571,141 bytes. The pinned base remains separate at `sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530`. The container sample was `0.00%` CPU, `0B / 2GiB`, and `0` PIDs because execution stopped during pre-Gateway validation; these are not Gateway utilization measurements. Host filesystem availability was `58Gi`; Docker build cache was `5.255GB` and retained without pruning.
+
+Sanitized evidence: [`docker-final-corrections-review.json`](../../../evidence/EXP-01/review/docker-final-corrections-review.json). Raw attempt evidence remains ignored at `evidence/EXP-01/docker/x01-04-1796142018065/`. X01-05–17 remain `NOT_RUN`; the Hard Budget Validation Gate remains `OPEN`.

@@ -25,3 +25,9 @@ official base digest, records the current-attempt synthetic smoke and its
 cleanup, and preserves the earlier fail-closed attempt mismatch. It contains
 no credentials, raw runtime state or unreviewed logs. No Gateway or inference
 was executed.
+
+`docker-final-corrections-review.json` records RV-EXP01-15–17, the qualified
+replacement image, negative lifecycle checks, and the one conditional X01-04
+attempt. The attempt stopped before Gateway startup when the installed package
+reported incomplete lifecycle state under the read-only root. It contains no
+credentials, raw runtime state or unreviewed logs.

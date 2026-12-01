@@ -222,3 +222,16 @@ Docker Linux ARM64 preparation does not promote native platform compatibility or
 | X01-05–17 | `NOT_RUN` | Checkpoint progression remains unreleased |
 
 The tracked sanitized correction record is [`docker-lifecycle-review.json`](../../evidence/EXP-01/review/docker-lifecycle-review.json). The Hard Budget Validation Gate remains open.
+
+## EXP-01B final corrections and conditional X01-04 result — RV-EXP01-15–17
+
+| Area | Status | Evidence / limitation |
+| --- | --- | --- |
+| Fail-closed inventory and partial-create cleanup | `PASS` within tested scope | Query/parse errors fail closed; lifecycle tests verified cleanup and successful post-cleanup inventory |
+| Exact image identity and concurrency | `PASS` within tested scope | Replacement project image ID qualified; creation uses that ID and `--pull never`; atomic lock regression passed |
+| Negative lifecycle behavior | `PASS` within tested scope | Host failure returned `78` for synthetic exit `23`; missing/malformed/truncated evidence rejected; bounded log collection and failure cleanup passed |
+| X01-04 fresh isolation preflight | `PASS` within tested scope | Probe exited `0`; complete current-attempt Docker proof accepted in the actual runtime container |
+| X01-04 Gateway startup/readiness | `BLOCKED` | OpenClaw package lifecycle incomplete; `--help` hit `EROFS` under read-only root before Gateway startup |
+| X01-05–17 | `NOT_RUN` | X01-04 prerequisite was not satisfied |
+
+The sanitized final record is [`docker-final-corrections-review.json`](../../evidence/EXP-01/review/docker-final-corrections-review.json). No Gateway PID, listener, protocol-v4 hello, readiness result, provider request, or Gateway resource measurement exists for this attempt. Cleanup left zero owned containers and volumes. The Hard Budget Validation Gate remains open.

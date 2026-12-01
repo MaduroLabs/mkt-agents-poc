@@ -54,7 +54,8 @@ async function run() {
   });
   const probe = parseLastJsonLine(probeExecution.stdout);
   if (probe && hostPolicy) probe.hostPolicy = hostPolicy;
-  const proofValid = Boolean(probe && isCompleteDockerIsolationProof(probe, {
+  const probePassed = probeExecution.exitCode === 0;
+  const proofValid = Boolean(probePassed && probe && isCompleteDockerIsolationProof(probe, {
     attemptId,
     profileDigest,
     profileTemplate,
@@ -98,6 +99,7 @@ async function run() {
     probeExecution: {
       exitCode: probeExecution.exitCode,
       signal: probeExecution.signal,
+      passed: probePassed,
       stderr: bounded(probeExecution.stderr),
     },
     runtimeExecution: runtimeExecution ? {
