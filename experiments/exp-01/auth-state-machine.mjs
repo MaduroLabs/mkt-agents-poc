@@ -135,11 +135,60 @@ function analyzeListing(listing, expected) {
 }
 
 /** The public health RPC returns a health object; truthiness alone is insufficient. */
-export function isHealthReadyResponse(response) {
-  if (!isRecord(response) || response.ok !== true || response.coreReady !== true) return false;
-  if (response.ts !== undefined && (!Number.isSafeInteger(response.ts) || response.ts < 0)) return false;
+function isStringRecord(value) {
+  return isRecord(value) && Object.values(value).every((item) => typeof item === 'string');
+}
+
+function isHealthSummaryShape(response) {
+  if (!isRecord(response)
+    || response.ok !== true
+    || typeof response.coreReady !== 'boolean'
+    || !Number.isSafeInteger(response.ts)
+    || response.ts < 0
+    || !Number.isSafeInteger(response.durationMs)
+    || response.durationMs < 0
+    || !isRecord(response.channels)
+    || !Array.isArray(response.channelOrder)
+    || !response.channelOrder.every((item) => typeof item === 'string')
+    || !isStringRecord(response.channelLabels)
+    || !Number.isSafeInteger(response.heartbeatSeconds)
+    || response.heartbeatSeconds < 0
+    || !Array.isArray(response.agents)
+    || !isRecord(response.sessions)
+    || typeof response.sessions.path !== 'string'
+    || !Number.isSafeInteger(response.sessions.count)
+    || response.sessions.count < 0
+    || !Array.isArray(response.sessions.recent)) {
+    return false;
+  }
   if (response.eventLoop !== undefined && !isRecord(response.eventLoop)) return false;
   return true;
+}
+
+/**
+ * Classification follows the installed public HealthSummary contract and the
+ * pinned Gateway health handler. A false coreReady is a valid transient state;
+ * missing or malformed required fields are never treated as not-ready.
+ */
+export function classifyHealthResponse(response) {
+  if (!isRecord(response)) return 'malformed';
+  if (response.ok === false) return 'failed';
+  if (!isHealthSummaryShape(response)) return 'malformed';
+  return response.coreReady === true ? 'ready' : 'not-ready';
+}
+
+export function isHealthReadyResponse(response) {
+  return classifyHealthResponse(response) === 'ready';
+}
+
+/** Challenge evidence must be tied to the exact SDK attempt and identity. */
+export function hasBoundChallengeSigningEvidence(events, { attemptId = null, deviceId = null } = {}) {
+  if (!nonEmptyString(attemptId) || !nonEmptyString(deviceId) || !Array.isArray(events)) return false;
+  return events.some((event) => isRecord(event)
+    && event.attemptId === attemptId
+    && event.deviceId === deviceId
+    && event.payloadType === 'string'
+    && event.payloadNonEmpty === true);
 }
 
 function shortTransition(state, event, details = {}) {
@@ -176,6 +225,7 @@ export function createAuthenticationStateMachine(expected) {
     pairing: null,
     connectionGeneration: null,
     readinessGeneration: null,
+    readinessClassification: null,
     effectiveRole: null,
     effectiveScopes: [],
     connectionClosed: false,
@@ -194,6 +244,36 @@ export function createAuthenticationStateMachine(expected) {
     state.action = action;
     state.terminalFailure = terminalStatus(status);
     shortTransition(state, 'terminal', details);
+  };
+
+  const observeReadinessPoll = (response, { generation = null } = {}) => {
+    beginEvent();
+    if (state.terminalFailure) return ignoreEvent('readiness');
+    if (state.status === AUTH_STATUS.READY) return ignoreEvent('readiness-duplicate');
+    if (state.status !== AUTH_STATUS.AUTHENTICATED || !validGeneration(generation) || generation !== state.connectionGeneration || state.connectionClosed) {
+      setTerminal(AUTH_STATUS.AMBIGUOUS, 'stop', { reason: 'readiness-not-bound-to-authenticated-generation' });
+      return thisSnapshot();
+    }
+    const classification = classifyHealthResponse(response);
+    state.readinessGeneration = generation;
+    state.readinessClassification = classification;
+    state.readinessObserved = classification === 'ready';
+    if (classification === 'not-ready') {
+      state.action = 'poll-readiness';
+      shortTransition(state, 'readiness-poll', { accepted: false, classification, generation: '<connection-id>' });
+      return thisSnapshot();
+    }
+    if (classification !== 'ready') {
+      setTerminal(AUTH_STATUS.AMBIGUOUS, 'stop', {
+        reason: classification === 'failed' ? 'health-response-readiness-failure' : 'health-response-malformed',
+        classification,
+      });
+      return thisSnapshot();
+    }
+    state.status = AUTH_STATUS.READY;
+    state.action = 'proceed';
+    shortTransition(state, 'readiness', { accepted: true, classification, generation: '<connection-id>' });
+    return thisSnapshot();
   };
 
   return {
@@ -226,25 +306,9 @@ export function createAuthenticationStateMachine(expected) {
       return thisSnapshot();
     },
 
-    observeReadiness(response, { generation = null } = {}) {
-      beginEvent();
-      if (state.terminalFailure) return ignoreEvent('readiness');
-      if (state.status === AUTH_STATUS.READY) return ignoreEvent('readiness-duplicate');
-      if (state.status !== AUTH_STATUS.AUTHENTICATED || !validGeneration(generation) || generation !== state.connectionGeneration || state.connectionClosed) {
-        setTerminal(AUTH_STATUS.AMBIGUOUS, 'stop', { reason: 'readiness-not-bound-to-authenticated-generation' });
-        return thisSnapshot();
-      }
-      state.readinessGeneration = generation;
-      state.readinessObserved = isHealthReadyResponse(response);
-      if (!state.readinessObserved) {
-        setTerminal(AUTH_STATUS.AMBIGUOUS, 'stop', { reason: 'health-response-not-ready-contract' });
-        return thisSnapshot();
-      }
-      state.status = AUTH_STATUS.READY;
-      state.action = 'proceed';
-      shortTransition(state, 'readiness', { accepted: true, generation: '<connection-id>' });
-      return thisSnapshot();
-    },
+    observeReadiness: observeReadinessPoll,
+
+    observeReadinessPoll,
 
     observeConnectionClosed({ generation = null, reason = 'connection-closed' } = {}) {
       beginEvent();

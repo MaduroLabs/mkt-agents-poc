@@ -1,0 +1,103 @@
+{
+  "recordType": "EXP-01B-readiness-contract-challenge-verification",
+  "reviewedHeadBeforeCorrection": "916695a0b251e50766e8628c5ff4767b69201b4b",
+  "runtimeMode": "docker-linux",
+  "sourceContracts": {
+    "healthHandler": "installed openclaw dist health-FQCdFnjs.mjs; pinned source anchor src/gateway/server-methods/health.ts",
+    "healthTypes": "installed public protocol HealthSnapshot/HealthSummary declarations; pinned source anchor src/gateway/health/types.ts",
+    "client": "installed public @openclaw/gateway-client declarations and runtime; hostDeps.signDevicePayload, onHelloOk, onClose and onRequestTiming",
+    "challengeHandling": "installed public client processes connect.challenge separately, records nonce internally, then calls the host signing dependency"
+  },
+  "historicalObservation": {
+    "source": "evidence/EXP-01/review/docker-lifecycle-completion-retry-review.json",
+    "rawHealthPayloadAvailableInCurrentWorkspace": false,
+    "previousTypedContract": false,
+    "previousChallengeObserved": false,
+    "previousDisposition": "BLOCKED",
+    "limitation": "The preserved historical record contains sanitized booleans only; the prior raw health body and challenge nonce are not available and were not reconstructed."
+  },
+  "corrections": {
+    "readiness": {
+      "contract": "HealthSummary required top-level fields plus boolean coreReady",
+      "validNotReady": "coreReady=false is classified as not-ready and polled on the same authenticated connection",
+      "malformed": "missing or invalid required fields fail closed",
+      "failure": "ok=false or an invalid response terminates readiness observation"
+    },
+    "challenge": {
+      "evidence": "public hostDeps.signDevicePayload invocation",
+      "binding": "synthetic device identity and connection-attempt identifier",
+      "payloadRecorded": false,
+      "ordinaryEventChallengeAssumptionRemoved": true
+    },
+    "image": {
+      "projectImageId": "sha256:0902b0f0bf5f7845c751d2ee20a544e1dc17e14b5a9448009a1bde6bad66884d",
+      "baseImageDigest": "sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530",
+      "runtimePull": "never",
+      "qualification": "exact ID, Linux ARM64, reviewed labels and base digest inspected before create"
+    }
+  },
+  "preparation": {
+    "fullRebuild": "stopped before completion",
+    "fullRebuildReason": "Docker dependency stage required fresh registry tarball downloads; no additional download approval was assumed",
+    "replacementImagePreparation": "one stopped writable network-none preparation container layered only the two corrected runtime modules onto the accepted dependency/lifecycle image",
+    "stagingContainerRemoved": true,
+    "ownedContainersAfterPreparation": 0,
+    "ownedVolumesAfterPreparation": 0,
+    "replacementImageQualified": true
+  },
+  "verification": {
+    "node": "v24.22.3 ARM64",
+    "pnpm": "12.16.1",
+    "deterministicTests": "38/38 PASS",
+    "knowledge": "PASS",
+    "diffCheck": "PASS",
+    "gatewayStartedDuringVerification": false
+  },
+  "x0104": {
+    "runId": "x01-04-1796145893501",
+    "status": "PASS",
+    "containerExitCode": 0,
+    "probeExitCode": 0,
+    "proofValid": true,
+    "startupElapsedMs": 7943,
+    "totalExecutionElapsedMs": 8261,
+    "cleanupElapsedMs": 318,
+    "startupBudgetMs": 120000,
+    "protocol": 4,
+    "serverVersion": "2026.11.10",
+    "authRole": "operator",
+    "authScopes": ["operator.read", "operator.write"],
+    "challengeEvidence": true,
+    "challengeSigningInvocations": 1,
+    "typedReadiness": true,
+    "readinessPollAttempts": 23,
+    "readinessNotReadyAttempts": 22,
+    "readinessReadyAttempts": 1,
+    "sameConnection": true,
+    "zeroMockProviderRequests": true,
+    "mockProviderRequestCount": 0,
+    "gatewayChildExitCode": 0,
+    "listenerClosed": true,
+    "ownedDescendantCleanup": true,
+    "ownedDockerCleanup": true,
+    "ownedContainersAfterCleanup": 0,
+    "ownedVolumesAfterCleanup": 0,
+    "resourceSample": {
+      "memory": "276.3MiB / 2GiB",
+      "cpu": "143.27%",
+      "pids": 43,
+      "networkIo": "0B / 0B"
+    },
+    "noObservedUnauthorizedEffects": true
+  },
+  "dispositions": {
+    "X01-04": "PASS",
+    "X01-05": "NOT_RUN",
+    "X01-06": "NOT_RUN",
+    "X01-07": "NOT_RUN",
+    "X01-08": "NOT_RUN",
+    "X01-09": "NOT_RUN",
+    "X01-10-17": "NOT_RUN"
+  },
+  "limitation": "The released Docker launcher and runtime are explicitly scoped to X01-04 and expose no approved X01-05–09 execution entry point. No new runtime-operation harness was invented in this targeted readiness/challenge correction; later cases remain NOT_RUN pending Coordinator review and a separately released harness."
+}

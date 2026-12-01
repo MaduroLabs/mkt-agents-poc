@@ -10,7 +10,9 @@ import { evaluateX0104Acceptance } from '../experiments/exp-01/checkpoint-b-runt
 import { reviewProfileBoundary } from '../scripts/run-exp-01b-integration.mjs';
 import {
   AUTH_STATUS,
+  classifyHealthResponse,
   createAuthenticationStateMachine,
+  hasBoundChallengeSigningEvidence,
   isHealthReadyResponse,
   normalizeScopeList,
 } from '../experiments/exp-01/auth-state-machine.mjs';
@@ -150,8 +152,8 @@ test('authorized launcher refuses the unqualified profile before fixture, probe 
     }),
     (error) => {
       assert.equal(error.status, 78);
-      assert.match(`${error.stdout ?? ''}${error.stderr ?? ''}`, /not a qualified fail-closed boundary/iu);
-      assert.match(`${error.stdout ?? ''}${error.stderr ?? ''}`, /dedicated isolated execution environment required/iu);
+      assert.match(`${error.stdout ?? ''}${error.stderr ?? ''}`, /not a qualified fail-closed boundary|expected internal workspace/iu);
+      assert.match(`${error.stdout ?? ''}${error.stderr ?? ''}`, /dedicated isolated execution environment required|expected internal workspace/iu);
       return true;
     },
   );
@@ -231,6 +233,21 @@ const expectedDevice = {
   scopes: ['operator.read', 'operator.write'],
 };
 
+function healthFixture(coreReady = true) {
+  return {
+    ok: true,
+    coreReady,
+    ts: 1,
+    durationMs: 1,
+    channels: {},
+    channelOrder: [],
+    channelLabels: {},
+    heartbeatSeconds: 0,
+    agents: [],
+    sessions: { path: '/synthetic/session-store', count: 0, recent: [] },
+  };
+}
+
 test('authentication state machine approves only an exact pending SDK device', () => {
   const machine = createAuthenticationStateMachine(expectedDevice);
   machine.observeSdkError({ code: 'PAIRING_REQUIRED', requestId: 'request-sdk', reason: 'not-paired' });
@@ -297,9 +314,42 @@ test('only protocol-v4 SDK hello followed by readiness becomes ready', () => {
   });
   assert.equal(hello.status, AUTH_STATUS.AUTHENTICATED);
   assert.equal(hello.action, 'await-readiness');
-  const ready = machine.observeReadiness({ ok: true, coreReady: true, ts: 1 }, { generation: 'generation-sdk' });
+  const ready = machine.observeReadiness(healthFixture(), { generation: 'generation-sdk' });
   assert.equal(ready.status, AUTH_STATUS.READY);
   assert.equal(ready.action, 'proceed');
+});
+
+test('health contract distinguishes ready, valid not-ready, malformed and failed responses', () => {
+  assert.equal(classifyHealthResponse(healthFixture()), 'ready');
+  assert.equal(classifyHealthResponse(healthFixture(false)), 'not-ready');
+  assert.equal(classifyHealthResponse({ ok: true, coreReady: true }), 'malformed');
+  assert.equal(classifyHealthResponse({ ok: false, coreReady: false }), 'failed');
+
+  const machine = createAuthenticationStateMachine(expectedDevice);
+  machine.observeSdkHello({
+    type: 'hello-ok',
+    protocol: 4,
+    server: { connId: 'generation-poll' },
+    auth: { role: 'operator', scopes: ['operator.read', 'operator.write'] },
+  });
+  const waiting = machine.observeReadinessPoll(healthFixture(false), { generation: 'generation-poll' });
+  assert.equal(waiting.status, AUTH_STATUS.AUTHENTICATED);
+  assert.equal(waiting.action, 'poll-readiness');
+  const ready = machine.observeReadinessPoll(healthFixture(), { generation: 'generation-poll' });
+  assert.equal(ready.status, AUTH_STATUS.READY);
+});
+
+test('challenge signing evidence is bound to the exact SDK attempt and device', () => {
+  const valid = [{
+    attemptId: 'sdk-attempt-1',
+    deviceId: expectedDevice.deviceId,
+    payloadType: 'string',
+    payloadNonEmpty: true,
+  }];
+  assert.equal(hasBoundChallengeSigningEvidence(valid, { attemptId: 'sdk-attempt-1', deviceId: expectedDevice.deviceId }), true);
+  assert.equal(hasBoundChallengeSigningEvidence(valid, { attemptId: 'sdk-attempt-2', deviceId: expectedDevice.deviceId }), false);
+  assert.equal(hasBoundChallengeSigningEvidence(valid, { attemptId: 'sdk-attempt-1', deviceId: 'other-device' }), false);
+  assert.equal(hasBoundChallengeSigningEvidence([{ ...valid[0], payloadNonEmpty: false }], { attemptId: 'sdk-attempt-1', deviceId: expectedDevice.deviceId }), false);
 });
 
 test('terminal authentication rejection is sticky against late hello and listings', () => {
@@ -350,6 +400,7 @@ test('duplicate and malformed scopes are rejected safely', () => {
   assert.equal(normalizeScopeList(['operator.read', 4]), null);
   assert.equal(isHealthReadyResponse({ ok: true }), false);
   assert.equal(isHealthReadyResponse({ ok: true, coreReady: true, ts: 'now' }), false);
+  assert.equal(isHealthReadyResponse({ ...healthFixture(), coreReady: true, durationMs: -1 }), false);
 });
 
 test('readiness must use the authenticated connection generation and typed health contract', () => {

@@ -14,7 +14,13 @@ import {
   readConnectErrorDetailCode,
   readPairingConnectErrorDetails,
 } from '@openclaw/gateway-protocol/connect-error-details';
-import { createAuthenticationStateMachine, isHealthReadyResponse, normalizeScopeList } from './auth-state-machine.mjs';
+import {
+  classifyHealthResponse,
+  createAuthenticationStateMachine,
+  hasBoundChallengeSigningEvidence,
+  isHealthReadyResponse,
+  normalizeScopeList,
+} from './auth-state-machine.mjs';
 import { isCompleteDockerIsolationProof, isCompleteIsolationProof } from './isolation-contracts.mjs';
 import { brokerSocketPathInfo } from './socket-path.mjs';
 import { remainingBudgetMs } from './runtime-deadline.mjs';
@@ -450,7 +456,7 @@ function allProcessesExited(pids) {
   return pids.every((pid) => processIsAlive(pid) === false);
 }
 
-function makeClient({ port, identity, token = gatewayToken, minProtocol = 4, maxProtocol = 4, onHello, onEvent, onClose, onConnectError, onRequestTiming }) {
+function makeClient({ port, identity, token = gatewayToken, minProtocol = 4, maxProtocol = 4, onHello, onDeviceSigning, connectionAttemptId, onClose, onConnectError, onRequestTiming }) {
   let storedToken = null;
   return new GatewayClient({
     url: `ws://127.0.0.1:${port}`,
@@ -469,6 +475,12 @@ function makeClient({ port, identity, token = gatewayToken, minProtocol = 4, max
     deviceIdentity: identity,
     hostDeps: {
       signDevicePayload(privateKeyPem, payload) {
+        onDeviceSigning?.({
+          attemptId: connectionAttemptId?.() ?? null,
+          deviceId: identity.deviceId,
+          payloadType: typeof payload,
+          payloadNonEmpty: typeof payload === 'string' && payload.length > 0,
+        });
         return sign(null, Buffer.from(payload), createPrivateKey(privateKeyPem)).toString('base64url');
       },
       publicKeyRawBase64UrlFromPem,
@@ -479,7 +491,6 @@ function makeClient({ port, identity, token = gatewayToken, minProtocol = 4, max
       logError() {},
     },
     onHelloOk: onHello,
-    onEvent,
     onClose,
     onConnectError,
     onRequestTiming,
@@ -580,6 +591,7 @@ function sanitizedAuthSnapshot(snapshot) {
     lastEventIgnored: snapshot.lastEventIgnored,
     sdkHelloObserved: snapshot.sdkHelloObserved,
     readinessObserved: snapshot.readinessObserved,
+    readinessClassification: snapshot.readinessClassification,
     connectionGeneration: snapshot.connectionGeneration ? '<connection-id>' : null,
     readinessGeneration: snapshot.readinessGeneration ? '<connection-generation>' : null,
     effectiveRole: snapshot.effectiveRole,
@@ -592,6 +604,65 @@ function sanitizedAuthSnapshot(snapshot) {
     } : null,
     transitions: snapshot.transitions,
   };
+}
+
+function requestTimingBindsToGeneration(timing, generation, connection) {
+  return timing?.method === 'health'
+    && timing.ok === true
+    && timing.generation === generation
+    && connection.activeGeneration === generation
+    && connection.connectionClosed === false
+    && connection.replaced === false
+    && Number.isSafeInteger(timing.startedAtMs)
+    && Number.isSafeInteger(timing.endedAtMs)
+    && Number.isSafeInteger(connection.openedAtMs)
+    && timing.startedAtMs >= connection.openedAtMs
+    && (connection.closedAtMs === null || timing.endedAtMs <= connection.closedAtMs);
+}
+
+async function pollGatewayReadiness({ client, auth, generation, startedAt, requestTimings, connection }) {
+  const attempts = [];
+  while (true) {
+    const timingStart = requestTimings.length;
+    const health = await requestWithRemainingDeadline(
+      (signal) => client.request('health', { probe: false }, { signal }),
+      startedAt,
+      timeouts.startupMs,
+      'health/readiness RPC',
+    );
+    await Promise.resolve();
+    const healthTiming = requestTimings.slice(timingStart).findLast((timing) => timing.method === 'health') ?? null;
+    const sameConnection = requestTimingBindsToGeneration(healthTiming, generation, connection)
+      && client.connected === true;
+    const classification = classifyHealthResponse(health);
+    attempts.push({
+      classification,
+      sameConnection,
+      requestTiming: healthTiming ? {
+        method: healthTiming.method,
+        ok: healthTiming.ok,
+        durationMs: healthTiming.durationMs,
+      } : null,
+    });
+    if (!sameConnection) {
+      throw new Error('health/readiness RPC was not proven to complete on the authenticated connection generation');
+    }
+    const snapshot = auth.observeReadinessPoll(health, { generation });
+    if (snapshot.status === 'ready') {
+      return { health, attempts, snapshot };
+    }
+    if (snapshot.terminalFailure) {
+      throw new Error(`Gateway health readiness observation failed closed: ${snapshot.readinessClassification ?? classification}`);
+    }
+    const remainingMs = remainingBudgetMs(startedAt, timeouts.startupMs);
+    if (remainingMs <= 0) {
+      const timeoutSnapshot = auth.observeDeadline();
+      throw new Error(`Gateway readiness polling exceeded the startup deadline: ${timeoutSnapshot.status}`);
+    }
+    // This is bounded readiness polling, not synchronization for transport
+    // state. Every subsequent request is still governed by the same deadline.
+    await withRemainingDeadline(sleep(Math.min(100, remainingMs)), startedAt, timeouts.startupMs, 'readiness polling interval');
+  }
 }
 
 async function inspectAndApproveExactPairing({ port, identity, pairingDetails, startupStartedAt, auth }) {
@@ -704,14 +775,21 @@ async function main() {
       role: 'operator',
       scopes: ['operator.read', 'operator.write'],
     });
-    const helloEvents = [];
+    const signingEvents = [];
     let resolveAuth;
     let rejectAuth;
     let authSettled = false;
     let pairingPromise = null;
-    let sdkGeneration = 0;
-    let activeGeneration = null;
-    let connectionClosed = false;
+    let connectionAttemptSequence = 0;
+    let activeConnectionAttemptId = null;
+    let startSdkConnection;
+    const connection = {
+      activeGeneration: null,
+      connectionClosed: false,
+      replaced: false,
+      openedAtMs: null,
+      closedAtMs: null,
+    };
     const requestTimings = [];
     const authPromise = new Promise((resolve, reject) => {
       resolveAuth = (value) => { if (!authSettled) { authSettled = true; resolve(value); } };
@@ -748,7 +826,7 @@ async function main() {
           }
           // Pairing rejection pauses the public client's reconnect loop. Start
           // the same SDK client again only while the current attempt remains live.
-          client.start();
+          startSdkConnection();
           return pairing;
         }).catch((pairingError) => {
           rejectAuth(pairingError);
@@ -760,23 +838,44 @@ async function main() {
     const client = makeClient({
       port: gatewayPort,
       identity,
+      connectionAttemptId: () => activeConnectionAttemptId,
+      onDeviceSigning: (event) => signingEvents.push(event),
       onHello: (hello) => {
-        activeGeneration = ++sdkGeneration;
-        connectionClosed = false;
-        const snapshot = auth.observeSdkHello(hello, { generation: activeGeneration });
+        const helloGeneration = hello?.server?.connId ?? null;
+        if (connection.activeGeneration !== null && helloGeneration !== connection.activeGeneration) {
+          connection.replaced = true;
+          connection.connectionClosed = true;
+          const replacedSnapshot = auth.observeConnectionClosed({
+            generation: connection.activeGeneration,
+            reason: 'sdk-connection-replaced-before-readiness',
+          });
+          result.observations.authentication = sanitizedAuthSnapshot(replacedSnapshot);
+          rejectAuth(new Error('SDK connection generation changed during the authenticated attempt'));
+          return;
+        }
+        connection.activeGeneration = helloGeneration;
+        connection.connectionClosed = false;
+        connection.closedAtMs = null;
+        connection.openedAtMs = Date.now();
+        const snapshot = auth.observeSdkHello(hello, { generation: connection.activeGeneration });
         result.observations.authentication = sanitizedAuthSnapshot(snapshot);
         if (snapshot.lastEventIgnored) return;
         if (snapshot.status === 'authenticated') resolveAuth(hello);
         else rejectAuth(new Error(`SDK hello did not satisfy protocol/auth scope requirements: ${snapshot.status}`));
       },
-      onEvent: (event) => helloEvents.push({ event: event.event, seq: event.seq }),
       onRequestTiming: (timing) => {
-        requestTimings.push({ ...timing, generation: activeGeneration, connectionClosed });
+        requestTimings.push({
+          ...timing,
+          generation: connection.activeGeneration,
+          connectionClosed: connection.connectionClosed,
+          closedAtMs: connection.closedAtMs,
+        });
       },
       onClose: (_code, _reason, info) => {
-        if (info?.phase === 'post-hello' && activeGeneration !== null) {
-          connectionClosed = true;
-          const snapshot = auth.observeConnectionClosed({ generation: activeGeneration, reason: 'sdk-connection-closed' });
+        if (info?.phase === 'post-hello' && connection.activeGeneration !== null) {
+          connection.connectionClosed = true;
+          connection.closedAtMs = Date.now();
+          const snapshot = auth.observeConnectionClosed({ generation: connection.activeGeneration, reason: 'sdk-connection-closed' });
           result.observations.authentication = sanitizedAuthSnapshot(snapshot);
           if (snapshot.terminalFailure) rejectAuth(new Error(`SDK connection closed during authenticated attempt: ${snapshot.status}`));
         }
@@ -785,8 +884,13 @@ async function main() {
       },
       onConnectError: handleConnectError,
     });
+    startSdkConnection = () => {
+      if (cleanupStartedAt !== null) throw new Error('refusing SDK connection after cleanup');
+      activeConnectionAttemptId = `sdk-attempt-${++connectionAttemptSequence}`;
+      client.start();
+    };
     clients.push(client);
-    client.start();
+    startSdkConnection();
     const hello = await withRemainingDeadline(authPromise, startedAt, timeouts.startupMs, 'authenticated Gateway hello');
     result.observations.authenticationElapsedMs = Date.now() - startedAt - result.observations.tcpReadyMs;
     result.observations.hello = {
@@ -798,7 +902,21 @@ async function main() {
       authScopes: hello.auth?.scopes,
       methods: hello.features?.methods ?? [],
       events: hello.features?.events ?? [],
-      challengeObserved: helloEvents.some((event) => event.event === 'connect.challenge'),
+      challengeObserved: hasBoundChallengeSigningEvidence(signingEvents, {
+        attemptId: activeConnectionAttemptId,
+        deviceId: identity.deviceId,
+      }),
+      challengeEvidence: {
+        source: 'public-hostDeps.signDevicePayload',
+        boundToConnectionAttempt: hasBoundChallengeSigningEvidence(signingEvents, {
+          attemptId: activeConnectionAttemptId,
+          deviceId: identity.deviceId,
+        }),
+        signingInvocationCount: signingEvents.filter((event) => event.attemptId === activeConnectionAttemptId).length,
+        deviceId: '<synthetic-device-id>',
+        connectionAttemptId: '<connection-attempt-id>',
+        payloadRecorded: false,
+      },
       policy: hello.policy ? { maxPayload: hello.policy.maxPayload, tickIntervalMs: hello.policy.tickIntervalMs } : null,
     };
     const clientMetadata = client.getConnectionMetadata();
@@ -810,33 +928,22 @@ async function main() {
       deviceId: '<synthetic-device-id>',
     };
 
-    const healthGeneration = activeGeneration;
-    const timingStart = requestTimings.length;
-    const health = await requestWithRemainingDeadline(
-      (signal) => client.request('health', { probe: false }, { signal }),
+    const readiness = await pollGatewayReadiness({
+      client,
+      auth,
+      generation: connection.activeGeneration,
       startedAt,
-      timeouts.startupMs,
-      'health/readiness RPC',
-    );
-    await Promise.resolve();
-    const healthTiming = requestTimings.slice(timingStart).find((timing) => timing.method === 'health') ?? null;
-    const sameConnection = healthGeneration !== null
-      && activeGeneration === healthGeneration
-      && connectionClosed === false
-      && client.connected === true
-      && healthTiming?.generation === healthGeneration
-      && healthTiming?.connectionClosed === false
-      && healthTiming?.ok === true;
+      requestTimings,
+      connection,
+    });
     result.observations.readiness = {
-      typedContract: isHealthReadyResponse(health),
+      contract: 'OpenClaw HealthSummary with coreReady=true',
+      typedContract: isHealthReadyResponse(readiness.health),
       connectionGeneration: '<connection-generation>',
-      sameConnection,
-      requestTiming: healthTiming ? { method: healthTiming.method, ok: healthTiming.ok, durationMs: healthTiming.durationMs } : null,
+      sameConnection: readiness.attempts.every((attempt) => attempt.sameConnection),
+      attempts: readiness.attempts,
     };
-    if (!sameConnection) throw new Error('health/readiness RPC was not proven to complete on the authenticated connection generation');
-    const readySnapshot = auth.observeReadiness(health, { generation: healthGeneration });
-    result.observations.authentication = sanitizedAuthSnapshot(readySnapshot);
-    if (readySnapshot.status !== 'ready') throw new Error(`Gateway health did not establish readiness: ${readySnapshot.status}`);
+    result.observations.authentication = sanitizedAuthSnapshot(readiness.snapshot);
     result.observations.readinessElapsedMs = Date.now() - startedAt;
     result.observations.startupElapsedMs = result.observations.readinessElapsedMs;
     result.observations.startupWithinBudget = result.observations.startupElapsedMs <= timeouts.startupMs;

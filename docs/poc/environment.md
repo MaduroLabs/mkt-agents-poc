@@ -239,3 +239,41 @@ The required read-only container CLI smoke passed with exit `0` and visible Open
 The Gateway child exited `0` after controlled shutdown, the listener closed, owned descendants exited, and post-cleanup Docker inventory was successful with zero owned containers and volumes. The captured sample was 187.5 MiB, 86.54% CPU and 34 PIDs. Gateway diagnostics were bounded and flagged truncated; the structured sanitized result is retained in [`docker-lifecycle-completion-retry-review.json`](../../evidence/EXP-01/review/docker-lifecycle-completion-retry-review.json). Docker after-state was 7.102 GB of images and 5.257 GB of build cache; no global prune or unrelated-resource deletion occurred. X01-05–17 remain `NOT_RUN`; package-to-commit provenance remains unverified because published `gitHead` is absent.
 
 Sanitized evidence SHA-256: `35b2724cdd98c2f6c9dd743a30dfae9bfb34c60dc99a9258aeca95053753109a`.
+
+## EXP-01B readiness/challenge correction and X01-04 execution
+
+The current correction was verified in `/Users/maduro/mkt/mkt-agents-poc` on
+`poc/exp-01` with Node `v24.22.3` ARM64 and pnpm `12.16.1`. The approved P0
+and all eight knowledge hashes remained unchanged. `pnpm test` passed `38/38`,
+`pnpm check:knowledge` passed, and `git diff --check` passed.
+
+The prior preserved runtime record did not include the raw health payload, so
+the exact historical invalid/missing field remains unknown. Installed public
+contracts and pinned implementation were inspected instead. The corrected
+runtime requires the typed health summary, polls valid `coreReady: false` on
+the same connection generation, and uses the public device-signing dependency
+for challenge evidence without retaining sensitive signing material.
+
+The accepted lifecycle image was qualified at project ID
+`sha256:b0288fb9175724053c80a94179321acc28c7e06ca937f5adddf6a1d962dbb1da`.
+Because it did not contain the corrected runtime modules, a full rebuild was
+attempted and stopped when fresh registry downloads were required. A bounded
+network-none writable preparation stage then produced and qualified the
+replacement project ID
+`sha256:0902b0f0bf5f7845c751d2ee20a544e1dc17e14b5a9448009a1bde6bad66884d`.
+The official base remained `sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530`.
+The staging container was removed; runtime containers remained read-only,
+non-root, network-none and used the approved resource limits.
+
+The one authorized X01-04 Docker run used the replacement image and fresh
+proof. Startup was `7,943 ms`; 23 health polls remained on one authenticated
+connection (22 not-ready, one ready); public protocol-v4 hello and challenge
+signing evidence passed; mock requests were `0`; child/listener/descendant and
+Docker cleanup passed. The container sample was `276.3MiB / 2GiB`, `143.27%`
+CPU and `43` PIDs. Final owned inventory was zero containers and zero volumes.
+Sanitized tracked evidence is
+[`readiness-challenge-x0104-review.json`](../../evidence/EXP-01/review/readiness-challenge-x0104-review.json).
+
+X01-05–09 remain `NOT_RUN` because the released Docker launcher exposes only
+the explicitly bounded X01-04 operation; no additional operation harness was
+created implicitly in this targeted correction. X01-10–17 remain `NOT_RUN`.

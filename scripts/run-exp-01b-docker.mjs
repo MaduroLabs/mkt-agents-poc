@@ -166,11 +166,13 @@ export async function acquireExecutionLock(owner) {
 }
 
 async function resolveProjectImage() {
-  const inspected = await dockerJson(['image', 'inspect', image]);
-  const record = inspected[0];
+  const qualifiedImageId = DOCKER_IMAGE.projectImageId;
+  const qualified = await dockerJson(['image', 'inspect', qualifiedImageId]);
+  const record = qualified[0];
   const labels = record?.Config?.Labels ?? {};
   const exactTag = Array.isArray(record?.RepoTags) && record.RepoTags.includes(image);
-  const qualifiedImageId = record?.Id ?? null;
+  const tagged = await dockerJson(['image', 'inspect', image]);
+  const tagResolvesToQualifiedId = tagged.length === 1 && tagged[0]?.Id === qualifiedImageId;
   const identity = {
     reference: image,
     id: qualifiedImageId,
@@ -180,11 +182,10 @@ async function resolveProjectImage() {
     os: record?.Os ?? null,
     projectBaseDigest: labels['org.opencontainers.image.base.digest'] ?? null,
   };
-  if (!identity.id || !exactTag || identity.architecture !== 'arm64' || identity.os !== 'linux'
+  if (!exactTag || !tagResolvesToQualifiedId || identity.architecture !== 'arm64' || identity.os !== 'linux'
     || !isOwnedResource(record) || identity.projectBaseDigest !== DOCKER_IMAGE.baseDigest) {
     throw new Error(`refusing unverified project image identity: ${JSON.stringify(identity)}`);
   }
-  const qualified = await dockerJson(['image', 'inspect', identity.qualifiedImageId]);
   if (qualified.length !== 1 || qualified[0]?.Id !== identity.qualifiedImageId || !isOwnedResource(qualified[0])) {
     throw new Error(`refusing mutable or unqualified project image identity: ${JSON.stringify(identity)}`);
   }

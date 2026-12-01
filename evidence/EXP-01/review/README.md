@@ -38,3 +38,12 @@ project image identity, resource measurements and the single conditional
 X01-04 retry. The retry reached Gateway startup but failed closed on typed
 readiness/challenge acceptance; X01-05–17 were not run. It contains only
 sanitized structured observations.
+
+`readiness-challenge-x0104-review.json` records RV-EXP01-18/19 contract
+inspection, the preserved historical-payload limitation, exact replacement
+image qualification, bounded readiness polling, public signing-callback
+challenge evidence, and the one successful X01-04 execution. It contains no
+health payload, nonce, signed data, credential, private key or raw runtime
+state. The released Docker entry point remains X01-04-only; X01-05–09 are
+therefore recorded as not run rather than being implemented implicitly in this
+targeted correction.

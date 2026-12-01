@@ -253,3 +253,20 @@ The sanitized final record is [`docker-final-corrections-review.json`](../../evi
 The sanitized execution summary is [`docker-lifecycle-completion-retry-review.json`](../../evidence/EXP-01/review/docker-lifecycle-completion-retry-review.json). The Hard Budget Validation Gate remains open.
 
 Sanitized evidence SHA-256: `35b2724cdd98c2f6c9dd743a30dfae9bfb34c60dc99a9258aeca95053753109a`.
+
+## EXP-01B readiness contract and challenge verification — RV-EXP01-18–19
+
+| Area | Status | Evidence / limitation |
+| --- | --- | --- |
+| Health contract classification | `PASS` within installed-contract scope | Required `HealthSummary` fields and `coreReady` are validated; malformed, failed and valid-not-ready states are distinct. |
+| Same-connection readiness polling | `PASS` | One authenticated connection produced 22 valid not-ready responses followed by one typed ready response within the 120-second budget. |
+| Challenge evidence | `PASS` within public callback scope | The public `hostDeps.signDevicePayload` callback was observed once and bound to the synthetic device/SDK attempt; sensitive signing material was not recorded. |
+| Exact project image binding | `PASS` | Runtime used qualified project ID `sha256:0902b0f0bf5f7845c751d2ee20a544e1dc17e14b5a9448009a1bde6bad66884d`; base digest remained separate. |
+| X01-04 | `PASS` | Protocol-v4 hello, exact authority, typed same-generation readiness, loopback binding, deadline, zero mock requests and cleanup all passed. |
+| X01-05–09 | `NOT_RUN` | The released Docker entry point is explicitly X01-04-only; no new operation harness was added in this targeted correction. |
+| X01-10–17 | `NOT_RUN` | Outside the released scope. |
+
+The preserved prior raw health body was unavailable, so the historical exact
+failure field was not reconstructed. The sanitized review record is
+[`readiness-challenge-x0104-review.json`](../../evidence/EXP-01/review/readiness-challenge-x0104-review.json).
+The Hard Budget Validation Gate remains open.

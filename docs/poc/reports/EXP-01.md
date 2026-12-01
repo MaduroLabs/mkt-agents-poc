@@ -487,3 +487,71 @@ Cleanup completed: the Gateway child exited `0` after controlled shutdown, the l
 The full sanitized execution summary is [`docker-lifecycle-completion-retry-review.json`](../../../evidence/EXP-01/review/docker-lifecycle-completion-retry-review.json). Raw container/runtime state remains ignored. Package-to-commit provenance remains unverified because published `gitHead` is absent. The Hard Budget Validation Gate remains `OPEN`.
 
 Sanitized evidence SHA-256: `35b2724cdd98c2f6c9dd743a30dfae9bfb34c60dc99a9258aeca95053753109a`.
+
+## EXP-01B readiness contract and challenge verification — RV-EXP01-18–19
+
+This is a distinct correction and execution record from reviewed HEAD
+`916695a0b251e50766e8628c5ff4767b69201b4b`. Earlier lifecycle, Docker
+isolation and blocked readiness observations remain unchanged. The current
+workspace was `/Users/maduro/mkt/mkt-agents-poc` on `poc/exp-01`; the previous
+external SSD workspace was not accessed.
+
+The installed package was inspected against the pinned health implementation
+(`src/gateway/server-methods/health.ts`), health type contract
+(`src/gateway/health/types.ts`) and public Gateway Client declarations. The
+health handler returns a `HealthSummary` whose readiness is represented by
+`coreReady`; the corrected validator requires the typed top-level fields and
+fails closed on missing or malformed values. A valid `coreReady: false`
+response is recorded as `not-ready` and polled on the same authenticated
+connection under the original 120-second deadline. The prior raw health body
+is unavailable in this clone, so its exact missing/invalid field was not
+reconstructed; the preserved historical record remains the authoritative
+observation that its typed contract was not accepted.
+
+The public client contract confirms that `connect.challenge` is handled inside
+the protocol client and that the device-auth plan calls the public
+`hostDeps.signDevicePayload` dependency. The runtime no longer treats
+`onEvent` challenge delivery as proof. It records only a redacted signing
+invocation marker bound to the synthetic device and SDK connection attempt;
+nonce, signed payload, token and private key values are never recorded.
+
+The existing project image did not contain the corrected runtime modules. A
+full rebuild was stopped when the dependency stage required fresh registry
+downloads. One stopped writable, network-none preparation container then
+layered only the corrected runtime modules onto the accepted lifecycle image;
+the staging container was removed. The replacement was qualified by exact
+project image ID `sha256:0902b0f0bf5f7845c751d2ee20a544e1dc17e14b5a9448009a1bde6bad66884d`,
+Linux ARM64 metadata, reviewed labels and the separate base digest
+`sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530`.
+Runtime creation used that ID with `--pull never`.
+
+### One authorized X01-04 execution
+
+The fresh in-container isolation proof passed before Gateway launch. X01-04
+then passed all acceptance assertions in run
+`x01-04-1796145893501`:
+
+| Assertion | Observation |
+| --- | --- |
+| Gateway startup | `7,943 ms`, within `120,000 ms` |
+| Protocol/authentication | Protocol `4`; authenticated synthetic `operator` with `operator.read` and `operator.write` |
+| Challenge | Public signing callback observed once and bound to the SDK attempt/device; payload not recorded |
+| Readiness | `23` same-generation health polls: `22` valid not-ready, then `1` typed ready response |
+| Binding and effects | Loopback bound address, same connection generation, zero mock-provider requests, no observed unauthorized effects |
+| Cleanup | Child exit `0`, listener closed, descendants exited, owned Docker containers/volumes `0` |
+| Resource sample | `276.3MiB / 2GiB`, `143.27%` CPU, `43` PIDs |
+
+The container and Gateway cleanup completed in `318 ms`; total execution was
+`8,261 ms`. Sanitized evidence is
+[`readiness-challenge-x0104-review.json`](../../../evidence/EXP-01/review/readiness-challenge-x0104-review.json),
+with the ignored per-run Docker record retained locally at
+`evidence/EXP-01/docker/x01-04-1796145893501/`.
+
+Sanitized evidence SHA-256: `3f8cd9d7712a67a1a27ac7fb8b5d440286fe7688af5538fa928aacab366cc12b`.
+
+The released Docker launcher has an explicit X01-04-only entry point and no
+reviewed X01-05–09 operation harness. No new runtime-operation harness was
+invented in this targeted correction, so X01-05–09 remain `NOT_RUN`; X01-10–17
+also remain `NOT_RUN`. This does not advance Checkpoint C or close the Hard
+Budget Validation Gate. Package-to-commit provenance remains unverified because
+published `gitHead` is absent.
