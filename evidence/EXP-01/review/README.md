@@ -31,3 +31,10 @@ replacement image, negative lifecycle checks, and the one conditional X01-04
 attempt. The attempt stopped before Gateway startup when the installed package
 reported incomplete lifecycle state under the read-only root. It contains no
 credentials, raw runtime state or unreviewed logs.
+
+`docker-lifecycle-completion-retry-review.json` records the supported writable
+Docker lifecycle completion, read-only CLI verification, exact qualified
+project image identity, resource measurements and the single conditional
+X01-04 retry. The retry reached Gateway startup but failed closed on typed
+readiness/challenge acceptance; X01-05–17 were not run. It contains only
+sanitized structured observations.

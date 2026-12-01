@@ -17,6 +17,7 @@ import {
   isCompleteDockerIsolationProof,
   MANDATORY_DOCKER_PROBES,
 } from '../experiments/exp-01/isolation-contracts.mjs';
+import { createBoundedCapture } from '../docker/exp-01b/bounded-output.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const runnerSource = readFileSync(path.join(repoRoot, 'scripts', 'run-exp-01b-docker.mjs'), 'utf8');
@@ -127,4 +128,14 @@ test('Docker lifecycle scripts use project ownership and never global prune', ()
   assert.match(cleanupSource, /isOwnedResource/iu);
   assert.doesNotMatch(cleanupSource, /docker\s+(system|volume|image)\s+prune/iu);
   assert.doesNotMatch(cleanupSource, /builder\s+prune/iu);
+});
+
+test('runtime output capture stays bounded while retaining truncation evidence', () => {
+  const capture = createBoundedCapture(8);
+  capture.append('123456');
+  capture.append('7890');
+  const snapshot = capture.snapshot();
+  assert.equal(snapshot.totalBytes, 10);
+  assert.equal(snapshot.truncated, true);
+  assert.ok(Buffer.byteLength(snapshot.value, 'utf8') <= 8);
 });

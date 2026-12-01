@@ -18,6 +18,7 @@ import { createAuthenticationStateMachine, isHealthReadyResponse, normalizeScope
 import { isCompleteDockerIsolationProof, isCompleteIsolationProof } from './isolation-contracts.mjs';
 import { brokerSocketPathInfo } from './socket-path.mjs';
 import { remainingBudgetMs } from './runtime-deadline.mjs';
+import { createBoundedCapture } from '../../docker/exp-01b/bounded-output.mjs';
 
 const execFileAsync = promisify(execFile);
 const nodePath = process.execPath;
@@ -270,20 +271,29 @@ async function writeConfig(port, mockPort) {
 }
 
 function spawnGateway(port, mockPort) {
-  const stdout = [];
-  const stderr = [];
+  const stdout = createBoundedCapture(12 * 1024);
+  const stderr = createBoundedCapture(12 * 1024);
   const child = spawn(nodePath, [openclawEntrypoint, 'gateway', 'run', '--port', String(port), '--bind', 'loopback', '--auth', 'token', '--token', gatewayToken, '--verbose'], {
     cwd: repoRoot,
     env: runtimeEnv(port, mockPort),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  child.stdout.on('data', (chunk) => stdout.push(chunk.toString()));
-  child.stderr.on('data', (chunk) => stderr.push(chunk.toString()));
+  child.stdout.on('data', (chunk) => stdout.append(chunk));
+  child.stderr.on('data', (chunk) => stderr.append(chunk));
   return {
     child,
     stdout,
     stderr,
-    snapshot() { return { stdout: sanitize(stdout.join('')).slice(-12000), stderr: sanitize(stderr.join('')).slice(-12000) }; },
+    snapshot() {
+      const out = stdout.snapshot();
+      const err = stderr.snapshot();
+      return {
+        stdout: sanitize(out.value).slice(-12000),
+        stderr: sanitize(err.value).slice(-12000),
+        outputBytes: out.totalBytes + err.totalBytes,
+        outputTruncated: out.truncated || err.truncated,
+      };
+    },
   };
 }
 
@@ -509,7 +519,7 @@ async function verifyInstalledRuntime() {
     versions,
     helpExitCode: help.code ?? 0,
     helpObserved,
-    lifecycleScripts: 'not executed; help-only compatibility check',
+    lifecycleScripts: 'completed by the supported OpenClaw CLI lifecycle coordinator in the writable Docker preparation stage',
   };
 }
 

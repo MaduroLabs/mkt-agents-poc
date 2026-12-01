@@ -235,3 +235,21 @@ The tracked sanitized correction record is [`docker-lifecycle-review.json`](../.
 | X01-05–17 | `NOT_RUN` | X01-04 prerequisite was not satisfied |
 
 The sanitized final record is [`docker-final-corrections-review.json`](../../evidence/EXP-01/review/docker-final-corrections-review.json). No Gateway PID, listener, protocol-v4 hello, readiness result, provider request, or Gateway resource measurement exists for this attempt. Cleanup left zero owned containers and volumes. The Hard Budget Validation Gate remains open.
+
+## EXP-01B lifecycle completion and conditional X01-04 retry
+
+| Area | Status | Evidence / limitation |
+| --- | --- | --- |
+| Supported OpenClaw lifecycle completion | `PASS` within tested Docker scope | Writable preparation stage invoked the installed CLI lifecycle coordinator with network disabled; pending and legacy markers cleared without manual deletion; no external lifecycle download observed |
+| Read-only installed CLI | `PASS` | `openclaw --help` exit `0` in the constrained read-only runtime container |
+| Fresh isolation preflight | `PASS` within tested scope | Complete current-attempt Docker proof passed before runtime launch |
+| X01-04 Gateway startup | `PASS` within tested startup scope | Owned Gateway started and loopback-only binding was verified in 5,214 ms |
+| X01-04 authenticated hello | `PASS` observation; acceptance incomplete | Protocol-v4 hello, synthetic operator role and exact requested scopes were observed; challenge event was not observed |
+| X01-04 typed readiness | `BLOCKED` | Same-generation health request completed, but the actual response failed the typed public readiness contract and state became ambiguous |
+| X01-04 mock-provider requests | `PASS` | Physical mock-provider request count was `0` |
+| X01-04 cleanup | `PASS` | Gateway child/listener/descendants and owned Docker resources were cleaned and verified |
+| X01-05–17 | `NOT_RUN` | X01-04 was not released; no automatic retry was made |
+
+The sanitized execution summary is [`docker-lifecycle-completion-retry-review.json`](../../evidence/EXP-01/review/docker-lifecycle-completion-retry-review.json). The Hard Budget Validation Gate remains open.
+
+Sanitized evidence SHA-256: `35b2724cdd98c2f6c9dd743a30dfae9bfb34c60dc99a9258aeca95053753109a`.

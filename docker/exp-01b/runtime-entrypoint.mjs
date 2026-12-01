@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createBoundedCapture } from './bounded-output.mjs';
 import { isCompleteDockerIsolationProof } from '../../experiments/exp-01/isolation-contracts.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -19,23 +20,32 @@ function parseLastJsonLine(value) {
   return null;
 }
 
-function bounded(value) {
-  return String(value ?? '').slice(-outputLimit);
-}
-
 async function runChild(command, args, env = {}) {
   return new Promise((resolve) => {
+    const stdout = createBoundedCapture(outputLimit);
+    const stderr = createBoundedCapture(outputLimit);
     const child = spawn(command, args, {
       cwd: repoRoot,
       env: { ...process.env, ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    const stdout = [];
-    const stderr = [];
-    child.stdout.on('data', (chunk) => stdout.push(chunk.toString()));
-    child.stderr.on('data', (chunk) => stderr.push(chunk.toString()));
-    child.once('error', (error) => resolve({ exitCode: null, signal: null, stdout: bounded(stdout.join('')), stderr: bounded(stderr.join('')), error: resultError(error) }));
-    child.once('exit', (code, signal) => resolve({ exitCode: code, signal, stdout: bounded(stdout.join('')), stderr: bounded(stderr.join('')) }));
+    child.stdout.on('data', (chunk) => stdout.append(chunk));
+    child.stderr.on('data', (chunk) => stderr.append(chunk));
+    const result = (exitCode, signal, error) => {
+      const out = stdout.snapshot();
+      const err = stderr.snapshot();
+      return {
+        exitCode,
+        signal,
+        stdout: out.value,
+        stderr: err.value,
+        outputBytes: out.totalBytes + err.totalBytes,
+        outputTruncated: out.truncated || err.truncated,
+        ...(error ? { error: resultError(error) } : {}),
+      };
+    };
+    child.once('error', (error) => resolve(result(null, null, error)));
+    child.once('exit', (code, signal) => resolve(result(code, signal)));
   });
 }
 
@@ -100,12 +110,16 @@ async function run() {
       exitCode: probeExecution.exitCode,
       signal: probeExecution.signal,
       passed: probePassed,
-      stderr: bounded(probeExecution.stderr),
+      stderr: probeExecution.stderr,
+      outputBytes: probeExecution.outputBytes,
+      outputTruncated: probeExecution.outputTruncated,
     },
     runtimeExecution: runtimeExecution ? {
       exitCode: runtimeExecution.exitCode,
       signal: runtimeExecution.signal,
-      stderr: bounded(runtimeExecution.stderr),
+      stderr: runtimeExecution.stderr,
+      outputBytes: runtimeExecution.outputBytes,
+      outputTruncated: runtimeExecution.outputTruncated,
     } : null,
     runtimeEvidence,
     error,

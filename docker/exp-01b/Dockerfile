@@ -20,7 +20,22 @@ WORKDIR /workspace
 COPY --chown=10001:10001 package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile --ignore-scripts --prod=false
 
-FROM dependencies AS deterministic-verification
+FROM dependencies AS lifecycle-preparation
+WORKDIR /workspace
+ENV HOME=/tmp/openclaw-lifecycle-home \
+    TMPDIR=/tmp
+RUN --network=none \
+  set -eu; \
+  test -e node_modules/openclaw/.openclaw-lifecycle-pending \
+    -o -e node_modules/openclaw/dist/openclaw-install-guard; \
+  mkdir -p "$HOME"; \
+  node node_modules/openclaw/openclaw.mjs --help > /tmp/openclaw-lifecycle.log 2>&1; \
+  node --input-type=module -e "import { readFileSync } from 'node:fs'; const log = readFileSync('/tmp/openclaw-lifecycle.log', 'utf8'); if (/package lifecycle is incomplete|fs-safe native support is unavailable|npm could not download|npm is unavailable/u.test(log)) { console.error(log); process.exit(1); }"; \
+  test ! -e node_modules/openclaw/.openclaw-lifecycle-pending; \
+  test ! -e node_modules/openclaw/dist/openclaw-install-guard; \
+  rm -f /tmp/openclaw-lifecycle.log
+
+FROM lifecycle-preparation AS deterministic-verification
 COPY --chown=10001:10001 AGENTS.md ./
 COPY --chown=10001:10001 docs ./docs
 COPY --chown=10001:10001 experiments ./experiments

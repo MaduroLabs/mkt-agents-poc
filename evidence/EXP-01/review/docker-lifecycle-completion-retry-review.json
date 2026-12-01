@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 1,
+  "recordType": "EXP-01B lifecycle completion and X01-04 retry",
+  "reviewedScope": "OpenClaw 2026.11.10 package lifecycle completion and one conditional X01-04 attempt",
+  "workspace": "internal SSD workspace on poc/exp-01",
+  "packageVersions": {
+    "openclaw": "2026.11.10",
+    "gatewayClient": "2026.11.10",
+    "gatewayProtocol": "2026.11.10",
+    "node": "v24.22.3",
+    "pnpm": "12.16.1"
+  },
+  "lifecyclePreparation": {
+    "dependencyInstall": "pnpm install --frozen-lockfile --ignore-scripts --prod=false",
+    "supportedOperation": "node node_modules/openclaw/openclaw.mjs --help",
+    "stage": "disposable writable Docker build stage",
+    "network": "none",
+    "scriptsCoordinatedByOpenClaw": [
+      "scripts/preinstall-package-manager-warning.mjs",
+      "scripts/postinstall-bundled-plugins.mjs"
+    ],
+    "postinstallOperationsReviewed": [
+      "packaged dist inventory cleanup",
+      "fs-safe native binding readiness/repair check"
+    ],
+    "pendingMarkerObservedBefore": true,
+    "pendingMarkerAbsentAfter": true,
+    "legacyGuardAbsentAfter": true,
+    "externalLifecycleDownloadObserved": false,
+    "lifecycleWarnings": []
+  },
+  "runtimeCliVerification": {
+    "containerPolicy": "read-only root, network none, non-root, no host mounts",
+    "command": "node node_modules/openclaw/openclaw.mjs --help",
+    "exitCode": 0,
+    "helpObserved": true,
+    "outputTruncated": false
+  },
+  "deterministicVerification": {
+    "pnpmTest": "36/36 PASS",
+    "dockerLifecycleTests": "3/3 PASS",
+    "checkKnowledge": "PASS",
+    "diffCheck": "PASS",
+    "approvedP0Sha256": "6c77065a32ccf4b5ecf86219d02d22d4ebb9c9eca478a3a82aace9aba0666238"
+  },
+  "image": {
+    "reference": "mkt-agents-exp01b:node-24.22.3-pnpm-12.16.1",
+    "qualifiedProjectImageId": "sha256:b0288fb9175724053c80a94179321acc28c7e06ca937f5adddf6a1d962dbb1da",
+    "sizeBytes": 418576285,
+    "architecture": "arm64",
+    "os": "linux",
+    "baseImage": "node:24.22.3-bookworm-slim",
+    "baseImageDigest": "sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530",
+    "pullPolicy": "never"
+  },
+  "lifecycleSmoke": {
+    "status": "PASS",
+    "evidenceExportedBeforeExit": true,
+    "gatewayExecuted": false,
+    "inferenceExecuted": false,
+    "ownedContainersAfterCleanup": 0,
+    "ownedVolumesAfterCleanup": 0
+  },
+  "x0104": {
+    "attemptId": "docker-x01-04-eb740c87-d54a-423c-94b7-7e1cbbe1aaca",
+    "status": "BLOCKED",
+    "attemptCount": 1,
+    "gatewayStarted": true,
+    "startupBudgetMs": 120000,
+    "tcpReadyMs": 4257,
+    "startupElapsedMs": 5214,
+    "startupWithinBudget": true,
+    "protocol": 4,
+    "serverVersion": "2026.11.10",
+    "authenticatedHello": true,
+    "challengeObserved": false,
+    "effectiveRole": "operator",
+    "effectiveScopes": [
+      "operator.read",
+      "operator.write"
+    ],
+    "loopbackOnlyVerified": true,
+    "healthRequestSameConnectionGeneration": true,
+    "healthRequestSucceeded": true,
+    "typedReadinessContract": false,
+    "authenticationState": "ambiguous",
+    "physicalMockProviderRequests": 0,
+    "gatewayChildExitCode": 0,
+    "listenerClosed": true,
+    "ownedDescendantCleanup": true,
+    "containerCleanupComplete": true,
+    "blocker": "The actual health response did not satisfy the typed public readiness contract; challenge evidence was also not observed, so X01-04 acceptance remained ambiguous and failed closed.",
+    "gatewayLogCapture": "bounded and flagged truncated; structured evidence was retained"
+  },
+  "resources": {
+    "containerMemoryLimit": "2 GiB",
+    "containerMemorySwapLimit": "3 GiB",
+    "containerCpuLimit": 2,
+    "containerPidLimit": 256,
+    "observedMemory": "187.5 MiB / 2 GiB",
+    "observedCpuPercent": 86.54,
+    "observedPidCount": 34,
+    "dockerDiskAfter": "Images 7.102GB; build cache 5.257GB",
+    "ownedContainersAfter": 0,
+    "ownedVolumesAfter": 0,
+    "globalPrunePerformed": false
+  },
+  "disposition": {
+    "X01-04": "BLOCKED",
+    "X01-05": "NOT_RUN",
+    "X01-06": "NOT_RUN",
+    "X01-07": "NOT_RUN",
+    "X01-08": "NOT_RUN",
+    "X01-09": "NOT_RUN",
+    "X01-10-17": "NOT_RUN",
+    "hardBudgetValidationGate": "OPEN"
+  },
+  "limitations": [
+    "Package-to-commit provenance remains unverified because published gitHead is absent.",
+    "The run does not establish provider cancellation, external egress absence beyond the tested container boundary, or production compatibility.",
+    "No retry was performed after the blocked X01-04 attempt."
+  ]
+}

@@ -170,9 +170,11 @@ async function resolveProjectImage() {
   const record = inspected[0];
   const labels = record?.Config?.Labels ?? {};
   const exactTag = Array.isArray(record?.RepoTags) && record.RepoTags.includes(image);
+  const qualifiedImageId = record?.Id ?? null;
   const identity = {
     reference: image,
-    id: record?.Id ?? null,
+    id: qualifiedImageId,
+    qualifiedImageId,
     repoDigests: Array.isArray(record?.RepoDigests) ? record.RepoDigests : [],
     architecture: record?.Architecture ?? null,
     os: record?.Os ?? null,
@@ -181,6 +183,10 @@ async function resolveProjectImage() {
   if (!identity.id || !exactTag || identity.architecture !== 'arm64' || identity.os !== 'linux'
     || !isOwnedResource(record) || identity.projectBaseDigest !== DOCKER_IMAGE.baseDigest) {
     throw new Error(`refusing unverified project image identity: ${JSON.stringify(identity)}`);
+  }
+  const qualified = await dockerJson(['image', 'inspect', identity.qualifiedImageId]);
+  if (qualified.length !== 1 || qualified[0]?.Id !== identity.qualifiedImageId || !isOwnedResource(qualified[0])) {
+    throw new Error(`refusing mutable or unqualified project image identity: ${JSON.stringify(identity)}`);
   }
   return identity;
 }
@@ -291,6 +297,9 @@ export function isValidLifecycleEvidence(evidence, attemptId) {
     && evidence.attemptId === attemptId
     && evidence.proofAccepted === true
     && evidence.evidenceExportedBeforeExit === true
+    && evidence.openclawCli?.exitCode === 0
+    && evidence.openclawCli?.helpObserved === true
+    && evidence.openclawCli?.outputTruncated === false
     && evidence.successFixture?.exitCode === 0
     && evidence.failureFixture?.expectedNonzero === true
     && evidence.linuxInspection?.platform === 'linux'

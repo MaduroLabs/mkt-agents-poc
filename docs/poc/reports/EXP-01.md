@@ -457,3 +457,33 @@ Because the prerequisite failed, the runtime stopped before Gateway startup. The
 The replacement qualified project image is `mkt-agents-exp01b:node-24.22.3-pnpm-12.16.1`, ID `sha256:d376d3d7bc6a551c1b442810319ce63527775c762fab14908a9c72cbc3d10c31`, Linux ARM64, 418,571,141 bytes. The pinned base remains separate at `sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530`. The container sample was `0.00%` CPU, `0B / 2GiB`, and `0` PIDs because execution stopped during pre-Gateway validation; these are not Gateway utilization measurements. Host filesystem availability was `58Gi`; Docker build cache was `5.255GB` and retained without pruning.
 
 Sanitized evidence: [`docker-final-corrections-review.json`](../../../evidence/EXP-01/review/docker-final-corrections-review.json). Raw attempt evidence remains ignored at `evidence/EXP-01/docker/x01-04-1796142018065/`. X01-05–17 remain `NOT_RUN`; the Hard Budget Validation Gate remains `OPEN`.
+
+## EXP-01B OpenClaw lifecycle completion and conditional X01-04 retry
+
+This is a distinct bounded execution record following the accepted Docker lifecycle correction. Previous blocked observations remain unchanged. The dependency stage continued to use `pnpm install --frozen-lockfile --ignore-scripts --prod=false`; only the installed OpenClaw package's supported lifecycle coordinator was allowed to run in a disposable writable build stage.
+
+| Item | Result |
+| --- | --- |
+| Lifecycle operation | `node node_modules/openclaw/openclaw.mjs --help` in a writable Docker preparation stage with `--network=none` |
+| Coordinated scripts | OpenClaw `preinstall-package-manager-warning.mjs` and `postinstall-bundled-plugins.mjs`; no unrelated dependency scripts |
+| Postinstall effects reviewed | Packaged dist cleanup and fs-safe native readiness/repair check |
+| Lifecycle state | Pending marker observed before preparation; pending and legacy guard absent after; no external lifecycle download observed |
+| Read-only CLI verification | `openclaw --help` exit `0`, help observed, bounded output not truncated in the lifecycle smoke |
+| Project image | `mkt-agents-exp01b:node-24.22.3-pnpm-12.16.1`, qualified ID `sha256:b0288fb9175724053c80a94179321acc28c7e06ca937f5adddf6a1d962dbb1da` |
+| Base image | `node:24.22.3-bookworm-slim`, digest `sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530` |
+| Verification | `pnpm test` 36/36 PASS; Docker lifecycle tests 3/3 PASS; `check:knowledge` PASS; `git diff --check` PASS |
+
+The one authorized X01-04 attempt used a fresh current-attempt isolation proof in the same constrained container and started the owned Gateway. Gateway startup completed in 5,214 ms within the 120,000 ms budget; the bound-address inspection verified loopback-only listeners. The public SDK received protocol-v4 hello for OpenClaw `2026.11.10` with synthetic `operator` role and `operator.read`/`operator.write` scopes. The health request completed successfully on the same observed connection generation, but the actual response did not satisfy the typed public readiness contract. The challenge event was not observed, and the authentication state became `ambiguous`; acceptance therefore failed closed. No mock-provider request occurred.
+
+Cleanup completed: the Gateway child exited `0` after controlled shutdown, the listener closed, owned descendants exited, and Docker inventory verified zero owned containers and zero owned volumes. Container observation was approximately 187.5 MiB of 2 GiB and 86.54% CPU at the captured sample, with 34 PIDs. Gateway diagnostic capture was bounded and marked truncated; structured sanitized acceptance evidence was retained. Docker after-state was 7.102 GB of images and 5.257 GB of build cache; no global prune or unrelated-resource deletion was performed.
+
+| Case | Status | Evidence |
+| --- | --- | --- |
+| Lifecycle completion and read-only CLI | `PASS` | [`docker-lifecycle-completion-retry-review.json`](../../../evidence/EXP-01/review/docker-lifecycle-completion-retry-review.json) |
+| X01-04 | `BLOCKED` | Same record; actual typed readiness contract failed closed after one attempt |
+| X01-05–09 | `NOT_RUN` | X01-04 was not released |
+| X01-10–17 | `NOT_RUN` | Outside this authorization |
+
+The full sanitized execution summary is [`docker-lifecycle-completion-retry-review.json`](../../../evidence/EXP-01/review/docker-lifecycle-completion-retry-review.json). Raw container/runtime state remains ignored. Package-to-commit provenance remains unverified because published `gitHead` is absent. The Hard Budget Validation Gate remains `OPEN`.
+
+Sanitized evidence SHA-256: `35b2724cdd98c2f6c9dd743a30dfae9bfb34c60dc99a9258aeca95053753109a`.
