@@ -62,6 +62,8 @@ test('Docker launch policy enforces bounded non-root network-none containers', (
   assert.ok(args.includes('256'));
   assert.ok(args.includes('--restart'));
   assert.ok(args.includes('no'));
+  assert.ok(args.includes('--pull'));
+  assert.ok(args.includes('never'));
   assert.equal(args.includes('--privileged'), false);
   assert.equal(args.includes('-p'), false);
   assert.equal(args.includes('--network=host'), false);
@@ -79,6 +81,7 @@ test('Docker host inspection requires every actual boundary and resource control
   assert.equal(policyPasses(inspectedFixture({ Mounts: [{ Type: 'bind', Destination: '/Users' }] })), false);
   assert.equal(policyPasses(inspectedFixture({ Config: { User: '0:0', Labels: { ...DOCKER_PROJECT_LABELS } } })), false);
   assert.equal(policyPasses(inspectedFixture({ HostConfig: { ...inspected[0].HostConfig, PortBindings: { '18789/tcp': [{}] } } })), false);
+  assert.equal(policyPasses(inspectedFixture({ Mounts: [...inspected[0].Mounts, { Type: 'tmpfs', Destination: '/extra' }] })), false);
 });
 
 test('Docker isolation proof requires complete current-attempt probes and host policy', () => {
@@ -117,7 +120,10 @@ test('Docker isolation proof requires complete current-attempt probes and host p
 test('Docker lifecycle scripts use project ownership and never global prune', () => {
   assert.match(runnerSource, /dockerResourceArgs/iu);
   assert.match(runnerSource, /ensureOwnedContainerRemoved/iu);
-  assert.match(runnerSource, /docker\/exp-01b\/current-isolation-proof\.json/iu);
+  assert.match(runnerSource, /docker\/exp-01b\/runtime-entrypoint\.mjs/iu);
+  assert.match(runnerSource, /EXP01B_CONTAINER_EVIDENCE/iu);
+  assert.match(runnerSource, /lifecycle-smoke/iu);
+  assert.doesNotMatch(runnerSource, /docker\(\[.cp/iu);
   assert.match(cleanupSource, /isOwnedResource/iu);
   assert.doesNotMatch(cleanupSource, /docker\s+(system|volume|image)\s+prune/iu);
   assert.doesNotMatch(cleanupSource, /builder\s+prune/iu);

@@ -417,3 +417,23 @@ scripts/run-exp-01b-docker.mjs --x01-04
 ```
 
 The launcher reruns same-context probes, refuses startup on incomplete proof, uses one owned bounded container and removes it on completion/failure. It has not been run. X01-04 remains `BLOCKED` pending Coordinator review and explicit runtime release; X01-05–17 remain `NOT_RUN`; the Hard Budget Validation Gate remains `OPEN`.
+
+## EXP-01B Docker execution-boundary corrections — RV-EXP01-10–14
+
+This is a separate correction record from reviewed HEAD `f87a60ce34b2a53e744d912afb806a9146a57819`. Earlier Docker preparation and macOS blocked observations remain unchanged. No OpenClaw Gateway, agent, provider or inference execution was performed.
+
+| Finding | Status | Correction and observed scope |
+| --- | --- | --- |
+| RV-EXP01-10 isolation proof binding | `RESOLVED IN CODE; SMOKE PASS` | The launcher creates one owned constrained container per attempt. Fresh probes and the future runtime entrypoint share the launcher attempt ID, profile digest and container policy. The synthetic smoke accepted only the current attempt and cleaned the container. |
+| RV-EXP01-11 Linux runtime compatibility | `RESOLVED IN CODE; BUILD PASS` | Gateway listener/process inspection now uses Linux `/proc/net/tcp*`, `/proc/<pid>/fd` and `/proc/<pid>/stat`; runtime metadata reports Linux/ARM64. The installed OpenClaw `--help` contract check is help-only; lifecycle scripts remain unexecuted. |
+| RV-EXP01-12 evidence durability | `RESOLVED IN CODE; SMOKE PASS` | The in-container wrapper emits bounded structured evidence before exit. The host launcher consumes Docker logs and never uses post-termination `docker cp`; missing or malformed evidence fails closed. |
+| RV-EXP01-13 exit status and acceptance | `RESOLVED IN CODE; SMOKE PASS` | Host status is `PASS` only for zero container exit, valid current-attempt evidence, complete assertions and verified cleanup/inventory. Timeout, nonzero execution, missing evidence or incomplete cleanup return `78`. |
+| RV-EXP01-14 resource lifecycle/image identity | `RESOLVED IN CODE; SMOKE PASS` | The exact project image ID is inspected before create, distinguished from the pinned base digest, and runtime creation uses `--pull never`. Actual limits, network-none, non-root/read-only policy, exact tmpfs targets, labels, inventory and cleanup are checked. |
+
+The current project image is `mkt-agents-exp01b:node-24.22.3-pnpm-12.16.1`, ID `sha256:354ffa527459e72bd72932a7d7d258ca05409c43fde28fb0a1d283fe5b7978b6`, Linux ARM64, 418,569,660 bytes. This is distinct from the official base digest `sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530`. The reviewed profile digest is `a7da7dcf00cc26d9f1e1967bc0e3a7b7c85eae775cc2487942d0c6f902e1f350`.
+
+The bounded synthetic lifecycle smoke used run ID `lifecycle-smoke-1796138707915` and attempt ID `docker-lifecycle-9da7a3d3-e095-48ee-8f0a-996829210eaf`. Fresh in-container probes passed: loopback TCP, private Unix IPC, filesystem notifications, workers, no non-loopback address/default route, protected-fixture `EACCES`, absent credential paths and the 57-byte socket path with 46-byte margin. Structured evidence was exported before exit; success and failure fixtures returned `0` and `23`; the container returned `0`; cleanup removed the owned container and left zero owned containers and volumes. A preceding wrapper mismatch was recorded as `BLOCKED_FAIL_CLOSED` and was not reused as success.
+
+Docker resource observations were captured before and after: the project image remained, no owned container or volume remained, and the existing 6.746GB build cache was retained because ownership was not established. No global prune ran. The tracked sanitized record is [`docker-lifecycle-review.json`](../../../evidence/EXP-01/review/docker-lifecycle-review.json); raw per-run state remains ignored.
+
+Verification under Node `v24.22.3` ARM64 and pnpm `12.16.1`: host deterministic tests `35/35 PASS`, Docker build verification `34 PASS, 0 FAIL, 1 SKIP` (macOS-only launcher guard), `check:knowledge PASS`, and `git diff --check PASS`. X01-04 remains unreleased/`BLOCKED`; X01-05–17 remain `NOT_RUN`; the Hard Budget Validation Gate remains `OPEN`.

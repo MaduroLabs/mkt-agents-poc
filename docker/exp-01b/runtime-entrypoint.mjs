@@ -1,0 +1,125 @@
+import { promises as fs } from 'node:fs';
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isCompleteDockerIsolationProof } from '../../experiments/exp-01/isolation-contracts.mjs';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const proofPath = path.join(repoRoot, '.poc-local', 'docker-exp01b', 'current-isolation-proof.json');
+const outputLimit = 48 * 1024;
+
+function resultError(error) {
+  return { result: 'error', message: String(error?.message ?? error).slice(0, 240) };
+}
+
+function parseLastJsonLine(value) {
+  for (const line of String(value ?? '').trim().split('\n').reverse()) {
+    try { return JSON.parse(line); } catch { /* inspect the preceding bounded line */ }
+  }
+  return null;
+}
+
+function bounded(value) {
+  return String(value ?? '').slice(-outputLimit);
+}
+
+async function runChild(command, args, env = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, {
+      cwd: repoRoot,
+      env: { ...process.env, ...env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const stdout = [];
+    const stderr = [];
+    child.stdout.on('data', (chunk) => stdout.push(chunk.toString()));
+    child.stderr.on('data', (chunk) => stderr.push(chunk.toString()));
+    child.once('error', (error) => resolve({ exitCode: null, signal: null, stdout: bounded(stdout.join('')), stderr: bounded(stderr.join('')), error: resultError(error) }));
+    child.once('exit', (code, signal) => resolve({ exitCode: code, signal, stdout: bounded(stdout.join('')), stderr: bounded(stderr.join('')) }));
+  });
+}
+
+function parseHostPolicy() {
+  try { return JSON.parse(process.env.EXP01B_HOST_POLICY_JSON ?? ''); } catch { return null; }
+}
+
+async function run() {
+  const attemptId = process.env.EXP01B_ATTEMPT_ID ?? null;
+  const profileDigest = process.env.EXP01B_PROFILE_DIGEST ?? null;
+  const profileTemplate = process.env.EXP01B_PROFILE_TEMPLATE ?? null;
+  const hostPolicy = parseHostPolicy();
+  const probeExecution = await runChild(process.execPath, ['docker/exp-01b/isolation-probe.mjs'], {
+    EXP01B_DOCKER_ATTEMPT_ID: attemptId ?? '',
+    EXP01B_DOCKER_PROFILE_DIGEST: profileDigest ?? '',
+  });
+  const probe = parseLastJsonLine(probeExecution.stdout);
+  if (probe && hostPolicy) probe.hostPolicy = hostPolicy;
+  const proofValid = Boolean(probe && isCompleteDockerIsolationProof(probe, {
+    attemptId,
+    profileDigest,
+    profileTemplate,
+  }));
+  let runtimeExecution = null;
+  let runtimeEvidence = null;
+  let status = 'BLOCKED';
+  let error = null;
+  if (proofValid) {
+    await fs.mkdir(path.dirname(proofPath), { recursive: true, mode: 0o700 });
+    await fs.writeFile(proofPath, `${JSON.stringify(probe, null, 2)}\n`, { mode: 0o600 });
+    runtimeExecution = await runChild(process.execPath, ['experiments/exp-01/checkpoint-b-runtime.mjs'], {
+      EXP01B_AUTHORIZED: '1',
+      EXP01B_RUNTIME_MODE: 'docker-linux',
+      EXP01B_LAUNCHER_CONTEXT: 'verified-docker-v1',
+      EXP01B_ISOLATION_PROOF: proofPath,
+      EXP01B_PROFILE_DIGEST: profileDigest ?? '',
+      EXP01B_PROFILE_TEMPLATE: profileTemplate ?? '',
+      EXP01B_ATTEMPT_ID: attemptId ?? '',
+      EXP01B_EVIDENCE_RUN: `docker/${process.env.EXP01B_EVIDENCE_RUN ?? 'x01-04'}`,
+    });
+    runtimeEvidence = parseLastJsonLine(
+      runtimeExecution.stdout.split('\n')
+        .filter((line) => line.startsWith('EXP01B_RUNTIME_EVIDENCE '))
+        .map((line) => line.slice('EXP01B_RUNTIME_EVIDENCE '.length))
+        .join('\n'),
+    );
+    status = runtimeExecution.exitCode === 0 && runtimeEvidence?.status === 'PASS' ? 'PASS' : 'BLOCKED';
+  } else {
+    error = 'fresh in-container Docker isolation proof was incomplete or mismatched';
+  }
+  const evidence = {
+    schemaVersion: 1,
+    mode: 'x01-04',
+    status,
+    attemptId,
+    profileDigest,
+    profileTemplate,
+    proofValid,
+    isolationProof: probe,
+    probeExecution: {
+      exitCode: probeExecution.exitCode,
+      signal: probeExecution.signal,
+      stderr: bounded(probeExecution.stderr),
+    },
+    runtimeExecution: runtimeExecution ? {
+      exitCode: runtimeExecution.exitCode,
+      signal: runtimeExecution.signal,
+      stderr: bounded(runtimeExecution.stderr),
+    } : null,
+    runtimeEvidence,
+    error,
+  };
+  process.stdout.write(`EXP01B_CONTAINER_EVIDENCE ${JSON.stringify(evidence)}\n`);
+  process.exitCode = status === 'PASS' ? 0 : 78;
+}
+
+await run().catch((error) => {
+  process.stdout.write(`EXP01B_CONTAINER_EVIDENCE ${JSON.stringify({
+    schemaVersion: 1,
+    mode: 'x01-04',
+    status: 'BLOCKED',
+    attemptId: process.env.EXP01B_ATTEMPT_ID ?? null,
+    proofValid: false,
+    error: String(error?.message ?? error).slice(0, 240),
+  })}\n`);
+  process.exitCode = 78;
+});

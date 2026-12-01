@@ -208,3 +208,17 @@ The deterministic correction suite passed `27/27` under Node `v24.22.3`; knowled
 | X01-05–17 | `NOT_RUN` | Checkpoint progression was not authorized |
 
 Docker Linux ARM64 preparation does not promote native platform compatibility or resolve the previously blocked macOS runtime result. The Hard Budget Validation Gate remains open.
+
+## EXP-01B Docker execution-boundary corrections — RV-EXP01-10–14
+
+| Area | Status | Evidence / limitation |
+| --- | --- | --- |
+| Current-attempt proof binding | `PASS` within synthetic smoke scope | One constrained container shared the launcher attempt ID, fresh probes and structured evidence; stale/mismatched evidence failed closed |
+| Linux runtime inspection | `PASS` in build/static scope | `/proc/net/tcp*`, `/proc/<pid>/fd`, `/proc/<pid>/stat`; no macOS `lsof`/`ps` dependency; no Gateway was started |
+| Evidence durability | `PASS` within synthetic smoke scope | Bounded stdout evidence was captured before exit; no post-exit `docker cp`; missing evidence is rejected |
+| Exit status/cleanup | `PASS` within synthetic smoke scope | Zero success and nonzero failure fixtures were observed; current container exit, evidence and zero owned-container/volume inventory were required |
+| Image identity/resource lifecycle | `PASS` within tested scope | Project image ID, base digest, `--pull never`, actual limits, exact tmpfs targets and ownership were verified |
+| X01-04 Gateway startup | `BLOCKED / NOT_RUN` | No Gateway, SDK hello, provider request or inference was executed |
+| X01-05–17 | `NOT_RUN` | Checkpoint progression remains unreleased |
+
+The tracked sanitized correction record is [`docker-lifecycle-review.json`](../../evidence/EXP-01/review/docker-lifecycle-review.json). The Hard Budget Validation Gate remains open.

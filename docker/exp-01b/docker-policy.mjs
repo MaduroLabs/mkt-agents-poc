@@ -47,6 +47,7 @@ export function dockerResourceArgs({ name, image, command = [], env = {} } = {})
     'create',
     '--name', name,
     '--init',
+    '--pull', 'never',
     '--network', DOCKER_NETWORK_MODE,
     '--memory', DOCKER_LIMITS.memory,
     '--memory-swap', DOCKER_LIMITS.memorySwap,
@@ -95,6 +96,9 @@ export function inspectMatchesPolicy(inspect) {
   const mountTargets = mounts.length > 0
     ? mounts.map((mount) => mount.Destination ?? mount.Target)
     : Object.keys(configuredTmpfs);
+  const allowedTmpfsTargets = ['/tmp', '/run', '/workspace/.poc-local', '/workspace/evidence/EXP-01'];
+  const exactTmpfsTargets = mountTargets.length === allowedTmpfsTargets.length
+    && allowedTmpfsTargets.every((target) => mountTargets.includes(target));
   const noHostMounts = mounts.length > 0
     ? mounts.every((mount) => mount.Type === 'tmpfs')
     : Object.keys(configuredTmpfs).length > 0;
@@ -118,11 +122,18 @@ export function inspectMatchesPolicy(inspect) {
       && log?.Config?.['max-file'] === DOCKER_LIMITS.logOptions['max-file'],
     noRestart: host?.RestartPolicy?.Name === '' || host?.RestartPolicy?.Name === DOCKER_LIMITS.restart,
     noHostMounts,
-    allowedTmpfsTargets: ['/tmp', '/run', '/workspace/.poc-local', '/workspace/evidence/EXP-01']
-      .every((target) => mountTargets.includes(target)),
+    allowedTmpfsTargets: exactTmpfsTargets,
   };
 }
 
 export function policyPasses(inspect) {
   return Object.values(inspectMatchesPolicy(inspect)).every(Boolean);
+}
+
+// This is only the policy claim passed into the in-container proof verifier.
+// The host launcher independently validates the inspected Docker object before
+// accepting any proof, so this value is never used as a substitute for policy
+// inspection.
+export function expectedHostPolicy() {
+  return Object.fromEntries(Object.keys(inspectMatchesPolicy({})).map((key) => [key, true]));
 }

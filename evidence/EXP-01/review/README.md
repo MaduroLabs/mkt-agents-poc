@@ -18,3 +18,10 @@ verification and confirms that no Gateway or integration execution occurred.
 ARM64 preparation, pinned base/image digests, actual constrained probe,
 resource observations and cleanup. Per-run Docker snapshots remain ignored;
 the tracked record contains no credentials, raw state or sensitive logs.
+
+`docker-lifecycle-review.json` records the separate RV-EXP01-10–14 execution
+boundary correction review. It distinguishes the project image ID from the
+official base digest, records the current-attempt synthetic smoke and its
+cleanup, and preserves the earlier fail-closed attempt mismatch. It contains
+no credentials, raw runtime state or unreviewed logs. No Gateway or inference
+was executed.

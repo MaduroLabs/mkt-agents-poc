@@ -10,6 +10,7 @@ import {
   DOCKER_RUNTIME_USER,
   dockerImageReference,
   dockerResourceArgs,
+  expectedHostPolicy,
   inspectMatchesPolicy,
   isOwnedResource,
   policyPasses,
@@ -19,8 +20,6 @@ import { isCompleteDockerIsolationProof } from '../experiments/exp-01/isolation-
 const execFileAsync = promisify(execFile);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const boundaryTemplatePath = path.join(repoRoot, DOCKER_PROFILE_TEMPLATE);
-const localRoot = path.join(repoRoot, '.poc-local', 'docker-exp01b');
-const runtimeProofPath = path.join(localRoot, 'current-isolation-proof.json');
 const evidenceRoot = path.join(repoRoot, 'evidence', 'EXP-01', 'docker');
 const image = dockerImageReference();
 
@@ -35,6 +34,7 @@ function parseArgs(argv) {
     if (arg === '--verify-only') options.mode = 'verify-only';
     else if (arg === '--probe-only') options.mode = 'probe-only';
     else if (arg === '--x01-04') options.mode = 'x01-04';
+    else if (arg === '--lifecycle-smoke') options.mode = 'lifecycle-smoke';
     else if (arg === '--help') options.help = true;
     else throw new Error(`unknown argument: ${arg}`);
   }
@@ -78,6 +78,26 @@ async function ensureOwnedContainerRemoved(id) {
   }
 }
 
+function parseJsonLines(value) {
+  return String(value ?? '').trim().split('\n').filter(Boolean).flatMap((line) => {
+    try { return [JSON.parse(line)]; } catch { return []; }
+  });
+}
+
+async function ownedInventory() {
+  const inventory = { containers: [], images: [], volumes: [] };
+  const commands = {
+    containers: ['ps', '--all', '--filter', 'label=com.madurolabs.project=mkt-agents-poc', '--filter', 'label=com.madurolabs.experiment=EXP-01B', '--format', '{{json .}}'],
+    images: ['image', 'ls', '--no-trunc', '--filter', 'label=com.madurolabs.project=mkt-agents-poc', '--filter', 'label=com.madurolabs.experiment=EXP-01B', '--format', '{{json .}}'],
+    volumes: ['volume', 'ls', '--filter', 'label=com.madurolabs.project=mkt-agents-poc', '--filter', 'label=com.madurolabs.experiment=EXP-01B', '--format', '{{json .}}'],
+  };
+  for (const [kind, args] of Object.entries(commands)) {
+    try { inventory[kind] = parseJsonLines((await docker(args, { timeout: 20_000 })).stdout); }
+    catch (error) { inventory[kind] = [{ error: sanitizeDockerOutput(error?.stderr ?? error?.message) }]; }
+  }
+  return inventory;
+}
+
 async function dockerSnapshot() {
   const snapshot = {};
   for (const [key, args] of Object.entries({
@@ -94,22 +114,57 @@ async function dockerSnapshot() {
       snapshot[key] = { error: sanitizeDockerOutput(error?.stderr ?? error?.message) };
     }
   }
+  snapshot.inventory = await ownedInventory();
   return snapshot;
 }
 
-async function createOwnedContainer({ name, command, env = {} }) {
-  const args = dockerResourceArgs({ name, image, command, env });
+async function assertNoOwnedContainers() {
+  const inventory = await ownedInventory();
+  if (inventory.containers.some((container) => !container.error)) {
+    throw new Error(`refusing to start with existing project-owned containers: ${JSON.stringify(inventory.containers)}`);
+  }
+  return inventory;
+}
+
+async function resolveProjectImage() {
+  const inspected = await dockerJson(['image', 'inspect', image]);
+  const record = inspected[0];
+  const labels = record?.Config?.Labels ?? {};
+  const exactTag = Array.isArray(record?.RepoTags) && record.RepoTags.includes(image);
+  const identity = {
+    reference: image,
+    id: record?.Id ?? null,
+    repoDigests: Array.isArray(record?.RepoDigests) ? record.RepoDigests : [],
+    architecture: record?.Architecture ?? null,
+    os: record?.Os ?? null,
+    projectBaseDigest: labels['org.opencontainers.image.base.digest'] ?? null,
+  };
+  if (!identity.id || !exactTag || identity.architecture !== 'arm64' || identity.os !== 'linux'
+    || !isOwnedResource(record) || identity.projectBaseDigest !== DOCKER_IMAGE.baseDigest) {
+    throw new Error(`refusing unverified project image identity: ${JSON.stringify(identity)}`);
+  }
+  return identity;
+}
+
+async function createOwnedContainer({ name, command, env = {}, imageIdentity }) {
+  const identity = imageIdentity ?? await resolveProjectImage();
+  await assertNoOwnedContainers();
+  const containerEnv = {
+    EXP01B_HOST_POLICY_JSON: JSON.stringify(expectedHostPolicy()),
+    ...env,
+  };
+  const args = dockerResourceArgs({ name, image, command, env: containerEnv });
   const { stdout } = await docker(args);
   const id = stdout.trim();
   const inspected = await dockerInspect(id);
-  if (!isOwnedResource(inspected[0]) || !policyPasses(inspected)) {
+  if (!isOwnedResource(inspected[0]) || !policyPasses(inspected) || inspected[0]?.Image !== identity.id) {
     await ensureOwnedContainerRemoved(id);
     throw new Error(`refusing Docker container with unverified ownership or policy: ${name}`);
   }
-  return { id, inspect: inspected[0], policy: inspectMatchesPolicy(inspected) };
+  return { id, inspect: inspected[0], policy: inspectMatchesPolicy(inspected), imageIdentity: identity };
 }
 
-async function runOwnedContainer(container) {
+async function runOwnedContainer(container, timeoutMs = 180_000) {
   await docker(['start', container.id], { timeout: 20_000 });
   let stats = null;
   try {
@@ -118,15 +173,46 @@ async function runOwnedContainer(container) {
   } catch (error) {
     stats = { error: sanitizeDockerOutput(error?.stderr ?? error?.message) };
   }
-  const { stdout: waitOutput } = await docker(['wait', container.id], { timeout: 180_000 });
+  let waitOutput = '';
+  let timedOut = false;
+  let waitError = null;
+  try {
+    waitOutput = (await docker(['wait', container.id], { timeout: timeoutMs })).stdout;
+  } catch (error) {
+    timedOut = error?.code === 'ETIMEDOUT' || error?.killed === true;
+    waitError = sanitizeDockerOutput(error?.stderr ?? error?.message);
+    try { await docker(['stop', '--time', '10', container.id], { timeout: 15_000 }); } catch { /* cleanup verifies the result */ }
+  }
   let logs = '';
   try { logs = (await docker(['logs', '--tail', '400', container.id], { timeout: 10_000 })).stdout; } catch (error) {
     logs = sanitizeDockerOutput(error?.stderr ?? error?.message);
   }
   return {
-    exitCode: Number.parseInt(waitOutput.trim(), 10),
+    exitCode: waitOutput.trim() ? Number.parseInt(waitOutput.trim(), 10) : null,
+    timedOut,
+    waitError,
     stats,
     logs: sanitizeDockerOutput(logs).slice(-24_000),
+  };
+}
+
+function parseStructuredEvidence(logs, prefix = 'EXP01B_CONTAINER_EVIDENCE ') {
+  for (const line of String(logs ?? '').trim().split('\n').reverse()) {
+    if (!line.startsWith(prefix)) continue;
+    try { return JSON.parse(line.slice(prefix.length)); } catch { return null; }
+  }
+  return null;
+}
+
+async function cleanupAndInventory(container) {
+  const cleanup = await ensureOwnedContainerRemoved(container?.id);
+  const inventory = await ownedInventory();
+  return {
+    cleanup,
+    inventory,
+    complete: cleanup.removed === true
+      && inventory.containers.filter((item) => !item.error).length === 0
+      && inventory.volumes.filter((item) => !item.error).length === 0,
   };
 }
 
@@ -225,49 +311,106 @@ async function probeOnly(runId, before, profileDigest) {
 
 async function x0104(runId, before, profileDigest) {
   const attemptId = `docker-x01-04-${randomUUID()}`;
-  const probe = await probeOnly(`${runId}-preflight`, before, profileDigest);
-  await fs.mkdir(path.dirname(runtimeProofPath), { recursive: true, mode: 0o700 });
-  await fs.writeFile(runtimeProofPath, `${JSON.stringify(probe.proof, null, 2)}\n`, { mode: 0o600 });
   const name = `mkt-agents-exp01b-runtime-${runId}`;
   let container;
+  const imageIdentity = await resolveProjectImage();
   try {
     container = await createOwnedContainer({
       name,
-      command: ['node', 'experiments/exp-01/checkpoint-b-runtime.mjs'],
+      imageIdentity,
+      command: ['node', 'docker/exp-01b/runtime-entrypoint.mjs'],
       env: {
         EXP01B_AUTHORIZED: '1',
         EXP01B_RUNTIME_MODE: 'docker-linux',
         EXP01B_LAUNCHER_CONTEXT: 'verified-docker-v1',
-        EXP01B_ISOLATION_PROOF: '/workspace/docker/exp-01b/current-isolation-proof.json',
         EXP01B_PROFILE_DIGEST: profileDigest,
         EXP01B_PROFILE_TEMPLATE: DOCKER_PROFILE_TEMPLATE,
         EXP01B_ATTEMPT_ID: attemptId,
         EXP01B_EVIDENCE_RUN: `docker/${runId}`,
       },
     });
-    await docker(['cp', runtimeProofPath, `${container.id}:/workspace/docker/exp-01b/current-isolation-proof.json`]);
     const execution = await runOwnedContainer(container);
-    const hostEvidenceDir = path.join(evidenceRoot, runId);
-    await fs.mkdir(hostEvidenceDir, { recursive: true, mode: 0o700 });
-    let runtimeEvidence = false;
-    try {
-      await docker(['cp', `${container.id}:/workspace/evidence/EXP-01/`, hostEvidenceDir]);
-      runtimeEvidence = true;
-    } catch {
-      // A blocked runtime may fail before creating evidence; retain that fact.
-    }
-    const cleanup = await ensureOwnedContainerRemoved(container.id);
+    const structuredEvidence = parseStructuredEvidence(execution.logs);
+    const cleanup = await cleanupAndInventory(container);
     const after = await dockerSnapshot();
-    return {
+    const validEvidence = structuredEvidence?.schemaVersion === 1
+      && structuredEvidence.mode === 'x01-04'
+      && structuredEvidence.attemptId === attemptId
+      && structuredEvidence.proofValid === true
+      && structuredEvidence.runtimeEvidence?.status === 'PASS'
+      && structuredEvidence.runtimeEvidence?.observations?.x0104Acceptance?.complete === true
+      && structuredEvidence.runtimeEvidence?.mock?.requestCount === 0;
+    const result = {
       mode: 'x01-04',
+      status: execution.exitCode === 0 && !execution.timedOut && validEvidence && cleanup.complete ? 'PASS' : 'BLOCKED',
+      exitCode: execution.exitCode === 0 && !execution.timedOut && validEvidence && cleanup.complete ? 0 : 78,
       image,
+      imageIdentity,
       runtimeUser: DOCKER_RUNTIME_USER,
       execution: { exitCode: execution.exitCode, stats: execution.stats, logsCapturedBytes: Buffer.byteLength(execution.logs, 'utf8') },
-      runtimeEvidence,
+      structuredEvidence,
+      validEvidence,
+      before,
+      after,
+      cleanup,
+      mockProviderRequestCount: structuredEvidence?.runtimeEvidence?.mock?.requestCount ?? null,
+    };
+    result.evidencePath = await writeEvidence(runId, result);
+    return result;
+  } finally {
+    if (container) await ensureOwnedContainerRemoved(container.id);
+  }
+}
+
+async function lifecycleSmoke(runId, before, profileDigest) {
+  const attemptId = `docker-lifecycle-${randomUUID()}`;
+  const name = `mkt-agents-exp01b-smoke-${runId}`;
+  const imageIdentity = await resolveProjectImage();
+  let container;
+  try {
+    container = await createOwnedContainer({
+      name,
+      imageIdentity,
+      command: ['node', 'docker/exp-01b/lifecycle-smoke.mjs'],
+      env: {
+        EXP01B_ATTEMPT_ID: attemptId,
+        EXP01B_DOCKER_PROFILE_DIGEST: profileDigest,
+      },
+    });
+    const execution = await runOwnedContainer(container, 60_000);
+    const structuredEvidence = parseStructuredEvidence(execution.logs);
+    const cleanup = await cleanupAndInventory(container);
+    const after = await dockerSnapshot();
+    const validEvidence = structuredEvidence?.schemaVersion === 1
+      && structuredEvidence.mode === 'lifecycle-smoke'
+      && structuredEvidence.status === 'PASS'
+      && structuredEvidence.attemptId === attemptId
+      && structuredEvidence.proofAccepted === true
+      && structuredEvidence.evidenceExportedBeforeExit === true
+      && structuredEvidence.successFixture?.exitCode === 0
+      && structuredEvidence.failureFixture?.expectedNonzero === true
+      && structuredEvidence.linuxInspection?.platform === 'linux'
+      && structuredEvidence.linuxInspection?.procAvailable === true;
+    const accepted = execution.exitCode === 0 && execution.timedOut === false && validEvidence && cleanup.complete;
+    const result = {
+      mode: 'lifecycle-smoke',
+      status: accepted ? 'PASS' : 'BLOCKED',
+      exitCode: accepted ? 0 : 78,
+      gatewayExecuted: false,
+      inferenceExecuted: false,
+      image,
+      imageIdentity,
+      attemptId,
+      limits: container.policy,
+      execution: { exitCode: execution.exitCode, timedOut: execution.timedOut, stats: execution.stats, logsCapturedBytes: Buffer.byteLength(execution.logs, 'utf8') },
+      structuredEvidence,
+      validEvidence,
       before,
       after,
       cleanup,
     };
+    result.evidencePath = await writeEvidence(runId, result);
+    return result;
   } finally {
     if (container) await ensureOwnedContainerRemoved(container.id);
   }
@@ -277,7 +420,7 @@ async function main() {
   if (process.env.EXP01B_AUTHORIZED !== '1') throw new Error('refusing Docker preparation: EXP01B_AUTHORIZED=1 is required');
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
-    console.log('Usage: EXP01B_AUTHORIZED=1 node scripts/run-exp-01b-docker.mjs --verify-only|--probe-only|--x01-04');
+    console.log('Usage: EXP01B_AUTHORIZED=1 node scripts/run-exp-01b-docker.mjs --verify-only|--probe-only|--lifecycle-smoke|--x01-04');
     return;
   }
   if (!options.mode) throw new Error('refusing Docker preparation: choose one explicit mode');
@@ -287,8 +430,10 @@ async function main() {
   let result;
   if (options.mode === 'verify-only') result = await verifyOnly(runId, before);
   else if (options.mode === 'probe-only') result = await probeOnly(runId, before, profileDigest);
+  else if (options.mode === 'lifecycle-smoke') result = await lifecycleSmoke(runId, before, profileDigest);
   else result = await x0104(runId, before, profileDigest);
-  console.log(JSON.stringify({ status: result.tests ?? (result.proofValid ? 'PASS' : 'BLOCKED'), mode: options.mode, image, runId }, null, 2));
+  console.log(JSON.stringify({ status: result.status ?? result.tests ?? (result.proofValid ? 'PASS' : 'BLOCKED'), exitCode: result.exitCode ?? null, mode: options.mode, image, runId, evidencePath: result.evidencePath ?? null }, null, 2));
+  process.exitCode = result.exitCode ?? (result.status === 'PASS' || result.tests === 'PASS' ? 0 : 78);
 }
 
 if (directExecution()) {

@@ -324,59 +324,105 @@ async function waitForTcpClosed(port, ms = 5000) {
   return false;
 }
 
-async function inspectGatewayBoundAddress(pid, port) {
-  try {
-    const { stdout } = await execFileAsync('/usr/sbin/lsof', [
-      '-nP', '-a', '-p', String(pid), '-iTCP:' + String(port), '-sTCP:LISTEN',
-    ], { timeout: 2000, maxBuffer: 256 * 1024 });
-    const endpoints = stdout.split('\n')
-      .filter((line) => line.includes('(LISTEN)'))
-      .map((line) => line.match(/\bTCP\s+(\S+)\s+\(LISTEN\)/u)?.[1] ?? null)
-      .filter(Boolean);
-    const loopbackOnly = endpoints.length > 0
-      && endpoints.every((endpoint) => endpoint.startsWith('127.0.0.1:') || endpoint.startsWith('[::1]:'));
-    return {
-      commandAvailable: true,
-      verified: endpoints.length > 0,
-      loopbackOnlyVerified: loopbackOnly,
-      listenerCount: endpoints.length,
-      addresses: endpoints.map((endpoint) => loopbackOnly ? '<loopback>' : '<non-loopback-or-unknown>'),
-    };
-  } catch (error) {
-    return {
-      commandAvailable: false,
-      verified: false,
-      loopbackOnlyVerified: false,
-      listenerCount: 0,
-      addresses: [],
-      error: sanitize(error?.message ?? error),
-    };
+function runtimePlatform() {
+  if (process.platform === 'darwin') return 'macos';
+  if (process.platform === 'win32') return 'windows';
+  return 'linux';
+}
+
+function decodeProcIpv4(hex) {
+  const bytes = hex.match(/../gu)?.map((value) => Number.parseInt(value, 16)) ?? [];
+  return bytes.length === 4 ? `${bytes[3]}.${bytes[2]}.${bytes[1]}.${bytes[0]}` : null;
+}
+
+function decodeProcIpv6(hex) {
+  if (!/^[0-9a-f]{32}$/iu.test(hex)) return null;
+  const normalized = hex.match(/../gu).reduce((value, byte, index, bytes) => {
+    if (index % 4 === 0) return value + bytes.slice(index, index + 4).reverse().join('');
+    return value;
+  }, '');
+  if (normalized === '0'.repeat(31) + '1') return '[::1]';
+  const groups = [];
+  for (let index = 0; index < 32; index += 4) groups.push(normalized.slice(index, index + 4));
+  return `[${groups.join(':')}]`;
+}
+
+async function readProcListeners(port) {
+  const files = [
+    ['/proc/net/tcp', false],
+    ['/proc/net/tcp6', true],
+  ];
+  const listeners = [];
+  for (const [file, ipv6] of files) {
+    let content;
+    try { content = await fs.readFile(file, 'utf8'); } catch { continue; }
+    for (const line of content.split('\n').slice(1)) {
+      const fields = line.trim().split(/\s+/u);
+      if (fields.length < 10 || fields[3] !== '0A') continue;
+      const [addressHex, portHex] = fields[1].split(':');
+      if (Number.parseInt(portHex, 16) !== port) continue;
+      const address = ipv6 ? decodeProcIpv6(addressHex) : decodeProcIpv4(addressHex);
+      const inode = fields[9];
+      if (address && /^\d+$/u.test(inode)) listeners.push({ address, inode, ipv6 });
+    }
   }
+  return listeners;
+}
+
+async function processSocketInodes(pid) {
+  const inodes = new Set();
+  let entries;
+  try { entries = await fs.readdir(`/proc/${pid}/fd`); } catch { return inodes; }
+  for (const entry of entries) {
+    try {
+      const target = await fs.readlink(`/proc/${pid}/fd/${entry}`);
+      const inode = target.match(/^socket:\[(\d+)\]$/u)?.[1];
+      if (inode) inodes.add(inode);
+    } catch { /* descriptors can close while inspecting */ }
+  }
+  return inodes;
+}
+
+async function inspectGatewayBoundAddress(pid, port) {
+  if (process.platform !== 'linux') {
+    return { inspection: 'unsupported-platform', verified: false, loopbackOnlyVerified: false, listenerCount: 0, addresses: [] };
+  }
+  const listeners = await readProcListeners(port);
+  const ownedInodes = await processSocketInodes(pid);
+  const ownedListeners = listeners.filter((listener) => ownedInodes.has(listener.inode));
+  const loopbackOnly = ownedListeners.length > 0
+    && ownedListeners.every((listener) => listener.address === '127.0.0.1' || listener.address === '[::1]');
+  return {
+    inspection: 'procfs',
+    verified: ownedListeners.length > 0,
+    loopbackOnlyVerified: loopbackOnly,
+    listenerCount: ownedListeners.length,
+    addresses: ownedListeners.map((listener) => listener.address === '127.0.0.1' || listener.address === '[::1]' ? '<loopback>' : '<non-loopback-or-unknown>'),
+  };
 }
 
 async function captureProcessTree(rootPid) {
+  if (process.platform !== 'linux') return { captured: false, pids: [], inspection: 'unsupported-platform' };
   try {
-    const { stdout } = await execFileAsync('/bin/ps', ['-axo', 'pid=,ppid='], {
-      timeout: 2000,
-      maxBuffer: 256 * 1024,
-    });
+    const entries = await fs.readdir('/proc');
     const children = new Map();
-    for (const line of stdout.split('\n')) {
-      const match = line.trim().match(/^(\d+)\s+(\d+)$/u);
-      if (!match) continue;
-      const pid = Number(match[1]);
-      const parentPid = Number(match[2]);
+    for (const entry of entries) {
+      if (!/^\d+$/u.test(entry)) continue;
+      let stat;
+      try { stat = await fs.readFile(`/proc/${entry}/stat`, 'utf8'); } catch { continue; }
+      const closingParen = stat.lastIndexOf(')');
+      const fields = stat.slice(closingParen + 2).trim().split(/\s+/u);
+      const parentPid = Number(fields[1]);
+      if (!Number.isInteger(parentPid)) continue;
       const siblings = children.get(parentPid) ?? [];
-      siblings.push(pid);
+      siblings.push(Number(entry));
       children.set(parentPid, siblings);
     }
     const pids = [Number(rootPid)];
-    for (let index = 0; index < pids.length; index += 1) {
-      pids.push(...(children.get(pids[index]) ?? []));
-    }
-    return { captured: Number.isInteger(Number(rootPid)) && pids.length > 0, pids };
+    for (let index = 0; index < pids.length; index += 1) pids.push(...(children.get(pids[index]) ?? []));
+    return { captured: Number.isInteger(Number(rootPid)) && pids.length > 0, pids, inspection: 'procfs' };
   } catch {
-    return { captured: false, pids: [] };
+    return { captured: false, pids: [], inspection: 'procfs' };
   }
 }
 
@@ -401,7 +447,7 @@ function makeClient({ port, identity, token = gatewayToken, minProtocol = 4, max
     token,
     clientName: 'gateway-client',
     clientVersion: 'exp-01-checkpoint-b',
-    platform: 'macos',
+    platform: runtimePlatform(),
     deviceFamily: 'exp-01-synthetic',
     mode: 'cli',
     role: 'operator',
@@ -438,6 +484,33 @@ async function cliJson(args, port, timeoutMs = timeouts.rpcMs) {
     maxBuffer: 2 * 1024 * 1024,
   });
   return JSON.parse(result.stdout);
+}
+
+async function verifyInstalledRuntime() {
+  const packageJson = JSON.parse(await fs.readFile(path.join(repoRoot, 'node_modules', 'openclaw', 'package.json'), 'utf8'));
+  const clientPackage = JSON.parse(await fs.readFile(path.join(repoRoot, 'node_modules', '@openclaw', 'gateway-client', 'package.json'), 'utf8'));
+  const protocolPackage = JSON.parse(await fs.readFile(path.join(repoRoot, 'node_modules', '@openclaw', 'gateway-protocol', 'package.json'), 'utf8'));
+  const help = await execFileAsync(nodePath, [openclawEntrypoint, '--help'], {
+    cwd: repoRoot,
+    env: runtimeEnv(0, 0),
+    timeout: timeouts.rpcMs,
+    maxBuffer: 256 * 1024,
+  });
+  const versions = {
+    openclaw: packageJson.version,
+    gatewayClient: clientPackage.version,
+    gatewayProtocol: protocolPackage.version,
+  };
+  const helpObserved = /gateway|openclaw/iu.test(help.stdout);
+  if (Object.values(versions).some((version) => version !== '2026.11.10') || !helpObserved) {
+    throw new Error(`installed runtime contract check failed: ${JSON.stringify({ versions, helpExitCode: help.code ?? 0 })}`);
+  }
+  return {
+    versions,
+    helpExitCode: help.code ?? 0,
+    helpObserved,
+    lifecycleScripts: 'not executed; help-only compatibility check',
+  };
 }
 
 function connectErrorObservation(error) {
@@ -573,6 +646,7 @@ async function stopChild(child) {
 
 async function main() {
   await ensureDirs();
+  const installedContracts = await verifyInstalledRuntime();
   const mock = createMockProvider();
   const mockPort = await mock.listen();
   const gatewayPort = await freePort();
@@ -583,10 +657,13 @@ async function main() {
     status: 'FAIL',
     mechanism: runtimeMode === 'docker-linux' ? 'docker-network-none' : '/usr/bin/sandbox-exec',
     profile: sandboxProfile,
-    node: { executable: nodePath, version: process.version },
+    node: { executable: nodePath, version: process.version, platform: process.platform, architecture: process.arch },
     runtime: {
+      platform: runtimePlatform(),
+      architecture: process.arch,
       tempDir: process.env.TMPDIR ?? null,
       brokerSocket: process.env.TMPDIR ? brokerSocketPathInfo(process.env.TMPDIR) : null,
+      installedContracts,
     },
     gateway: { port: gatewayPort, mockPort, pid: gateway.child.pid, executable: nodePath },
     observations: {},
@@ -804,6 +881,7 @@ async function main() {
     result.status = acceptance.complete ? 'PASS' : 'BLOCKED';
     result.exitCode = acceptance.complete ? 0 : 78;
     await fs.writeFile(path.join(evidenceDir, 'runtime-result.json'), `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600 });
+    process.stdout.write(`EXP01B_RUNTIME_EVIDENCE ${JSON.stringify(result)}\n`);
   }
   if (result.status !== 'PASS') {
     throw new Error(`Checkpoint B runtime harness failed; see ${path.join(evidenceDir, 'runtime-result.json')}`);
@@ -828,7 +906,7 @@ async function verifyExplicitLauncherContext() {
   if (!proofPath) throw new Error('refusing runtime launch: isolation proof path is missing');
   if (runtimeMode === 'docker-linux') {
     const canonicalProof = await fs.realpath(proofPath);
-    const expectedProof = path.join(repoRoot, 'docker', 'exp-01b', 'current-isolation-proof.json');
+    const expectedProof = path.join(repoRoot, '.poc-local', 'docker-exp01b', 'current-isolation-proof.json');
     const profileTemplate = process.env.EXP01B_PROFILE_TEMPLATE;
     const expectedProfileDigest = process.env.EXP01B_PROFILE_DIGEST;
     const attemptId = process.env.EXP01B_ATTEMPT_ID;
