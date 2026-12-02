@@ -288,6 +288,17 @@ function exactSessionRunStatus(value, { sessionKey, sessionId, runId }) {
   }) ?? null;
 }
 
+function sessionRunIsActive(statusRow, runId) {
+  const row = asRecord(statusRow);
+  if (!row || !readString(runId)) return false;
+  if (Array.isArray(row.activeRunIds) && row.activeRunIds.includes(runId)) return true;
+  return row.hasActiveRun === true && (
+    row.runId === runId
+    || row.lifecycleRunId === runId
+    || (Array.isArray(row.runIds) && row.runIds.includes(runId))
+  );
+}
+
 function authorityMatches(expected, observed) {
   const expectedSnapshot = authoritySnapshot(expected);
   const observedSnapshot = authoritySnapshot(observed);
@@ -384,11 +395,15 @@ function normalizeBarrierResult(value) {
     newProcessTreeCaptured: record?.newProcessTreeCaptured === true,
     oldProcessTreeCaptured: record?.oldProcessTreeCaptured === true,
     oldDescendantsExited: record?.oldDescendantsExited === true,
+    oldListenerClosed: record?.oldListenerClosed === true,
     boundAddressVerified: record?.boundAddressVerified === true,
     readinessVerified: record?.readinessVerified === true,
     transportClosed: record?.transportClosed === true,
     closeGeneration: readString(record?.closeGeneration),
     eventGeneration: readString(record?.eventGeneration),
+    connectionAttemptId: readString(record?.connectionAttemptId),
+    eventCursorBefore: Number.isSafeInteger(record?.eventCursorBefore) ? record.eventCursorBefore : null,
+    eventCursor: Number.isSafeInteger(record?.eventCursor) ? record.eventCursor : null,
     staleEventsIgnored: record?.staleEventsIgnored === true,
     subscriptionGeneration: readString(record?.subscriptionGeneration),
     authority: authoritySnapshot(record?.authority),
@@ -838,21 +853,18 @@ export async function runX0108StatusAndCancellation(adapter, { sessionKey, marke
         && negativeProviderStillActive
         && !readBoundedEvents(adapter, caseId).some((event) => event?.event === 'chat' && event?.payload?.runId === negativeRunId && event?.payload?.state === 'aborted');
       if (sequentialNegativeControl) {
-        // The approved runtime sets maxConcurrent=1. Starting a second delayed
-        // provider call before abort would queue it behind the target and make
-        // the negative control a false barrier. Release the target only after
-        // its exact aborted terminal, then run the independent control.
-        await Promise.resolve(adapter.releaseDelayedProvider({ correlationToken: marker }));
-        await startNegativeControl();
-        const afterNegativeProviderState = asRecord(await adapter.providerStateSnapshot());
-        negativeProviderStillActive = Array.isArray(afterNegativeProviderState?.activeCorrelationTokens)
-          && afterNegativeProviderState.activeCorrelationTokens.includes(negativeMarker);
-        sessionAbortScopeEvidence = terminal?.payload?.state === 'aborted'
-          && terminal?.payload?.runId === runId
-          && terminal?.payload?.sessionKey === sessionKey
-          && negativeProviderRecord?.correlationToken === negativeMarker
-          && negativeProviderStillActive
-          && !readBoundedEvents(adapter, caseId).some((event) => event?.event === 'chat' && event?.payload?.runId === negativeRunId && event?.payload?.state === 'aborted');
+        // With the approved maxConcurrent=1 limit, a second delayed request
+        // cannot be proven concurrently in flight. Starting it after target
+        // cleanup would only create a new post-abort session and is therefore
+        // not evidence of session-abort scope.
+        observations.push({
+          kind: 'session-abort-scope-control',
+          status: 'BLOCKED',
+          reason: 'approved maxConcurrent=1 prevents a concurrent unrelated run; a post-abort session would be an invalid scope control',
+          limitation: 'No runtime claim is made about whether abort affected an unrelated pre-existing run',
+          requiredEvidence: 'Coordinator-approved concurrency or a public queued-run status contract that proves the unrelated run existed before abort',
+        });
+        sessionAbortScopeEvidence = false;
       }
       const targetProviderDelta = providerDelta(before, afterTargetBarrier, caseId);
       const negativeProviderDelta = providerDelta(afterTargetBarrier, afterNegativeBarrier, caseId);
@@ -868,7 +880,7 @@ export async function runX0108StatusAndCancellation(adapter, { sessionKey, marke
         targetProviderDelta,
         negativeProviderDelta,
         providerRequestDelta: targetProviderDelta + negativeProviderDelta,
-        negativeControlMode: sequentialNegativeControl ? 'sequential-after-target-cleanup' : 'simultaneous',
+        negativeControlMode: sequentialNegativeControl ? 'not-proven-maxConcurrent-1' : 'simultaneous',
         perRunBarrier: targetBarrier,
         abortResponseCorrelated,
         negativeControlActive: negativeProviderStillActive,
@@ -879,7 +891,9 @@ export async function runX0108StatusAndCancellation(adapter, { sessionKey, marke
         localModelMayStillBeFinishing: terminal?.payload?.localModelMayStillBeFinishing === true,
         executionOutcome: normalCompletionRace ? 'unknown-raced-terminal' : 'cancellation',
         remoteCancellationProven: abortResponseCorrelated && sessionAbortScopeEvidence && !normalCompletionRace,
-        accepted: abortResponseCorrelated && targetBarrier && targetProviderDelta === 1 && negativeProviderDelta === 1 && sessionAbortScopeEvidence && !normalCompletionRace,
+        accepted: sequentialNegativeControl
+          ? null
+          : abortResponseCorrelated && targetBarrier && targetProviderDelta === 1 && negativeProviderDelta === 1 && sessionAbortScopeEvidence && !normalCompletionRace,
       });
     }
   } catch (error) {
@@ -975,7 +989,11 @@ export async function runX0109ReconnectAndRecovery(adapter, { sessionKey, marker
       throw new ProviderEvidenceError(`${caseId}: controlled disconnect did not prove closure of the owned connection generation`);
     }
     const reconnected = normalizeBarrierResult(await adapter.reconnect());
-    if (!reconnected.authenticated || !reconnected.generationAfter || reconnected.generationAfter === closed.generationBefore || reconnected.eventGeneration !== reconnected.generationAfter || reconnected.authLifecycle?.distinct !== true || reconnected.authLifecycle?.authenticated !== true || reconnected.staleEventsIgnored !== true || !authorityMatches(adapter.authority, reconnected.authority)) {
+    const reconnectEventBinding = Boolean(reconnected.connectionAttemptId)
+      && Number.isSafeInteger(reconnected.eventCursorBefore)
+      && Number.isSafeInteger(reconnected.eventCursor)
+      && reconnected.eventCursor > reconnected.eventCursorBefore;
+    if (!reconnected.authenticated || !reconnected.generationAfter || reconnected.generationAfter === closed.generationBefore || reconnected.eventGeneration !== reconnected.generationAfter || !reconnectEventBinding || reconnected.authLifecycle?.distinct !== true || reconnected.authLifecycle?.authenticated !== true || reconnected.staleEventsIgnored !== true || !authorityMatches(adapter.authority, reconnected.authority)) {
       throw new ProviderEvidenceError(`${caseId}: reconnect did not establish a distinct authenticated generation with the expected effective authority`);
     }
     const subscriptionMethod = CHECKPOINT_B_METHODS.sessionsMessagesSubscribe;
@@ -998,7 +1016,11 @@ export async function runX0109ReconnectAndRecovery(adapter, { sessionKey, marker
     requireProviderState(reconnectState, caseId, marker, { inFlight: true, phase: 'post-reconnect' });
     afterReconnect = await providerSnapshot(adapter, caseId);
     const restarted = normalizeBarrierResult(await adapter.restartGateway());
-    if (!restarted.owned || !restarted.sameProfile || !restarted.oldExited || !restarted.oldProcessTreeCaptured || !restarted.oldDescendantsExited || !restarted.newProcessTreeCaptured || !restarted.boundAddressVerified || !restarted.readinessVerified || !restarted.transportClosed || !restarted.authenticated || !restarted.generationBefore || !restarted.generationAfter || restarted.generationBefore === restarted.generationAfter || restarted.eventGeneration !== restarted.generationAfter || restarted.authLifecycle?.distinct !== true || restarted.authLifecycle?.authenticated !== true || restarted.staleEventsIgnored !== true || !authorityMatches(adapter.authority, restarted.authority)) {
+    const restartEventBinding = Boolean(restarted.connectionAttemptId)
+      && Number.isSafeInteger(restarted.eventCursorBefore)
+      && Number.isSafeInteger(restarted.eventCursor)
+      && restarted.eventCursor > restarted.eventCursorBefore;
+    if (!restarted.owned || !restarted.sameProfile || !restarted.oldExited || !restarted.oldProcessTreeCaptured || !restarted.oldDescendantsExited || !restarted.oldListenerClosed || !restarted.newProcessTreeCaptured || !restarted.boundAddressVerified || !restarted.readinessVerified || !restarted.transportClosed || !restarted.authenticated || !restarted.generationBefore || !restarted.generationAfter || restarted.generationBefore === restarted.generationAfter || restarted.eventGeneration !== restarted.generationAfter || !restartEventBinding || restarted.authLifecycle?.distinct !== true || restarted.authLifecycle?.authenticated !== true || restarted.staleEventsIgnored !== true || !authorityMatches(adapter.authority, restarted.authority)) {
       throw new ProviderEvidenceError(`${caseId}: owned Gateway restart proof is incomplete, reused a generation, changed profile, or omitted fresh readiness/process evidence`);
     }
     const restartedHistory = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatHistory, { sessionKey, limit: 50 });
@@ -1009,8 +1031,10 @@ export async function runX0109ReconnectAndRecovery(adapter, { sessionKey, marker
     }
     const restartedHistoryEnvelope = asRecord(restartedHistory)?.sessionKey === sessionKey && (!proof.sessionId || asRecord(restartedHistory)?.sessionId === proof.sessionId);
     const restartedHistoryMatch = restartedHistoryEnvelope && Boolean(exactAssistantHistoryMatch(restartedHistory, { runId, sessionKey, sessionId: proof.sessionId, assistantMarker: expectedAssistantMarker }));
-    const restartedStatusMatch = Boolean(exactSessionRunStatus(restartedStatus, { sessionKey, sessionId: proof.sessionId, runId }));
+    const restartedStatusRecord = exactSessionRunStatus(restartedStatus, { sessionKey, sessionId: proof.sessionId, runId });
+    const restartedStatusMatch = Boolean(restartedStatusRecord);
     const restoredAfterRestart = restartedHistoryMatch || restartedStatusMatch;
+    const restoredActiveExecution = !restartedHistoryMatch && sessionRunIsActive(restartedStatusRecord, runId);
     const restartState = asRecord(await adapter.providerStateSnapshot());
     requireProviderState(restartState, caseId, marker, { inFlight: true, phase: 'post-restart' });
     await Promise.resolve(adapter.releaseDelayedProvider({ correlationToken: marker }));
@@ -1047,8 +1071,23 @@ export async function runX0109ReconnectAndRecovery(adapter, { sessionKey, marker
     const noBlindResend = runDelta === 1 && reconnectDelta === 0 && restartDelta === 0;
     const terminalState = readString(asRecord(terminal?.payload)?.state);
     const terminalAccepted = terminalState === 'final' && finalHistoryMatch;
-    const outcome = terminalAccepted && restoredAfterRestart ? 'restored-terminal' : restoredAfterRestart ? 'restored-active-but-terminal-unproven' : restoredBeforeRestart ? 'lost-after-restart' : 'unknown';
-    return result(noBlindResend && terminalAccepted ? 'PASS' : 'FAIL', {
+    const agentCompletionStatus = terminalAccepted
+      ? 'PASS'
+      : terminalState === 'aborted'
+        ? 'CANCELLED'
+        : terminalState === 'error'
+          ? 'FAIL'
+          : 'UNKNOWN';
+    const outcome = restartedHistoryMatch
+      ? 'restored-terminal'
+      : restoredActiveExecution
+        ? 'restored-active'
+        : restoredBeforeRestart && !restoredAfterRestart
+          ? 'lost-after-restart'
+          : 'unknown';
+    const recoveryContractStatus = noBlindResend && (restartedHistoryMatch || restoredActiveExecution) ? 'PASS' : 'FAIL';
+    const recoveryContractAccepted = recoveryContractStatus === 'PASS' && agentCompletionStatus === 'PASS';
+    return result(recoveryContractAccepted ? 'PASS' : 'FAIL', {
       caseId,
       runId,
       subscriptionMethod,
@@ -1056,20 +1095,28 @@ export async function runX0109ReconnectAndRecovery(adapter, { sessionKey, marker
       reconnectReconciliation: { historyMatch: reconnectHistoryMatch, statusMatch: reconnectStatusMatch, exactSessionKey: reconnectHistoryEnvelope },
       restartReconciliation: { historyMatch: restartedHistoryMatch, statusMatch: restartedStatusMatch, exactSessionKey: restartedHistoryEnvelope },
       finalHistoryMatch,
+      reconnectEventBinding,
+      restartEventBinding,
+      agentCompletion: { status: agentCompletionStatus, terminalState, terminalEvidence: terminalAccepted, persistedAssistantHistory: finalHistoryMatch },
+      recoveryContract: { status: recoveryContractStatus, accepted: recoveryContractAccepted, restoredAfterRestart, restoredTerminalResult: restartedHistoryMatch, restoredActiveExecution, noBlindResend },
       terminal: summarizeEvent(terminal),
       terminalWaitError,
       reconnectGenerationObserved: reconnected.generationAfter,
+      reconnectConnectionAttemptId: reconnected.connectionAttemptId,
+      reconnectEventCursor: { before: reconnected.eventCursorBefore, observed: reconnected.eventCursor },
       reconnectAuthLifecycle: reconnected.authLifecycle ?? null,
       restartGenerationObserved: restarted.generationAfter,
+      restartConnectionAttemptId: restarted.connectionAttemptId,
+      restartEventCursor: { before: restarted.eventCursorBefore, observed: restarted.eventCursor },
       restartAuthLifecycle: restarted.authLifecycle ?? null,
-      processOwnership: { owned: restarted.owned, sameProfile: restarted.sameProfile, oldExited: restarted.oldExited, oldDescendantsExited: restarted.oldDescendantsExited, boundAddressVerified: restarted.boundAddressVerified, readinessVerified: restarted.readinessVerified },
+      processOwnership: { owned: restarted.owned, sameProfile: restarted.sameProfile, oldExited: restarted.oldExited, oldDescendantsExited: restarted.oldDescendantsExited, oldListenerClosed: restarted.oldListenerClosed, boundAddressVerified: restarted.boundAddressVerified, readinessVerified: restarted.readinessVerified },
       providerRequestCountBefore: before.requestCount,
       providerRequestCountAfterRun: afterRun.requestCount,
       providerRequestCountAfterReconnect: afterReconnect.requestCount,
       providerRequestCountAfterRestart: afterRestart.requestCount,
       noBlindResend,
       recoveryOutcome: outcome,
-      providerLiabilityUnresolved: terminalAccepted !== true || cleanupError !== null,
+      providerLiabilityUnresolved: agentCompletionStatus !== 'PASS' || recoveryContractStatus !== 'PASS' || cleanupError !== null,
       noAutomaticResend: noBlindResend,
       noCannedTranscript: true,
       providerReleased,

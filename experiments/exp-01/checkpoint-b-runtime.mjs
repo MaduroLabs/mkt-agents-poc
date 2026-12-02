@@ -83,14 +83,15 @@ function createEventCollector() {
         }
         return;
       }
-      events.push(event);
+      const recorded = { ...event, eventCursor: events.length + 1 };
+      events.push(recorded);
       for (const waiter of [...waiters]) {
         let matched = false;
-        try { matched = waiter.predicate(event); } catch { /* predicate failure is not a match */ }
+        try { matched = waiter.predicate(recorded); } catch { /* predicate failure is not a match */ }
         if (!matched) continue;
         waiters.delete(waiter);
         clearTimeout(waiter.timer);
-        waiter.resolve(event);
+        waiter.resolve(recorded);
       }
     },
     waitFor(predicate, timeoutMs) {
@@ -109,7 +110,10 @@ function createEventCollector() {
       });
     },
     snapshot() {
-      return { count: events.length, overflow };
+      return { count: events.length, cursor: events.length, overflow };
+    },
+    cursor() {
+      return events.length;
     },
     readEvents() {
       return events.slice();
@@ -1286,12 +1290,15 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
     },
     reconnect: async () => {
       const generationBefore = connection.activeGeneration;
-      startSdkConnection({ fresh: true });
+      const eventCursorBefore = events.cursor();
+      const connectionAttempt = startSdkConnection({ fresh: true });
       const helloEvent = await events.waitFor((event) => event?.event === 'connection'
+        && event?.eventCursor > eventCursorBefore
+        && event?.connectionAttemptId === connectionAttempt.connectionAttemptId
         && event?.payload?.generation
         && event.payload.generation !== generationBefore, timeouts.rpcMs);
       const authGeneration = connection.authGenerations.get(helloEvent.payload.generation);
-      return { authenticated: helloEvent.payload.authenticated === true, generationBefore, generationAfter: helloEvent.payload.generation, eventGeneration: helloEvent.payload.generation, authority: { role: authGeneration?.role ?? null, scopes: authGeneration?.scopes ?? null }, staleEventsIgnored: connection.staleEventsIgnored === true, authLifecycle: { generationBefore, generationAfter: helloEvent.payload.generation, distinct: generationBefore !== helloEvent.payload.generation, authenticated: helloEvent.payload.authenticated === true, status: helloEvent.payload.authStatus ?? null } };
+      return { authenticated: helloEvent.payload.authenticated === true, generationBefore, generationAfter: helloEvent.payload.generation, eventGeneration: helloEvent.payload.generation, connectionAttemptId: helloEvent.connectionAttemptId, eventCursorBefore, eventCursor: helloEvent.eventCursor, authority: { role: authGeneration?.role ?? null, scopes: authGeneration?.scopes ?? null }, staleEventsIgnored: connection.staleEventsIgnored === true, authLifecycle: { generationBefore, generationAfter: helloEvent.payload.generation, distinct: generationBefore !== helloEvent.payload.generation, authenticated: helloEvent.payload.authenticated === true, status: helloEvent.payload.authStatus ?? null } };
     },
     restartGateway: async () => {
       const generationBefore = connection.activeGeneration;
@@ -1303,6 +1310,10 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
       const transportClosed = restartingClient.connected === false && connection.closedGenerations?.has(generationBefore) === true;
       const oldExit = await stopChild(gateway.child);
       const oldDescendantsExited = oldTree.captured && await waitForProcessesExited(oldTree.pids, timeouts.shutdownMs);
+      const oldListenerClosed = oldDescendantsExited && await waitForTcpClosed(gatewayPort, timeouts.shutdownMs);
+      if (!(oldExit.exitCode !== null || oldExit.signal !== null) || !oldTree.captured || !oldDescendantsExited || !oldListenerClosed) {
+        throw new Error('refusing owned Gateway replacement before old process, descendants and listener are proven stopped');
+      }
       const replacement = spawnGateway(gatewayPort, mockPort);
       gateway.child = replacement.child;
       gateway.stdout = replacement.stdout;
@@ -1314,8 +1325,11 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
       if (!restartedTree.captured) throw new Error('owned Gateway restart process tree could not be captured');
       updateOwnedProcessPids?.(restartedTree.pids);
       const replacementBoundAddress = await inspectGatewayBoundAddress(gateway.child.pid, gatewayPort);
-      startSdkConnection({ fresh: true });
+      const eventCursorBefore = events.cursor();
+      const connectionAttempt = startSdkConnection({ fresh: true });
       const helloEvent = await events.waitFor((event) => event?.event === 'connection'
+        && event?.eventCursor > eventCursorBefore
+        && event?.connectionAttemptId === connectionAttempt.connectionAttemptId
         && event?.payload?.generation
         && event.payload.generation !== generationBefore, timeouts.rpcMs);
       const replacementClient = activeClient();
@@ -1327,12 +1341,16 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
         oldExited: oldExit.exitCode !== null || oldExit.signal !== null,
         oldProcessTreeCaptured: oldTree.captured,
         oldDescendantsExited,
+        oldListenerClosed,
         oldPid,
         newPid: gateway.child.pid,
         newProcessTreeCaptured: restartedTree.captured,
         boundAddressVerified: replacementBoundAddress.loopbackOnlyVerified === true,
         readinessVerified: isHealthReadyResponse(readiness),
         transportClosed,
+        connectionAttemptId: helloEvent.connectionAttemptId,
+        eventCursorBefore,
+        eventCursor: helloEvent.eventCursor,
         eventGeneration: helloEvent.payload.generation,
         staleEventsIgnored: connection.staleEventsIgnored === true,
         authority: { role: authGeneration?.role ?? null, scopes: authGeneration?.scopes ?? null },
@@ -1620,7 +1638,7 @@ async function main() {
         connection.connectionClosed = false;
         connection.closedAtMs = null;
         connection.openedAtMs = Date.now();
-        events.record({ event: 'connection', connectionGeneration: helloGeneration, payload: { generation: helloGeneration, authenticated: connection.authGenerations.get(helloGeneration)?.authenticated === true, authStatus: generationSnapshot.status } });
+        events.record({ event: 'connection', connectionGeneration: helloGeneration, connectionAttemptId: activeConnectionAttemptId, payload: { generation: helloGeneration, authenticated: connection.authGenerations.get(helloGeneration)?.authenticated === true, authStatus: generationSnapshot.status } });
         const snapshot = authSettled ? auth.snapshot() : auth.observeSdkHello(hello, { generation: connection.activeGeneration });
         result.observations.authentication = sanitizedAuthSnapshot(snapshot);
         if (authSettled) return;
@@ -1642,7 +1660,7 @@ async function main() {
           connection.staleEventsIgnored = true;
           return;
         }
-        events.record({ ...event, connectionGeneration: connection.activeGeneration });
+        events.record({ ...event, connectionGeneration: connection.activeGeneration, connectionAttemptId: activeConnectionAttemptId });
         },
         onClose: (_code, _reason, info) => {
         if (connection.currentClient !== sdkClient) {
@@ -1673,7 +1691,7 @@ async function main() {
         clients.push(client);
       }
       connection.currentClient.start();
-      return connection.currentClient;
+      return { client: connection.currentClient, connectionAttemptId: activeConnectionAttemptId };
     };
     startSdkConnection();
     const hello = await withRemainingDeadline(authPromise, startedAt, timeouts.startupMs, 'authenticated Gateway hello');

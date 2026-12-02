@@ -51,6 +51,9 @@ function syntheticAdapter({
   lostTerminal = false,
   duplicateDispatchAfterReconnect = false,
   delayedCleanupFailure = false,
+  staleEventCursor = false,
+  missingOldListener = false,
+  activeRecoveryStatus = false,
 } = {}) {
   const events = [];
   const providerRequests = [];
@@ -59,6 +62,7 @@ function syntheticAdapter({
   let sessionKey = null;
   let runCounter = 0;
   let connectionGeneration = 'g1';
+  let connectionEventCursor = 0;
   let lastRpc = null;
   let mutationStateVersion = 1;
   const methods = [
@@ -171,7 +175,8 @@ function syntheticAdapter({
     if (method === CHECKPOINT_B_METHODS.configGet) return { config: { syntheticVersion: mutationStateVersion } };
     if (method === CHECKPOINT_B_METHODS.sessionsList) {
       const runs = [...idempotentRuns.values()].filter((entry) => entry.sessionKey === sessionKey);
-      return { sessions: sessionKey ? [{ key: sessionKey, sessionId: `session-${sessionKey}`, runIds: wrongRecoveryStatus && runs.some((entry) => entry.message.includes('EXP01-X0109')) ? ['wrong-run-id'] : runs.map((entry) => entry.runId) }] : [] };
+      const recoveryRun = runs.find((entry) => entry.message.includes('EXP01-X0109'));
+      return { sessions: sessionKey ? [{ key: sessionKey, sessionId: `session-${sessionKey}`, runIds: wrongRecoveryStatus && recoveryRun ? ['wrong-run-id'] : runs.map((entry) => entry.runId), ...(activeRecoveryStatus && recoveryRun ? { activeRunIds: [recoveryRun.runId], hasActiveRun: true } : {}) }] : [] };
     }
     if (method === CHECKPOINT_B_METHODS.modelsList) return { models: [] };
     return { ok: true };
@@ -230,9 +235,11 @@ function syntheticAdapter({
         if (run) dispatchProvider(run, { emitEvents: false });
       }
       connectionGeneration = reusedGeneration ? 'g1' : 'g2';
-      return { authenticated: !reconnectUnauthenticated, generationBefore: 'g1', generationAfter: connectionGeneration, eventGeneration: connectionGeneration, authority: { role: 'operator', scopes: ['operator.read', 'operator.write'] }, staleEventsIgnored: staleConnectionEvidence, authLifecycle: { distinct: !reusedGeneration, authenticated: !reconnectUnauthenticated } };
+      const eventCursorBefore = connectionEventCursor;
+      const eventCursor = staleEventCursor ? eventCursorBefore : ++connectionEventCursor;
+      return { authenticated: !reconnectUnauthenticated, generationBefore: 'g1', generationAfter: connectionGeneration, eventGeneration: connectionGeneration, connectionAttemptId: 'synthetic-reconnect-attempt', eventCursorBefore, eventCursor, authority: { role: 'operator', scopes: ['operator.read', 'operator.write'] }, staleEventsIgnored: staleConnectionEvidence, authLifecycle: { distinct: !reusedGeneration, authenticated: !reconnectUnauthenticated } };
     },
-    restartGateway: async () => { connectionGeneration = 'g3'; return { owned: true, sameProfile: !differentProfile, oldExited: true, oldProcessTreeCaptured: !incompleteProcessTree, oldDescendantsExited: !incompleteProcessTree, newProcessTreeCaptured: !incompleteProcessTree, boundAddressVerified: !incompleteProcessTree, readinessVerified: !incompleteProcessTree, transportClosed: true, authenticated: true, generationBefore: 'g2', generationAfter: 'g3', eventGeneration: 'g3', authority: { role: 'operator', scopes: ['operator.read', 'operator.write'] }, staleEventsIgnored: staleConnectionEvidence, authLifecycle: { distinct: true, authenticated: true } }; },
+    restartGateway: async () => { connectionGeneration = 'g3'; const eventCursorBefore = connectionEventCursor; const eventCursor = staleEventCursor ? eventCursorBefore : ++connectionEventCursor; return { owned: true, sameProfile: !differentProfile, oldExited: true, oldProcessTreeCaptured: !incompleteProcessTree, oldDescendantsExited: !incompleteProcessTree, oldListenerClosed: !incompleteProcessTree && !missingOldListener, newProcessTreeCaptured: !incompleteProcessTree, boundAddressVerified: !incompleteProcessTree, readinessVerified: !incompleteProcessTree, transportClosed: true, authenticated: true, generationBefore: 'g2', generationAfter: 'g3', eventGeneration: 'g3', connectionAttemptId: 'synthetic-restart-attempt', eventCursorBefore, eventCursor, authority: { role: 'operator', scopes: ['operator.read', 'operator.write'] }, staleEventsIgnored: staleConnectionEvidence, authLifecycle: { distinct: true, authenticated: true } }; },
     connectionStateSnapshot: async () => ({ generation: connectionGeneration, authenticated: true, authority: { role: 'operator', scopes: ['operator.read', 'operator.write'] } }),
     adminRequest: request,
     authority: { role: 'operator', scopes: ['operator.read', 'operator.write'] },
@@ -505,6 +512,7 @@ test('X01-09 requires distinct generations, restart ownership and complete accou
 test('X01-09 rejects stale, unauthenticated, reused and unconfirmed reconnect evidence', async () => {
   for (const options of [
     { staleConnectionEvidence: false },
+    { staleEventCursor: true },
     { reusedGeneration: true },
     { reconnectUnauthenticated: true },
     { missingSubscriptionConfirmation: true },
@@ -520,6 +528,7 @@ test('X01-09 rejects wrong recovery identity, profile/process evidence and termi
     { wrongRecoveryHistory: true, wrongRecoveryStatus: true },
     { differentProfile: true },
     { incompleteProcessTree: true },
+    { missingOldListener: true },
     { lostTerminal: true },
     { duplicateDispatchAfterReconnect: true },
     { delayedCleanupFailure: true },
@@ -532,14 +541,24 @@ test('X01-09 rejects wrong recovery identity, profile/process evidence and termi
   }
 });
 
-test('X01-08 uses a sequential negative control when approved maxConcurrent is one', async () => {
+test('X01-09 separates restored-active recovery from agent completion', async () => {
+  const { fixture, session } = await preparedX0109Fixture({ activeRecoveryStatus: true, lostTerminal: true });
+  const outcome = await runX0109ReconnectAndRecovery(fixture.adapter, { sessionKey: session.sessionKey, marker: 'EXP01-X0109-RESTORED-ACTIVE' });
+  assert.equal(outcome.status, 'FAIL');
+  assert.equal(outcome.recoveryOutcome, 'restored-active');
+  assert.equal(outcome.recoveryContract.status, 'PASS');
+  assert.equal(outcome.agentCompletion.status, 'UNKNOWN');
+});
+
+test('X01-08 records the unresolved scope limitation when approved maxConcurrent is one', async () => {
   const fixture = syntheticAdapter();
   fixture.adapter.concurrencyLimit = 1;
   const session = await runX0107SessionAndChat(fixture.adapter, { sessionKey: 'exp01-sequential-negative-control', marker: 'EXP01-X0107-SEQUENTIAL-NEGATIVE' });
   fixture.setOwnedSession(session);
   const outcome = await runX0108StatusAndCancellation(fixture.adapter, { sessionKey: session.sessionKey, marker: 'EXP01-CANCEL-SEQUENTIAL-NEGATIVE' });
-  assert.equal(outcome.status, 'PASS');
-  assert.equal(outcome.observations.find((entry) => entry.kind === 'delayed-chat-abort').negativeControlMode, 'sequential-after-target-cleanup');
+  assert.equal(outcome.status, 'BLOCKED');
+  assert.equal(outcome.observations.find((entry) => entry.kind === 'delayed-chat-abort').negativeControlMode, 'not-proven-maxConcurrent-1');
+  assert.equal(outcome.observations.find((entry) => entry.kind === 'session-abort-scope-control').status, 'BLOCKED');
 });
 
 test('X01-09 refuses to start after an unreconciled local wait', async () => {
