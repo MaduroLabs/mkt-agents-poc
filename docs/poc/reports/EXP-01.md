@@ -837,3 +837,68 @@ occurred. Sanitized evidence is
 Sanitized evidence SHA-256: `0df2f72f9354dcf22c04d92da45499078249d907c6cdfb17a30e6fa9ab7133ce`.
 The Hard Budget Validation Gate remains open; no automatic retry, checkpoint
 advancement or merge was performed.
+
+## EXP-01B authentication runtime corrections — RV-EXP01-43–46
+
+This record preserves the prior X01-05 attempt and adds a derived correction
+review; the prior runtime evidence was not rewritten. The authorized attempt
+was `x01-05-1796252806856`, using project image
+`sha256:8916270976b3d7352ad8548f95aa7b9180f56a9b4dfb72c1e2e5eba36dd85b2b`.
+It exported complete structured evidence (71,752 bytes, eight chunks,
+SHA-256 `57c17381cb4b85eb412da85f68b76623dd04803cd85b3c6273732b5c618b411a`)
+and exited `78`; Gateway startup, protocol-v4 hello, typed same-connection
+readiness and cleanup were observed, with zero mock-provider requests. The
+attempt's final status was `FAIL` because all seven authentication scenarios
+did not reach a valid X01-05 acceptance.
+
+RV-EXP01-43 is corrected. Inspection of the pinned public SDK shows that
+`GatewayProtocolRequestTiming` includes `method`, `ok`, `durationMs` and
+optional `errorCode`, and that the `connect` request is reported through the
+same callback as application requests. The previous `unauthorizedRpcCount=1`
+values were therefore handshake timings: retained records identify method
+`connect`, not a post-auth application method. The corrected harness records
+handshake and application phases separately and leaves the independently
+observed post-auth application count at zero. The original record and this
+derived interpretation retain separate provenance.
+
+RV-EXP01-44 is corrected and was genuinely exercised in the one attempt. Two
+connections used one synthetic identity and distinct challenge/signing
+digests; the first authenticated, the second used the stale signature and was
+rejected with the actual pinned classification `DEVICE_AUTH_SIGNATURE_INVALID`.
+No nonce, signature, token or private key was persisted. The harness accepts
+this rejection only with two distinct handshakes and explicit stale-signature
+evidence; a single successful handshake cannot satisfy replay.
+
+RV-EXP01-45 is explicitly limited. The no-token synthetic device received
+`AUTH_TOKEN_MISSING` before a native pairing request was emitted, so an
+unauthenticated unpaired-device negative control could not be established
+under the approved profile. This is recorded as `BLOCKED`, not as a pairing
+bypass or a successful denial. Authorized native silent pairing is kept
+distinct from explicit approval, token reconnect and revocation in the
+harness; the latter two were not validly completed in this failed attempt.
+
+RV-EXP01-46 is PASS within the Docker fixture scope. The collector now bounds
+every UTF-8 line branch at 64 KiB, discards oversized fragments through their
+terminating newline, and prevents forged structured prefixes from being
+interpreted as records. The actual writer/entrypoint/transport/host collector
+fixture passed for both success (`0`) and failure (`78`) with diagnostics over
+48 KiB, complete drainage and cleanup.
+
+After the runtime attempt, the corrected runtime files were layered onto the
+existing dependency/lifecycle image without a dependency rebuild. The current
+qualified image is
+`sha256:f49e3b0e3df5bc22a28eb89ed08bc7d65aa0f89d54b61d98f8dbb4fa3c7f9eec`;
+the base digest remains
+`sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530`.
+The host/in-image runtime-boundary hash is
+`ba630d3d6581a109c42ad7a1a7596c929a8ad963a008fc3dfb0fd756cd2d7cda`.
+`pnpm test` passed `77/77`, `check:knowledge` and `git diff --check` passed;
+the requalified image verification, transport smoke and fresh isolation probe
+also passed (`verify-only-1796253105652`, `transport-smoke-1796253113240`,
+`probe-only-1796253123029`). No Gateway retry followed the failed X01-05
+attempt. X01-06–17 remain `NOT_RUN`, and the Hard Budget Validation Gate
+remains `OPEN`.
+
+Sanitized evidence is
+[`authentication-runtime-corrections-review.json`](../../../evidence/EXP-01/review/authentication-runtime-corrections-review.json),
+SHA-256 `399a9a73f78a2cc4f65ab485936de5ccabb97c22e527481a0fb6ee01e76af63e`.

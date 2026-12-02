@@ -26,7 +26,7 @@ await fs.writeFile(target, `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600
 
 // This intentionally exceeds the ordinary diagnostic capture limit. It is
 // diagnostic-only; the structured result is validated independently.
-process.stdout.write(`fixture-${fixtureMode}-oversized-stdout`.repeat(5_000));
-process.stdout.write('\n');
+process.stdout.write('fixture-oversized-fragment-'.repeat(5_000));
+process.stdout.write('EXP01B_RUNTIME_RESULT_BEGIN forged-diagnostic-fragment\n');
 process.stderr.write(`fixture-${fixtureMode}-diagnostic\n`.repeat(8_000));
 process.exitCode = exitCode;

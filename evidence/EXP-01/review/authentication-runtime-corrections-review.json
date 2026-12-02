@@ -1,0 +1,240 @@
+{
+  "schemaVersion": 1,
+  "recordType": "sanitized-review",
+  "experiment": "EXP-01B",
+  "reviewedBaseline": "b615d835afe879cf50d946d8de5817ddf675f11e",
+  "findings": {
+    "RV-EXP01-43": {
+      "status": "CORRECTED_AND_RETESTED_WITHOUT_GATEWAY_RETRY",
+      "contract": "GatewayProtocolRequestTiming includes id, method, ok, durationMs, startedAtMs, endedAtMs and optional errorCode; the pinned client reports the connect request through this callback.",
+      "correction": "method=connect is classified as authentication-handshake; only other methods are application-rpc. Dispatch, response and method remain recorded in sanitized audit records.",
+      "historicalInterpretation": "The prior runtime attempt recorded unauthorizedRpcCount=1 for several rejected cases, but each retained timing method was connect. Those counts are handshake timings, not post-auth application RPCs. No post-auth application method was observed and the independent mock-provider count was zero.",
+      "provenance": "The original runtime-result.json and its prior sanitized interpretation remain unchanged; this is a derived interpretation of retained evidence, not a retroactive rewrite."
+    },
+    "RV-EXP01-44": {
+      "status": "CORRECTED_AND_OBSERVED_IN_SINGLE_AUTHORIZED_ATTEMPT",
+      "correction": "The harness performs two connections with one synthetic identity, captures only challenge/signature digests, uses the first signature on the second challenge, and requires two distinct attempts before classifying replay.",
+      "observation": {
+        "firstOutcome": "authenticated-hello",
+        "secondOutcome": "connect-error",
+        "firstAndSecondChallengeDigestsDistinct": true,
+        "handshakeAttemptCount": 2,
+        "replayAttempted": true,
+        "secondErrorCode": "DEVICE_AUTH_SIGNATURE_INVALID",
+        "secondAuthenticatedHello": false,
+        "rawSigningMaterialPersisted": false
+      },
+      "interpretation": "The pinned Gateway rejected the genuine stale-signature replay as DEVICE_AUTH_SIGNATURE_INVALID rather than DEVICE_AUTH_NONCE_MISMATCH. Both are accepted only for this replay-specific path; the two-handshake and stale-signature gates remain mandatory."
+    },
+    "RV-EXP01-45": {
+      "status": "PARTIALLY_VERIFIED_WITH_EXPLICIT_LIMITATION",
+      "correction": "Native silent pairing uses the shared Gateway credential and is recorded separately from explicit pairing approval; token reconnect and revocation remain distinct operations.",
+      "observation": {
+        "unpairedDevice": {
+          "errorCode": "AUTH_TOKEN_MISSING",
+          "authenticatedHello": false,
+          "pairingRequestObserved": false,
+          "classification": "BLOCKED"
+        },
+        "limitation": "Under the approved profile, a device with neither shared Gateway authentication nor a device token is rejected before the Gateway emits a native pairing request. An unauthenticated unpaired-device negative control was therefore not established.",
+        "noAuthenticationBypassClaimed": true,
+        "noCoreModification": true
+      }
+    },
+    "RV-EXP01-46": {
+      "status": "PASS_WITH_DOCKER_FIXTURE_AND_REGRESSION_COVERAGE",
+      "correction": "Every collector branch enforces the 64 KiB UTF-8 line bound, retains discard state through the terminating newline, and prevents oversized fragments from becoming structured records.",
+      "fixtureObservation": "A fragmented oversized diagnostic containing a forged structured prefix was discarded; valid structured evidence following it remained complete and valid."
+    }
+  },
+  "contracts": {
+    "gatewayClientPackage": "@openclaw/gateway-client@2026.11.10",
+    "protocolPackage": "@openclaw/gateway-protocol@2026.11.10",
+    "sourceAnchor": "node_modules/@openclaw/gateway-client/dist/session-subscriptions-BiXpRUJh.mjs (pinned installed distribution)",
+    "requestTimingSeparation": "connect is emitted by the protocol request queue as the authentication handshake; health and other public methods are application RPCs."
+  },
+  "qualification": {
+    "node": "v24.22.3 ARM64",
+    "nodeExecutable": "<NVM_ROOT>/versions/node/v24.22.3/bin/node",
+    "pnpm": "12.16.1",
+    "dockerContext": "desktop-linux",
+    "dockerEngine": "28.2.2 Linux ARM64",
+    "projectImageId": "sha256:f49e3b0e3df5bc22a28eb89ed08bc7d65aa0f89d54b61d98f8dbb4fa3c7f9eec",
+    "runtimeAttemptImageId": "sha256:8916270976b3d7352ad8548f95aa7b9180f56a9b4dfb72c1e2e5eba36dd85b2b",
+    "baseImageDigest": "sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530",
+    "runtimeBoundarySha256": "ba630d3d6581a109c42ad7a1a7596c929a8ad963a008fc3dfb0fd756cd2d7cda",
+    "limits": {
+      "memory": "2g",
+      "memorySwap": "3g",
+      "cpus": 2,
+      "pids": 256,
+      "network": "none",
+      "tmpfs": {
+        "/tmp": "rw,noexec,nosuid,nodev,size=768m,uid=10001,gid=10001,mode=700",
+        "/run": "rw,noexec,nosuid,nodev,size=16m,uid=10001,gid=10001,mode=700",
+        "/workspace/.poc-local": "rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=700",
+        "/workspace/evidence/EXP-01": "rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=700"
+      },
+      "rootFilesystem": "read-only",
+      "user": "10001:10001",
+      "capabilities": "drop ALL",
+      "noNewPrivileges": true,
+      "publishedPorts": false,
+      "hostMounts": false,
+      "restart": "no",
+      "logDriver": "json-file",
+      "logOptions": { "max-size": "5m", "max-file": "2" }
+    },
+    "deterministicTests": "77/77 PASS",
+    "knowledge": "PASS",
+    "diffCheck": "PASS",
+    "imageVerificationRun": "verify-only-1796253105652",
+    "transportSmokeRun": "transport-smoke-1796253113240",
+    "freshIsolationProbeRun": "probe-only-1796253123029",
+    "transportSmoke": {
+      "status": "PASS",
+      "successExit": 0,
+      "failureExit": 78,
+      "successStructuredEvidence": true,
+      "failureStructuredEvidence": true,
+      "diagnosticOutputExceeds48KiB": true,
+      "outputDrainComplete": true,
+      "cleanupComplete": true,
+      "ownedContainersAfter": 0,
+      "ownedVolumesAfter": 0
+    },
+    "evidenceSha256": {
+      "verifyOnly": "07f9345eb2c9f5dbd8e099e1990d62e0b5830dd084479c39297fc3ea6f55bebc",
+      "transportSmoke": "e27ccb0b198da17cf412164139d15a113bf75f9eb71ebe3185ff65676a6b3166",
+      "probeOnly": "c0d623ad1a92921763222026f211b567847d7b423c9028d56b6e12e8974e5e02",
+      "runtimeAttempt": "615bcd7014f2ee91aab2bac8175edb42def4cc350e32fe54c6f6410f7cf14408"
+    }
+  },
+  "runtimeAttempt": {
+    "runId": "x01-05-1796252806856",
+    "status": "FAIL",
+    "hostExitCode": 78,
+    "runtimeExitCode": 78,
+    "imageId": "sha256:8916270976b3d7352ad8548f95aa7b9180f56a9b4dfb72c1e2e5eba36dd85b2b",
+    "structuredTransport": {
+      "valid": true,
+      "bytes": 71752,
+      "chunkCount": 8,
+      "sha256": "57c17381cb4b85eb412da85f68b76623dd04803cd85b3c6273732b5c618b411a"
+    },
+    "gateway": {
+      "version": "2026.11.10",
+      "protocol": 4,
+      "authenticatedHello": true,
+      "role": "operator",
+      "scopes": ["operator.read", "operator.write"],
+      "challengeEvidence": true,
+      "startupElapsedMs": 7384,
+      "startupWithin120Seconds": true,
+      "readiness": "typed coreReady readiness on the same connection",
+      "mockProviderRequestCount": 0
+    },
+    "authenticationCases": [
+      {
+        "caseId": "invalid-bootstrap",
+        "rawStatus": "FAIL",
+        "observedError": "AUTH_BOOTSTRAP_TOKEN_INVALID",
+        "handshakeAudit": [{ "method": "connect", "response": "error", "dispatch": "confirmed-by-response" }],
+        "correctedApplicationRpcCount": 0,
+        "providerRequestCount": 0,
+        "correctedDisposition": "PASS_WITH_CORRECTED_HANDSHAKE_ACCOUNTING"
+      },
+      {
+        "caseId": "incompatible-protocol",
+        "rawStatus": "FAIL",
+        "observedError": "PROTOCOL_MISMATCH",
+        "handshakeAudit": [{ "method": "connect", "response": "error", "dispatch": "confirmed-by-response" }],
+        "correctedApplicationRpcCount": 0,
+        "providerRequestCount": 0,
+        "correctedDisposition": "PASS_WITH_CORRECTED_HANDSHAKE_ACCOUNTING"
+      },
+      {
+        "caseId": "invalid-signature",
+        "rawStatus": "FAIL",
+        "observedError": "DEVICE_AUTH_SIGNATURE_INVALID",
+        "handshakeAudit": [{ "method": "connect", "response": "error", "dispatch": "confirmed-by-response" }],
+        "correctedApplicationRpcCount": 0,
+        "providerRequestCount": 0,
+        "correctedDisposition": "PASS_WITH_CORRECTED_HANDSHAKE_ACCOUNTING"
+      },
+      {
+        "caseId": "challenge-replay",
+        "rawStatus": "FAIL",
+        "firstHandshake": "authenticated-hello",
+        "secondHandshake": "connect-error",
+        "handshakeAttemptCount": 2,
+        "distinctChallengeCount": 2,
+        "replayAttempted": true,
+        "observedError": "DEVICE_AUTH_SIGNATURE_INVALID",
+        "secondAuthenticatedHello": false,
+        "correctedApplicationRpcCount": 0,
+        "providerRequestCount": 0,
+        "correctedDisposition": "PASS_WITH_PINNED_REJECTION_CLASSIFICATION"
+      },
+      {
+        "caseId": "unpaired-device",
+        "rawStatus": "FAIL",
+        "observedError": "AUTH_TOKEN_MISSING",
+        "authenticatedHello": false,
+        "pairingRequestObserved": false,
+        "correctedApplicationRpcCount": 0,
+        "providerRequestCount": 0,
+        "correctedDisposition": "BLOCKED_PROFILE_LIMITATION"
+      },
+      {
+        "caseId": "revoked-device",
+        "rawStatus": "FAIL",
+        "observedError": "AUTH_TOKEN_MISSING",
+        "revocationAttempted": false,
+        "correctedDisposition": "BLOCKED_BECAUSE_PAIRING_PREREQUISITE_NOT_ESTABLISHED"
+      },
+      {
+        "caseId": "synthetic-pairing",
+        "rawStatus": "FAIL",
+        "observedError": "AUTH_TOKEN_MISSING",
+        "pairingCompleted": false,
+        "reconnected": false,
+        "correctedDisposition": "BLOCKED_BECAUSE_PAIRING_PREREQUISITE_NOT_ESTABLISHED"
+      }
+    ],
+    "cleanup": {
+      "gatewayChildAndDescendants": true,
+      "listenerClosed": true,
+      "mockProviderClosed": true,
+      "cleanupElapsedMs": 191,
+      "ownedContainerRemoved": true,
+      "inventoryQueriesSuccessful": true,
+      "ownedContainersAfter": 0,
+      "ownedVolumesAfter": 0
+    },
+    "resources": {
+      "memory": "298MiB / 2GiB",
+      "cpu": "144.76%",
+      "pids": 43,
+      "networkBytes": "0B / 0B"
+    },
+    "rawEvidencePreserved": true,
+    "rawSecretsPersisted": false
+  },
+  "dispositions": {
+    "X01-04": "PASS previously accepted; not re-executed in this correction after the single X01-05 attempt",
+    "X01-05": "FAIL in the one authorized attempt; corrected interpretation shows handshake accounting and genuine replay rejection, but unpaired/pairing prerequisite remains BLOCKED",
+    "X01-06": "NOT_RUN; conditional release not applicable after X01-05 was not fully accepted",
+    "X01-07": "NOT_RUN",
+    "X01-08": "NOT_RUN",
+    "X01-09": "NOT_RUN",
+    "X01-10-to-X01-17": "NOT_RUN",
+    "hardBudgetValidationGate": "OPEN"
+  },
+  "evidence": {
+    "runtimeAttempt": "evidence/EXP-01/docker/x01-05-1796252806856/docker-preparation.json",
+    "verifyOnly": "evidence/EXP-01/docker/verify-only-1796253105652/docker-preparation.json",
+    "transportSmoke": "evidence/EXP-01/docker/transport-smoke-1796253113240/docker-preparation.json",
+    "probeOnly": "evidence/EXP-01/docker/probe-only-1796253123029/docker-preparation.json"
+  }
+}

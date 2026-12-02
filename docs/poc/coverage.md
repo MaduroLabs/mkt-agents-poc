@@ -349,3 +349,17 @@ Sanitized evidence: [`structured-evidence-x0105-transport-review.json`](../../ev
 | X01-06–17 | `NOT_RUN` | No retry or progression after the bounded X01-05 result. |
 
 Sanitized evidence: [`structured-evidence-transport-final-review.json`](../../evidence/EXP-01/review/structured-evidence-transport-final-review.json). The Hard Budget Validation Gate remains open.
+
+## EXP-01B authentication runtime corrections — RV-EXP01-43–46
+
+| Area | Status | Evidence / limitation |
+| --- | --- | --- |
+| Unauthorized RPC accounting | `PASS` for corrected interpretation | Pinned SDK `connect` request timings are separated from application RPCs; retained evidence shows no post-auth application method and zero mock-provider requests. |
+| Genuine challenge replay | `PASS` within the one observed attempt | Two distinct handshakes used one synthetic identity; stale signature was genuinely attempted and rejected as `DEVICE_AUTH_SIGNATURE_INVALID`; raw signing material was not retained. |
+| Device pairing semantics | `BLOCKED` within approved profile | No-token unpaired device received `AUTH_TOKEN_MISSING` before a native pairing request; silent pairing, explicit approval, reconnect and revocation remain distinct paths, but the negative pairing control was not established. |
+| 64 KiB line enforcement | `PASS` within Docker fixture scope | Fragmented oversized diagnostic with forged structured prefix was discarded; following valid structured evidence survived. |
+| Deterministic verification | `PASS` | `77/77` tests, `check:knowledge`, `git diff --check`, image verification, transport smoke and fresh probe passed. |
+| Authorized X01-05 attempt | `FAIL` | `x01-05-1796252806856` exited `78`; evidence and cleanup were complete, but all-seven X01-05 acceptance was not achieved. |
+| X01-06–17 | `NOT_RUN` | No retry or progression after the bounded X01-05 result. |
+
+Sanitized evidence: [`authentication-runtime-corrections-review.json`](../../evidence/EXP-01/review/authentication-runtime-corrections-review.json). SHA-256: `399a9a73f78a2cc4f65ab485936de5ccabb97c22e527481a0fb6ee01e76af63e`. The Hard Budget Validation Gate remains open.

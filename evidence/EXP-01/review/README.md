@@ -82,3 +82,13 @@ fixture for success and failure exits, byte-bounded oversized diagnostics,
 the final qualified image and fresh isolation probe, and the one completed
 X01-05 result. It contains no credentials, raw runtime state or sensitive
 diagnostic logs.
+
+`authentication-runtime-corrections-review.json` records RV-EXP01-43–46. It
+preserves the original X01-05 runtime evidence provenance, separates pinned
+SDK `connect` handshake timings from application RPC accounting, records the
+genuine two-handshake stale-signature rejection, and records the exact
+unpaired-device limitation without claiming a bypass. It also records the
+64 KiB line-bound correction and the actual Docker transport fixture result.
+The current requalified image, profile hash, resource limits, test results,
+fresh probe and cleanup are included. It contains no credentials, raw
+signatures, nonces, private keys or raw logs.

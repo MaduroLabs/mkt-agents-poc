@@ -44,7 +44,11 @@ const AUTH_EXPECTED_CODES = Object.freeze({
   'invalid-bootstrap': new Set(['AUTH_BOOTSTRAP_TOKEN_INVALID']),
   'incompatible-protocol': new Set(['PROTOCOL_MISMATCH']),
   'invalid-signature': new Set(['DEVICE_AUTH_SIGNATURE_INVALID']),
-  'challenge-replay': new Set(['DEVICE_AUTH_NONCE_MISMATCH']),
+  // The pinned Gateway may classify a genuinely stale signature as either a
+  // nonce mismatch or an invalid signature. Both are rejection outcomes; the
+  // replay-specific acceptance gate still requires two distinct handshakes and
+  // explicit stale-signature use.
+  'challenge-replay': new Set(['DEVICE_AUTH_NONCE_MISMATCH', 'DEVICE_AUTH_SIGNATURE_INVALID']),
   'unpaired-device': new Set(['PAIRING_REQUIRED']),
   'revoked-device': new Set(['AUTH_DEVICE_TOKEN_MISMATCH']),
 });
@@ -558,6 +562,8 @@ export async function runX0105AuthenticationCases({ cases = {} } = {}) {
           && authority.role === 'operator'
           && authority.scopes?.join(',') === 'operator.read,operator.write'
           && observation?.identityDistinct === true
+          && observation?.applicationRpcCount === 0
+          && observation?.applicationRpcUnknownCount === 0
           && observation?.unauthorizedRpcCount === 0
           && observation?.sideEffects?.rpcDispatched === false
           && observation?.providerRequestCount === 0;
@@ -571,6 +577,8 @@ export async function runX0105AuthenticationCases({ cases = {} } = {}) {
         && observation?.timeout !== true
         && observation?.missingAdvertisement !== true
         && (caseId !== 'challenge-replay' || (observation?.challengeCount >= 2 && observation?.distinctChallengeCount >= 2 && observation?.distinctHandshakeAttemptCount >= 2 && observation?.replayAttempted === true))
+        && observation?.applicationRpcCount === 0
+        && observation?.applicationRpcUnknownCount === 0
         && observation?.unauthorizedRpcCount === 0
         && observation?.providerRequestCount === 0
         && observation?.unexpectedAuthenticatedHello !== true

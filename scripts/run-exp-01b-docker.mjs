@@ -36,6 +36,7 @@ const image = dockerImageReference();
 const outputLimit = 48 * 1024;
 const logDrainTimeoutMs = 5_000;
 const stdoutRemainderLimitBytes = 64 * 1024;
+const containerEvidencePrefix = 'EXP01B_CONTAINER_EVIDENCE ';
 
 function directExecution() {
   return process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
@@ -237,34 +238,72 @@ function startBoundedLogCollector(containerId) {
   const diagnosticStdout = createBoundedCapture(outputLimit);
   const diagnosticStderr = createBoundedCapture(outputLimit);
   const structured = createBoundedCapture(STRUCTURED_TRANSPORT_MAX_BYTES);
+  const containerEvidence = createBoundedCapture(stdoutRemainderLimitBytes);
   let structuredEvidenceTransportTruncated = false;
+  let containerEvidenceTruncated = false;
   let stdoutRemainder = Buffer.alloc(0);
   let diagnosticStdoutRemainderTruncated = false;
+  let discardingOversizedLine = false;
   const isStructuredLine = (line) => line.startsWith(STRUCTURED_EVIDENCE_BEGIN)
     || line.startsWith(STRUCTURED_EVIDENCE_CHUNK)
     || line.startsWith(STRUCTURED_EVIDENCE_END);
+  const markOversizedLine = (prefixBuffer) => {
+    const prefix = prefixBuffer.subarray(0, Math.min(256, prefixBuffer.byteLength)).toString('utf8');
+    if (isStructuredLine(prefix)) structuredEvidenceTransportTruncated = true;
+    else if (prefix.startsWith(containerEvidencePrefix)) containerEvidenceTruncated = true;
+    else {
+      diagnosticStdoutRemainderTruncated = true;
+      diagnosticStdout.append(prefixBuffer.subarray(0, Math.min(256, prefixBuffer.byteLength)));
+    }
+  };
   const processLine = (lineBuffer) => {
+    if (lineBuffer.byteLength > stdoutRemainderLimitBytes) {
+      markOversizedLine(lineBuffer);
+      return;
+    }
     const line = lineBuffer.toString('utf8').replace(/\r$/u, '');
     const record = `${line}\n`;
     if (isStructuredLine(line)) structured.append(record);
+    else if (line.startsWith(containerEvidencePrefix)) containerEvidence.append(record);
     else diagnosticStdout.append(record);
   };
   const appendStdoutLines = (chunk, flush = false) => {
     let incoming = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk ?? ''), 'utf8');
     while (incoming.byteLength > 0) {
+      if (discardingOversizedLine) {
+        const newline = incoming.indexOf(0x0a);
+        if (newline < 0) {
+          incoming = Buffer.alloc(0);
+          continue;
+        }
+        discardingOversizedLine = false;
+        incoming = incoming.subarray(newline + 1);
+        continue;
+      }
       const newline = incoming.indexOf(0x0a);
       if (newline < 0) {
+        if (stdoutRemainder.byteLength + incoming.byteLength > stdoutRemainderLimitBytes) {
+          const prefix = Buffer.concat([
+            stdoutRemainder,
+            incoming.subarray(0, Math.max(0, stdoutRemainderLimitBytes - stdoutRemainder.byteLength)),
+          ]);
+          markOversizedLine(prefix);
+          discardingOversizedLine = true;
+          stdoutRemainder = Buffer.alloc(0);
+          continue;
+        }
         stdoutRemainder = Buffer.concat([stdoutRemainder, incoming]);
         incoming = Buffer.alloc(0);
-        if (stdoutRemainder.byteLength > stdoutRemainderLimitBytes) {
-          const prefix = stdoutRemainder.subarray(0, Math.min(256, stdoutRemainder.byteLength));
-          if (isStructuredLine(prefix.toString('utf8'))) structuredEvidenceTransportTruncated = true;
-          else {
-            diagnosticStdoutRemainderTruncated = true;
-            diagnosticStdout.append(stdoutRemainder);
-          }
-          stdoutRemainder = Buffer.alloc(0);
-        }
+        continue;
+      }
+      if (stdoutRemainder.byteLength + newline > stdoutRemainderLimitBytes) {
+        const prefix = Buffer.concat([
+          stdoutRemainder,
+          incoming.subarray(0, Math.max(0, stdoutRemainderLimitBytes - stdoutRemainder.byteLength)),
+        ]);
+        markOversizedLine(prefix);
+        stdoutRemainder = Buffer.alloc(0);
+        incoming = incoming.subarray(newline + 1);
         continue;
       }
       const line = Buffer.concat([stdoutRemainder, incoming.subarray(0, newline)]);
@@ -275,14 +314,13 @@ function startBoundedLogCollector(containerId) {
     if (flush && stdoutRemainder.byteLength > 0) {
       if (stdoutRemainder.byteLength <= stdoutRemainderLimitBytes) processLine(stdoutRemainder);
       else {
-        const prefix = stdoutRemainder.subarray(0, Math.min(256, stdoutRemainder.byteLength));
-        if (isStructuredLine(prefix.toString('utf8'))) structuredEvidenceTransportTruncated = true;
-        else {
-          diagnosticStdoutRemainderTruncated = true;
-          diagnosticStdout.append(stdoutRemainder);
-        }
+        markOversizedLine(stdoutRemainder);
       }
       stdoutRemainder = Buffer.alloc(0);
+    }
+    if (flush && discardingOversizedLine) {
+      diagnosticStdoutRemainderTruncated = true;
+      discardingOversizedLine = false;
     }
   };
   child.stdout.on('data', (chunk) => appendStdoutLines(chunk));
@@ -293,6 +331,7 @@ function startBoundedLogCollector(containerId) {
       const stdout = diagnosticStdout.snapshot();
       const stderr = diagnosticStderr.snapshot();
       const structuredEvidenceTransport = structured.snapshot();
+      const containerEvidenceSnapshot = containerEvidence.snapshot();
       return {
         logs: stdout.value,
         stderr: stderr.value,
@@ -300,6 +339,9 @@ function startBoundedLogCollector(containerId) {
         truncated: stdout.truncated || stderr.truncated || structuredEvidenceTransport.truncated || structuredEvidenceTransportTruncated || diagnosticStdoutRemainderTruncated,
         diagnosticOutputBytes: stdout.totalBytes + stderr.totalBytes,
         diagnosticOutputTruncated: stdout.truncated || stderr.truncated || diagnosticStdoutRemainderTruncated,
+        containerEvidence: containerEvidenceSnapshot.value,
+        containerEvidenceBytes: containerEvidenceSnapshot.totalBytes,
+        containerEvidenceTruncated: containerEvidenceSnapshot.truncated || containerEvidenceTruncated,
         diagnosticStdoutRemainderTruncated,
         structuredEvidenceTransport: structuredEvidenceTransport.value,
         structuredEvidenceTransportBytes: structuredEvidenceTransport.totalBytes,
@@ -372,6 +414,9 @@ async function runOwnedContainer(container, timeoutMs = 180_000) {
     structuredEvidenceTransport: collectedLogs.structuredEvidenceTransport,
     structuredEvidenceTransportBytes: collectedLogs.structuredEvidenceTransportBytes,
     structuredEvidenceTransportTruncated: collectedLogs.structuredEvidenceTransportTruncated,
+    containerEvidence: collectedLogs.containerEvidence,
+    containerEvidenceBytes: collectedLogs.containerEvidenceBytes,
+    containerEvidenceTruncated: collectedLogs.containerEvidenceTruncated,
     outputDrainComplete: collectedLogs.drainComplete === true,
     outputDrainTimedOut: collectedLogs.drainTimedOut === true,
     outputDrainError: collectedLogs.error ?? null,
@@ -570,7 +615,9 @@ async function x0104(runId, before, profileDigest, operationCase = 'x01-04') {
       },
     });
     const execution = await runOwnedContainer(container);
-    const containerEvidence = parseStructuredEvidence(execution.logs);
+    const containerEvidence = execution.containerEvidenceTruncated === false
+      ? parseStructuredEvidence(execution.containerEvidence)
+      : null;
     const structuredTransport = parseStructuredEvidenceTransport(execution.structuredEvidenceTransport, {
       expectedAttemptId: attemptId,
       expectedOperationCase: operationCase,
@@ -661,7 +708,9 @@ async function transportFixture(runId, before, profileDigest, fixtureMode) {
       },
     });
     const execution = await runOwnedContainer(container, 60_000);
-    const containerEvidence = parseStructuredEvidence(execution.logs);
+    const containerEvidence = execution.containerEvidenceTruncated === false
+      ? parseStructuredEvidence(execution.containerEvidence)
+      : null;
     const expectedRuntimeExit = fixtureMode === 'success' ? 0 : 78;
     const transported = parseStructuredEvidenceTransport(execution.structuredEvidenceTransport, {
       expectedAttemptId: attemptId,
@@ -757,7 +806,9 @@ async function lifecycleSmoke(runId, before, profileDigest) {
       },
     });
     const execution = await runOwnedContainer(container, 60_000);
-    const structuredEvidence = parseStructuredEvidence(execution.logs);
+    const structuredEvidence = execution.containerEvidenceTruncated === false
+      ? parseStructuredEvidence(execution.containerEvidence)
+      : null;
     const cleanup = await cleanupAndInventory(container);
     const after = await dockerSnapshot();
     const validEvidence = execution.outputTruncated === false && isValidLifecycleEvidence(structuredEvidence, attemptId);

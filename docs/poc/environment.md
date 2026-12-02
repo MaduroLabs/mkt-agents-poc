@@ -441,3 +441,40 @@ attempt was made.
 
 Sanitized evidence: [`structured-evidence-transport-final-review.json`](../../evidence/EXP-01/review/structured-evidence-transport-final-review.json).
 SHA-256: `0df2f72f9354dcf22c04d92da45499078249d907c6cdfb17a30e6fa9ab7133ce`.
+
+## EXP-01B authentication runtime corrections — RV-EXP01-43–46
+
+The one authorized X01-05 run was `x01-05-1796252806856`; it used the then
+qualified image `sha256:8916270976b3d7352ad8548f95aa7b9180f56a9b4dfb72c1e2e5eba36dd85b2b`,
+returned host/runtime exit `78`, and completed owned-container and listener
+cleanup with zero owned containers and volumes. The run reached authenticated
+Gateway startup and typed readiness, but X01-05 final status was `FAIL`.
+
+The pinned SDK request-timing contract reports `connect` through
+`onRequestTiming`. The corrected harness now records `connect` as
+`authentication-handshake` and counts only non-`connect` methods as
+post-authentication application RPCs. The retained prior `connect` timing
+records therefore do not demonstrate unauthorized application effects; no
+post-auth application method or mock-provider request was observed.
+
+The same run genuinely attempted challenge replay twice with one synthetic
+identity. It observed two distinct challenge/signing digests, an initial
+authenticated hello, then stale-signature rejection with
+`DEVICE_AUTH_SIGNATURE_INVALID`; raw signing material was not retained. The
+unpaired-device case returned `AUTH_TOKEN_MISSING` before a native pairing
+request, so that negative control is `BLOCKED` within this profile. This is a
+limitation, not an authentication bypass claim.
+
+The collector correction was verified by the actual Docker transport fixture:
+success exit `0` and failure exit `78` both had valid structured evidence,
+complete output drain, diagnostic truncation above 48 KiB and complete
+cleanup. The requalified current image is
+`sha256:f49e3b0e3df5bc22a28eb89ed08bc7d65aa0f89d54b61d98f8dbb4fa3c7f9eec`;
+base digest and runtime-boundary hash remain separately recorded in the
+sanitized review record. The approved 2 GiB/3 GiB/2 CPU/256 PID/network-none,
+read-only, non-root, no-host-mount and 768 MiB `/tmp` policy is unchanged.
+
+Verification: `77/77` deterministic tests, `check:knowledge`, `git diff
+--check`, image verification, transport smoke and fresh isolation probe all
+passed. No Gateway retry was made. Sanitized evidence:
+[`authentication-runtime-corrections-review.json`](../../evidence/EXP-01/review/authentication-runtime-corrections-review.json).

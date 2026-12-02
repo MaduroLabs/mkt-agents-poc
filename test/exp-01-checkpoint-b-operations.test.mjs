@@ -12,6 +12,7 @@ import {
   validateStandaloneOperationSelector,
   summarizeCheckpointBResults,
 } from '../experiments/exp-01/checkpoint-b-operations.mjs';
+import { classifyGatewayRequestTiming } from '../experiments/exp-01/checkpoint-b-runtime.mjs';
 
 const assistantMarker = 'SYNTHETIC-ASSISTANT-MARKER';
 let preparedFixtureCounter = 0;
@@ -252,7 +253,7 @@ function syntheticAdapter({
 }
 
 function validAuthCases(overrides = {}) {
-  const negative = (errorCode, extra = {}) => ({ rejected: true, errorCode, unauthorizedRpcCount: 0, providerRequestCount: 0, sideEffects: { rpcDispatched: false, providerDispatched: false }, ...extra });
+  const negative = (errorCode, extra = {}) => ({ rejected: true, errorCode, applicationRpcCount: 0, applicationRpcUnknownCount: 0, unauthorizedRpcCount: 0, providerRequestCount: 0, sideEffects: { rpcDispatched: false, rpcDispatchUncertain: false, providerDispatched: false }, ...extra });
   return {
     'invalid-bootstrap': async () => negative('AUTH_BOOTSTRAP_TOKEN_INVALID'),
     'incompatible-protocol': async () => negative('PROTOCOL_MISMATCH'),
@@ -260,7 +261,7 @@ function validAuthCases(overrides = {}) {
     'challenge-replay': async () => negative('DEVICE_AUTH_NONCE_MISMATCH', { challengeCount: 2, distinctChallengeCount: 2, handshakeAttemptCount: 2, distinctHandshakeAttemptCount: 2, replayAttempted: true }),
     'unpaired-device': async () => negative('PAIRING_REQUIRED'),
     'revoked-device': async () => negative('AUTH_DEVICE_TOKEN_MISMATCH', { revocationAccepted: true, revokedDeviceTokenCaptured: true, reconnectedWithRevokedToken: true }),
-    'synthetic-pairing': async () => ({ paired: true, reconnected: true, helloObserved: true, identityDistinct: true, effectiveAuthority: { role: 'operator', scopes: ['operator.read', 'operator.write'] }, unauthorizedRpcCount: 0, providerRequestCount: 0, sideEffects: { rpcDispatched: false, providerDispatched: false } }),
+    'synthetic-pairing': async () => ({ paired: true, reconnected: true, helloObserved: true, identityDistinct: true, effectiveAuthority: { role: 'operator', scopes: ['operator.read', 'operator.write'] }, applicationRpcCount: 0, applicationRpcUnknownCount: 0, unauthorizedRpcCount: 0, providerRequestCount: 0, sideEffects: { rpcDispatched: false, rpcDispatchUncertain: false, providerDispatched: false } }),
     ...overrides,
   };
 }
@@ -294,6 +295,108 @@ test('X01-05 requires exact public error classification and side-effect evidence
   }) });
   assert.equal(outcome.status, 'FAIL');
   assert.equal(outcome.observations.find((entry) => entry.caseId === 'challenge-replay').status, 'FAIL');
+});
+
+test('X01-05 separates application RPC accounting from the authentication handshake', async () => {
+  const outcome = await runX0105AuthenticationCases({ cases: validAuthCases({
+    'invalid-bootstrap': async () => ({
+      rejected: true,
+      errorCode: 'AUTH_BOOTSTRAP_TOKEN_INVALID',
+      applicationRpcCount: 1,
+      applicationRpcUnknownCount: 0,
+      unauthorizedRpcCount: 1,
+      applicationRpcAudit: [{ phase: 'application-rpc', method: 'health', dispatch: 'confirmed-by-response', response: 'error' }],
+      providerRequestCount: 0,
+      sideEffects: { rpcDispatched: true, rpcDispatchUncertain: false, providerDispatched: false },
+    }),
+  }) });
+  const observation = outcome.observations.find((entry) => entry.caseId === 'invalid-bootstrap');
+  assert.equal(observation.status, 'FAIL');
+  assert.equal(observation.observation.applicationRpcAudit[0].method, 'health');
+});
+
+test('GatewayClient connect timing is recorded as handshake, not application RPC', () => {
+  assert.deepEqual(classifyGatewayRequestTiming({ id: 1, method: 'connect', ok: false, errorCode: 'INVALID_REQUEST', durationMs: 3 }), {
+    phase: 'authentication-handshake',
+    handshake: true,
+    method: 'connect',
+    requestId: '<request-id>',
+    dispatch: 'confirmed-by-response',
+    response: 'error',
+    errorCode: 'INVALID_REQUEST',
+    durationMs: 3,
+  });
+  assert.equal(classifyGatewayRequestTiming({ id: 2, method: 'health', ok: true, durationMs: 4 }).phase, 'application-rpc');
+});
+
+test('X01-05 challenge replay requires two distinct handshakes and stale-signature evidence', async () => {
+  const complete = await runX0105AuthenticationCases({ cases: validAuthCases({
+    'challenge-replay': async () => ({
+      rejected: true,
+      errorCode: 'DEVICE_AUTH_NONCE_MISMATCH',
+      challengeCount: 2,
+      distinctChallengeCount: 2,
+      distinctHandshakeAttemptCount: 2,
+      replayAttempted: true,
+      applicationRpcCount: 0,
+      applicationRpcUnknownCount: 0,
+      unauthorizedRpcCount: 0,
+      providerRequestCount: 0,
+      sideEffects: { rpcDispatched: false, rpcDispatchUncertain: false, providerDispatched: false },
+    }),
+  }) });
+  assert.equal(complete.observations.find((entry) => entry.caseId === 'challenge-replay').status, 'PASS');
+  const singleHandshake = await runX0105AuthenticationCases({ cases: validAuthCases({
+    'challenge-replay': async () => ({
+      rejected: true,
+      errorCode: 'DEVICE_AUTH_NONCE_MISMATCH',
+      challengeCount: 1,
+      distinctChallengeCount: 1,
+      distinctHandshakeAttemptCount: 1,
+      replayAttempted: false,
+      applicationRpcCount: 0,
+      applicationRpcUnknownCount: 0,
+      unauthorizedRpcCount: 0,
+      providerRequestCount: 0,
+      sideEffects: { rpcDispatched: false, rpcDispatchUncertain: false, providerDispatched: false },
+    }),
+  }) });
+  assert.equal(singleHandshake.observations.find((entry) => entry.caseId === 'challenge-replay').status, 'FAIL');
+
+  const signatureRejected = await runX0105AuthenticationCases({ cases: validAuthCases({
+    'challenge-replay': async () => ({
+      rejected: true,
+      errorCode: 'DEVICE_AUTH_SIGNATURE_INVALID',
+      challengeCount: 2,
+      distinctChallengeCount: 2,
+      distinctHandshakeAttemptCount: 2,
+      replayAttempted: true,
+      applicationRpcCount: 0,
+      applicationRpcUnknownCount: 0,
+      unauthorizedRpcCount: 0,
+      providerRequestCount: 0,
+      sideEffects: { rpcDispatched: false, rpcDispatchUncertain: false, providerDispatched: false },
+    }),
+  }) });
+  assert.equal(signatureRejected.observations.find((entry) => entry.caseId === 'challenge-replay').status, 'PASS');
+});
+
+test('X01-05 pairing acceptance requires an actual pairing transition and reconnect', async () => {
+  const outcome = await runX0105AuthenticationCases({ cases: validAuthCases({
+    'synthetic-pairing': async () => ({
+      paired: false,
+      reconnected: false,
+      helloObserved: true,
+      identityDistinct: true,
+      effectiveAuthority: { role: 'operator', scopes: ['operator.read', 'operator.write'] },
+      applicationRpcCount: 0,
+      applicationRpcUnknownCount: 0,
+      unauthorizedRpcCount: 0,
+      providerRequestCount: 0,
+      sideEffects: { rpcDispatched: false, rpcDispatchUncertain: false, providerDispatched: false },
+    }),
+  }) });
+  assert.equal(outcome.observations.find((entry) => entry.caseId === 'synthetic-pairing').status, 'FAIL');
 });
 
 test('X01-05 records unexpected authenticated hellos instead of assuming absent authority', async () => {
