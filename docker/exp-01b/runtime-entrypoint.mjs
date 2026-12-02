@@ -22,7 +22,7 @@ function parseLastJsonLine(value) {
   return null;
 }
 
-async function runChild(command, args, env = {}) {
+async function runChild(command, args, env = {}, { forwardStdout = false, forwardStderr = false } = {}) {
   return new Promise((resolve) => {
     const stdout = createBoundedCapture(outputLimit);
     const stderr = createBoundedCapture(outputLimit);
@@ -31,8 +31,22 @@ async function runChild(command, args, env = {}) {
       env: { ...process.env, ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    child.stdout.on('data', (chunk) => stdout.append(chunk));
-    child.stderr.on('data', (chunk) => stderr.append(chunk));
+    let diagnosticWrites = Promise.resolve();
+    let settled = false;
+    const forward = (chunk, stream) => {
+      diagnosticWrites = diagnosticWrites.then(() => new Promise((writeResolve) => {
+        if (stream.write(chunk)) writeResolve();
+        else stream.once('drain', writeResolve);
+      }));
+    };
+    child.stdout.on('data', (chunk) => {
+      stdout.append(chunk);
+      if (forwardStdout) forward(chunk, process.stdout);
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr.append(chunk);
+      if (forwardStderr) forward(chunk, process.stderr);
+    });
     const result = (exitCode, signal, error) => {
       const out = stdout.snapshot();
       const err = stderr.snapshot();
@@ -46,10 +60,16 @@ async function runChild(command, args, env = {}) {
         ...(error ? { error: resultError(error) } : {}),
       };
     };
-    child.once('error', (error) => resolve(result(null, null, error)));
+    const finish = async (exitCode, signal, error = null) => {
+      if (settled) return;
+      settled = true;
+      await diagnosticWrites;
+      resolve(result(exitCode, signal, error));
+    };
+    child.once('error', (error) => finish(null, null, error));
     // Wait for both output streams to close before reading the structured
     // result written by the child.
-    child.once('close', (code, signal) => resolve(result(code, signal)));
+    child.once('close', (code, signal) => finish(code, signal));
   });
 }
 
@@ -89,7 +109,10 @@ async function run() {
   if (proofValid) {
     await fs.mkdir(path.dirname(proofPath), { recursive: true, mode: 0o700 });
     await fs.writeFile(proofPath, `${JSON.stringify(probe, null, 2)}\n`, { mode: 0o600 });
-    runtimeExecution = await runChild(process.execPath, ['experiments/exp-01/checkpoint-b-runtime.mjs'], {
+    const runtimeCommand = process.env.EXP01B_EVIDENCE_FIXTURE
+      ? ['docker/exp-01b/evidence-writer-fixture.mjs']
+      : ['experiments/exp-01/checkpoint-b-runtime.mjs'];
+    runtimeExecution = await runChild(process.execPath, runtimeCommand, {
       EXP01B_AUTHORIZED: '1',
       EXP01B_RUNTIME_MODE: 'docker-linux',
       EXP01B_LAUNCHER_CONTEXT: 'verified-docker-v1',
@@ -101,7 +124,7 @@ async function run() {
       // that value identical for the child so the result file and transport
       // reader are bound to one attempt without an implicit path rewrite.
       EXP01B_EVIDENCE_RUN: process.env.EXP01B_EVIDENCE_RUN ?? 'docker/x01-04',
-    });
+    }, { forwardStdout: Boolean(process.env.EXP01B_EVIDENCE_FIXTURE), forwardStderr: true });
     const evidencePath = path.join(
       repoRoot,
       'evidence',
@@ -148,7 +171,10 @@ async function run() {
     runtimeExecution: runtimeExecution ? {
       exitCode: runtimeExecution.exitCode,
       signal: runtimeExecution.signal,
-      stderr: runtimeExecution.stderr,
+      // Keep the envelope small; the full diagnostic stream is independently
+      // bounded and drained through the parent stderr collector.
+      stderr: runtimeExecution.stderr.slice(-4 * 1024),
+      stderrCapturedBytes: Buffer.byteLength(runtimeExecution.stderr, 'utf8'),
       outputBytes: runtimeExecution.outputBytes,
       outputTruncated: runtimeExecution.outputTruncated,
     } : null,

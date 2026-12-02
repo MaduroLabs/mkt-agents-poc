@@ -335,3 +335,17 @@ Sanitized evidence: [`qualified-image-x0104-x0105-runtime-review.json`](../../ev
 | X01-06–17 | `NOT_RUN` | No automatic retry or progression after the bounded failure. |
 
 Sanitized evidence: [`structured-evidence-x0105-transport-review.json`](../../evidence/EXP-01/review/structured-evidence-x0105-transport-review.json). The Hard Budget Validation Gate remains open.
+
+## EXP-01B structured evidence transport final corrections — RV-EXP01-40–42
+
+| Area | Status | Evidence / limitation |
+| --- | --- | --- |
+| Post-exit log drain | `PASS` within fixture scope | Collector waits for `docker logs` close with a bounded 5-second deadline and fails closed on timeout; child output writes are drained before framing. |
+| End-to-end evidence transport | `PASS` within deterministic Docker-fixture scope | Success exit `0` and failure exit `78` both traversed the actual writer, entrypoint, transport, host collector and parser with diagnostics above 48 KiB and complete cleanup. |
+| Intermediate stdout bound | `PASS` within fixture scope | A >64 KiB fragmented/oversized diagnostic line was bounded and marked diagnostic truncation without false-positive structured transport truncation. |
+| Host/image qualification | `PASS` | Project image `sha256:825afa748ca5e90e8a676116c4ab53bef929bdf5cdf8a451f47bc112856f33db`; base digest and approved limits remained unchanged. |
+| Fresh isolation | `PASS` within tested Docker scope | `probe-only-1796251095455` exited `0`; current-attempt proof and post-cleanup inventory were complete. |
+| X01-05 | `BLOCKED` | Single run `x01-05-1796250724171` exported complete structured evidence but failed authentication-case acceptance; provider request count was `0`. |
+| X01-06–17 | `NOT_RUN` | No retry or progression after the bounded X01-05 result. |
+
+Sanitized evidence: [`structured-evidence-transport-final-review.json`](../../evidence/EXP-01/review/structured-evidence-transport-final-review.json). The Hard Budget Validation Gate remains open.

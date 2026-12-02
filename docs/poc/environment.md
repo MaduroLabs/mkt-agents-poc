@@ -401,3 +401,43 @@ but no structured runtime result was exported, so no authentication or
 provider-request outcome is asserted. See the sanitized
 [`structured-evidence-x0105-transport-review.json`](../../evidence/EXP-01/review/structured-evidence-x0105-transport-review.json).
 X01-06–17 remain `NOT_RUN`.
+
+## EXP-01B structured evidence transport final corrections — RV-EXP01-40–42
+
+The final collector correction uses a bounded post-`docker wait` drain: the
+`docker logs --follow` process must close within 5 seconds or the run fails
+closed. The runtime entrypoint waits for child close and pending diagnostic
+writes before exporting structured evidence. Host stdout remainder is bounded
+at 64 KiB by bytes. Oversized diagnostic stdout is recorded as diagnostic
+truncation, while structured evidence has its own 768 KiB transport limit and
+cannot be accepted if its records are incomplete, malformed, oversized or
+mismatched.
+
+The requalified project image is
+`sha256:825afa748ca5e90e8a676116c4ab53bef929bdf5cdf8a451f47bc112856f33db`;
+the base digest is unchanged at
+`sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530`.
+Host and image runtime-boundary SHA-256 remained
+`ba630d3d6581a109c42ad7a1a7596c929a8ad963a008fc3dfb0fd756cd2d7cda`.
+The approved 2 GiB/3 GiB/2 CPU/256 PID/network-none/read-only/non-root
+policy and 768 MiB `/tmp` policy were preserved.
+
+`pnpm test` passed `73/73`; `pnpm check:knowledge` and `git diff --check`
+passed. `verify-only-1796251078100`, `transport-smoke-1796251085675` and
+`probe-only-1796251095455` passed. The transport smoke's success fixture
+returned `0` and failure fixture returned `78`; both completed output drain,
+retained valid structured evidence despite 383,095/383,100 bytes of bounded
+diagnostic output, and cleaned all owned resources. No Gateway or inference
+ran during this qualification.
+
+The already-authorized single X01-05 run was
+`x01-05-1796250724171`. Its structured result was complete and valid, but
+the runtime status was `FAIL` and host/runtime exit was `78`. It recorded zero
+mock-provider requests, explicit rejection classifications for invalid
+bootstrap/protocol/signature/revocation, unexpected authenticated hello and
+timeout ambiguity for challenge-replay/unpaired cases, and an unsupported
+synthetic pairing completion. X01-06–17 remain `NOT_RUN`; no second Gateway
+attempt was made.
+
+Sanitized evidence: [`structured-evidence-transport-final-review.json`](../../evidence/EXP-01/review/structured-evidence-transport-final-review.json).
+SHA-256: `0df2f72f9354dcf22c04d92da45499078249d907c6cdfb17a30e6fa9ab7133ce`.

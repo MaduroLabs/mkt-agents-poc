@@ -75,3 +75,10 @@ qualification, and the one X01-05 attempt that failed closed on an evidence
 path-binding defect. It contains no credentials, raw runtime state or
 unreviewed logs; the corrected path was requalified without another Gateway
 execution.
+
+`structured-evidence-transport-final-review.json` records RV-EXP01-40–42. It
+records bounded post-exit log drainage, the actual writer-to-parser Docker
+fixture for success and failure exits, byte-bounded oversized diagnostics,
+the final qualified image and fresh isolation probe, and the one completed
+X01-05 result. It contains no credentials, raw runtime state or sensitive
+diagnostic logs.

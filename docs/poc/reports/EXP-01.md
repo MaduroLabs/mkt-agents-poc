@@ -785,3 +785,55 @@ request count is claimed for that attempt. X01-06–17 remain `NOT_RUN`.
 Sanitized details are in
 [`structured-evidence-x0105-transport-review.json`](../../../evidence/EXP-01/review/structured-evidence-x0105-transport-review.json).
 The Hard Budget Validation Gate remains open.
+
+## EXP-01B final structured evidence transport corrections — RV-EXP01-40–42
+
+The final transport correction was verified without another Gateway attempt.
+The host collector now waits for the `docker logs` close event after
+`docker wait`, with a bounded 5-second drain deadline and fail-closed timeout
+handling. The entrypoint waits for child close and pending stdout/stderr
+backpressure writes before exporting the framed `runtime-result.json`.
+Intermediate stdout records are bounded at 64 KiB by bytes. Oversized
+diagnostic lines are marked as diagnostic truncation and do not invalidate a
+complete structured transport; oversized or incomplete structured records
+remain fail-closed.
+
+The replacement ARM64 image was qualified by layering only the corrected
+harness and fixture onto the existing dependency/lifecycle image. The exact
+project image is
+`sha256:825afa748ca5e90e8a676116c4ab53bef929bdf5cdf8a451f47bc112856f33db`.
+The official base digest remains
+`sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530`.
+The runtime boundary hash matched on host and image at
+`ba630d3d6581a109c42ad7a1a7596c929a8ad963a008fc3dfb0fd756cd2d7cda`.
+All approved limits and the 768 MiB `/tmp` policy were unchanged.
+
+The deterministic suite passed `73/73`, `check:knowledge` passed and
+`git diff --check` passed. Image verification, a fresh isolation probe and
+the actual end-to-end Docker transport smoke passed. The smoke used the real
+evidence writer, entrypoint, bounded host collector and parser, with no
+Gateway: success returned container exit `0`, failure returned `78`, both
+drained completely, both exported valid structured evidence, both handled
+diagnostics above 48 KiB, and both left zero owned containers and volumes.
+
+The one bounded X01-05 attempt remains `BLOCKED` at
+`x01-05-1796250724171` with host/runtime exit `78`. The complete structured
+transport reported runtime status `FAIL`, operation evidence for all seven
+authentication cases and zero provider requests. Invalid bootstrap,
+incompatible protocol, invalid signature and revoked-device cases produced
+explicit rejection classifications. Challenge-replay and unpaired-device
+cases produced unexpected authenticated hellos with transport timeouts and
+operator authority; synthetic pairing was supported but did not pair or
+reconnect. These results are not a PASS and no unauthorized-effect absence is
+claimed because local unauthorized RPC counts were recorded in the negative
+cases. The persisted pre-correction runtime envelope did not serialize its
+drain-complete field, so that field is not retroactively claimed for this
+Gateway attempt; the corrected drain behavior is proven by the subsequent
+no-Gateway fixture.
+
+X01-06–17 remain `NOT_RUN`. No external provider calls or AI spending
+occurred. Sanitized evidence is
+[`structured-evidence-transport-final-review.json`](../../../evidence/EXP-01/review/structured-evidence-transport-final-review.json).
+Sanitized evidence SHA-256: `0df2f72f9354dcf22c04d92da45499078249d907c6cdfb17a30e6fa9ab7133ce`.
+The Hard Budget Validation Gate remains open; no automatic retry, checkpoint
+advancement or merge was performed.
