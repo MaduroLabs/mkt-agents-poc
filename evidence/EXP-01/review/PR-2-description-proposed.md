@@ -1,0 +1,32 @@
+# Proposed PR #2 description
+
+## Summary
+
+Resolves RV-EXP01-20 through RV-EXP01-25 for the Checkpoint B runtime-operation harness on `poc/exp-01`. Accepted X01-04 startup/readiness/challenge/isolation behavior remains preserved. No Gateway, Docker, provider, model inference, or Checkpoint C execution was performed on Ubuntu.
+
+### Harness corrections
+
+- Separates startup acceptance, operation acceptance, and mandatory final cleanup; runtime-safety failures cannot be overridden by an operation summary.
+- Enforces selected-case completeness and stops combined X01-05–09 execution at the first FAIL or BLOCKED case.
+- Binds host/container exit codes to complete structured evidence.
+- Adds exact public authentication error classification, effective-authority checks, side-effect checks, explicit unsupported BLOCKED results, challenge replay, unpaired-device, revoked-device limitation, and supported synthetic-pairing adapter paths.
+- Requires actual `sessions.create`/`chat.send` run identity, physical mock-provider correlation, assistant delta/final events, assistant history correlation, exact duplicate idempotency replay, and mandatory provider accounting.
+- Requires public `agent`/`agent.wait` status, remote aborted terminal evidence, owned-session prerequisites, and session abort scope.
+- Adds controlled disconnect/reconnect generations, subscription/history/status reconciliation, owned same-profile restart proof, and no-blind-resend accounting.
+- Adds per-run provider barriers, stale-barrier rejection, the physical request cap, bounded bodies/events/evidence, bounded deadlines, and delayed-provider cleanup.
+
+### Verification
+
+- Node v24.22.3 x86-64 syntax checks: PASS.
+- Focused Checkpoint B operation tests: 9/9 PASS.
+- Docker boundary/evidence tests: 6/6 PASS.
+- `check:knowledge`: PASS; approved P0 and all eight knowledge hashes unchanged.
+- `git diff --check`: PASS.
+- Runtime-dependent public SDK/import and harness safety suites: BLOCKED because pinned OpenClaw dependencies are not installed on this Ubuntu machine; no alternative dependencies were installed.
+
+### Runtime limitations
+
+- X01-05–09 remain NOT_RUN; these changes are harness preparation only.
+- The qualified ARM64 Docker image remains the primary runtime-validation environment and must be requalified before execution.
+- Hard Budget Validation Gate remains OPEN.
+- No external providers, real credentials, model downloads, Core modifications, merge, or Checkpoint C work were performed.
