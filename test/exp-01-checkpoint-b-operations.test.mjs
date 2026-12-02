@@ -100,7 +100,9 @@ function syntheticAdapter({ includeOptional = true, malformedCode = 'INVALID_REQ
     restartGateway: async () => ({ owned: true, sameProfile: true, oldExited: true, authenticated: true, generationBefore: 'g2', generationAfter: 'g3' }),
     adminRequest: request,
     authority: { role: 'operator', scopes: ['operator.read', 'operator.write'] },
+    authorityIdentity: { deviceId: 'least-priv-device' },
     adminAuthority: { role: 'operator', scopes: ['operator.admin'] },
+    adminIdentity: { deviceId: 'admin-device' },
     providerAssistantMarker: assistantMarker,
   });
   return { adapter, events, providerRequests, setOwnedSession(session) { adapter.ownedSessionProof = { sessionKey: session.sessionKey, runId: session.runId, sourceCase: 'X01-07' }; } };

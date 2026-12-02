@@ -290,7 +290,9 @@ export function createPublicOperationAdapter({
   restartGateway,
   adminRequest,
   authority,
+  authorityIdentity = null,
   adminAuthority,
+  adminIdentity = null,
   ownedSessionProof = null,
   providerAssistantMarker = null,
   maxMockRequests = CHECKPOINT_B_LIMITS.maxMockRequests,
@@ -313,7 +315,10 @@ export function createPublicOperationAdapter({
     restartGateway,
     adminRequest,
     authority: authoritySnapshot(authority),
+    authorityIdentity,
     adminAuthority: authoritySnapshot(adminAuthority),
+    adminIdentity,
+    identityDistinct: Boolean(authorityIdentity?.deviceId && adminIdentity?.deviceId && authorityIdentity.deviceId !== adminIdentity.deviceId),
     ownedSessionProof,
     providerAssistantMarker: readString(providerAssistantMarker),
     maxMockRequests,
@@ -385,7 +390,7 @@ export async function runX0106LeastPrivilege(adapter) {
   const caseId = 'X01-06';
   try {
     if (!isExpectedLeastPrivilegeAuthority(adapter.authority)) return result('BLOCKED', { caseId, reason: 'effective hello authority is not operator.read/operator.write', authority: adapter.authority });
-    if (!adapter.adminRequest || !adapter.adminAuthority?.role) return result('BLOCKED', { caseId, reason: 'separate bootstrap/admin identity helper was not supplied', authority: adapter.authority });
+    if (!adapter.adminRequest || !adapter.adminAuthority?.role || adapter.identityDistinct !== true) return result('BLOCKED', { caseId, reason: adapter.adminSetupError ?? 'separate bootstrap/admin identity helper was not supplied or was not distinct', authority: adapter.authority });
     const reads = {};
     reads.health = await request(adapter, caseId, CHECKPOINT_B_METHODS.health, { probe: false });
     reads.agentsList = await request(adapter, caseId, CHECKPOINT_B_METHODS.agentsList, {});
@@ -402,6 +407,7 @@ export async function runX0106LeastPrivilege(adapter) {
       malformedParameters: malformed,
       effectiveAuthority: adapter.authority,
       separateAdminIdentity: adapter.adminAuthority,
+      identityDistinct: adapter.identityDistinct,
       scopeProof: 'authority was read from authenticated hello; denial was exercised through least-privileged client',
     });
   } catch (error) {

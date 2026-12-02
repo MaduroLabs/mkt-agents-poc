@@ -946,7 +946,63 @@ async function runSyntheticPairingProbe({ port, mock }) {
   };
 }
 
-async function runConfiguredOperationCases({ operationCase, client, hello, events, mock, mockPort, gatewayPort, identity, connection, startSdkConnection, gateway }) {
+async function createAdminOperationClient({ port, startupStartedAt, clients }) {
+  const identity = createDeviceIdentity();
+  const auth = createAuthenticationStateMachine({
+    deviceId: identity.deviceId,
+    publicKey: publicKeyRawBase64UrlFromPem(identity.publicKeyPem),
+    clientId: 'gateway-client',
+    clientMode: 'cli',
+    role: 'operator',
+    scopes: ['operator.read', 'operator.write', 'operator.admin'],
+  });
+  let client;
+  let start;
+  let pairingPromise = null;
+  let resolveHello;
+  let rejectHello;
+  const helloPromise = new Promise((resolve, reject) => {
+    resolveHello = resolve;
+    rejectHello = reject;
+  });
+  const handleError = (error) => {
+    const observed = connectErrorObservation(error);
+    const snapshot = auth.observeSdkError(observed);
+    if (snapshot.terminalFailure || observed.code !== ConnectErrorDetailCodes.PAIRING_REQUIRED) {
+      rejectHello(new Error(`admin SDK authentication rejected: ${observed.code ?? observed.kind}`));
+      return;
+    }
+    if (!pairingPromise) {
+      pairingPromise = inspectAndApproveExactPairing({
+        port,
+        identity,
+        pairingDetails: observed,
+        startupStartedAt,
+        auth,
+        startSdkConnection: () => start(),
+      }).catch(rejectHello);
+    }
+  };
+  client = makeClient({
+    port,
+    identity,
+    token: gatewayToken,
+    scopes: ['operator.read', 'operator.write', 'operator.admin'],
+    onHello: (hello) => {
+      auth.observeSdkHello(hello, { generation: hello?.server?.connId ?? null });
+      resolveHello(hello);
+    },
+    onConnectError: handleError,
+    onClose: (_code, _reason, info) => { if (info?.connectError) handleError(info.connectError); },
+  });
+  start = () => client.start();
+  clients.push(client);
+  start();
+  const hello = await withDeadline(helloPromise, timeouts.rpcMs, 'admin SDK authenticated hello');
+  return { client, hello, identity };
+}
+
+async function runConfiguredOperationCases({ operationCase, client, hello, events, mock, mockPort, gatewayPort, identity, connection, startSdkConnection, gateway, clients, startupStartedAt }) {
   const adapter = createPublicOperationAdapter({
     request: (method, params, options) => client.request(method, params, options),
     advertisedMethods: hello?.features?.methods ?? [],
@@ -955,12 +1011,14 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
     releaseDelayedProvider: (options) => mock.releaseDelayed(options),
     providerSnapshot: async () => ({ requestCount: mock.requestCount, capExceeded: mock.capExceeded }),
     authority: hello?.auth,
+    authorityIdentity: { deviceId: identity.deviceId, clientName: 'gateway-client' },
     providerAssistantMarker: marker,
     // The least-privileged connection is intentionally never reused as an
     // admin/bootstrap client. Until a supported public admin helper is
     // supplied, X01-06 records BLOCKED rather than inferring authority.
     adminRequest: null,
     adminAuthority: null,
+    adminIdentity: null,
     ownedSessionProof: null,
     disconnect: async () => {
       const generationBefore = connection.activeGeneration;
@@ -998,6 +1056,20 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
     ? ['X01-05', 'X01-06', 'X01-07', 'X01-08', 'X01-09']
     : [{ 'x01-05': 'X01-05', 'x01-06': 'X01-06', 'x01-07': 'X01-07', 'x01-08': 'X01-08', 'x01-09': 'X01-09' }[operationCase]];
   const results = [];
+  if (selected.includes('X01-06')) {
+    try {
+      const admin = await createAdminOperationClient({ port: gatewayPort, startupStartedAt, clients });
+      adapter.adminRequest = (method, params, options) => admin.client.request(method, params, options);
+      adapter.adminAuthority = {
+        role: admin.hello?.auth?.role ?? null,
+        scopes: admin.hello?.auth?.scopes ?? null,
+      };
+      adapter.adminIdentity = { deviceId: admin.identity.deviceId, clientName: 'gateway-client' };
+      adapter.identityDistinct = admin.identity.deviceId !== identity.deviceId;
+    } catch (error) {
+      adapter.adminSetupError = String(error?.message ?? error).slice(0, 240);
+    }
+  }
   const runCase = async (caseId) => {
     if (caseId === 'X01-05') return runX0105AuthenticationCases({
       cases: {
@@ -1322,6 +1394,8 @@ async function main() {
         connection,
         startSdkConnection,
         gateway,
+        clients,
+        startupStartedAt: startedAt,
       });
     }
   } catch (error) {
