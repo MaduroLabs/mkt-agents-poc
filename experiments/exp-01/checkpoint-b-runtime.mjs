@@ -1541,14 +1541,18 @@ async function main() {
       eventEvidence,
       providerCapNotExceeded: mock.capExceeded === false,
       operationStatus: operationSummary?.status ?? null,
+      operationSelected: Boolean(operationCase),
+      operationEvidencePresent: operationSummary !== null,
     });
-    const runtimeSafetyComplete = finalization.safetyComplete;
+    const runtimeSafetyComplete = finalization.safetyComplete
+      && finalization.operationEvidenceComplete;
     result.observations.runtimeSafety = {
       status: runtimeSafetyComplete ? 'PASS' : 'BLOCKED',
       startupAcceptance: result.observations.startupAcceptance.complete,
       finalCleanup: result.observations.finalCleanup.complete,
       eventEvidenceBounded: finalization.eventEvidenceBounded,
       providerCapNotExceeded: finalization.providerCapNotExceeded,
+      operationEvidenceComplete: finalization.operationEvidenceComplete,
       finalizationComplete: finalization.finalizationComplete,
     };
     result.disposition = {

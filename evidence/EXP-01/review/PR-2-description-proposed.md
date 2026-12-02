@@ -18,12 +18,13 @@ Resolves RV-EXP01-20 through RV-EXP01-30 for the Checkpoint B runtime-operation 
 - Requires challenge replay to use distinct challenge payloads, records actual SDK signing/RPC dispatch observations, and keeps unsupported synthetic revocation explicitly BLOCKED.
 - Binds assistant markers to the causal provider request, requires audited denial evidence beyond provider-request absence, and validates the separate admin helper's effective `operator.admin` authority.
 - Corrects restart wrapper replacement and owned process-tree capture, records distinct authentication lifecycle state per connection generation, and rejects unsupported X01-08/X01-09 standalone selectors before runtime startup.
+- Prevents a selected operation with missing or unclassified operation evidence from finalizing as PASS, and exposes that completeness in runtime-safety evidence.
 
 ### Verification
 
 - Node v24.22.3 x86-64 syntax checks: PASS.
 - Focused Checkpoint B operation tests: 10/10 PASS.
-- Finalization control-flow regression tests: 4/4 PASS.
+- Finalization control-flow regression tests: 5/5 PASS.
 - Docker boundary/evidence tests: 6/6 PASS.
 - `check:knowledge`: PASS; approved P0 and all eight knowledge hashes unchanged.
 - `git diff --check`: PASS.

@@ -9,6 +9,7 @@ test('finalization preserves PASS after successful startup and cleanup', () => {
     status: 'PASS',
     exitCode: 0,
     safetyComplete: true,
+    operationEvidenceComplete: true,
     finalizationComplete: true,
     eventEvidenceBounded: true,
     providerCapNotExceeded: true,
@@ -34,4 +35,16 @@ test('finalization preserves operation failure after otherwise safe cleanup', ()
   assert.equal(result.status, 'FAIL');
   assert.equal(result.exitCode, 78);
   assert.equal(result.safetyComplete, true);
+});
+
+test('selected operation without operation evidence cannot finalize as PASS', () => {
+  const result = finalizeCheckpointBResult({
+    ...safe,
+    operationSelected: true,
+    operationEvidencePresent: false,
+  });
+  assert.equal(result.status, 'BLOCKED');
+  assert.equal(result.exitCode, 78);
+  assert.equal(result.safetyComplete, true);
+  assert.equal(result.operationEvidenceComplete, false);
 });
