@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "recordType": "exp-01b-mac-runtime-validation",
+  "workspace": "/Users/maduro/Developer/mkt-agents-poc",
+  "branch": "poc/exp-01",
+  "execution": {
+    "runId": "x01-04-1796226802381",
+    "mode": "x01-04",
+    "hostExitCode": 0,
+    "runtimeExitCode": 0,
+    "rawEvidence": "evidence/EXP-01/docker/x01-04-1796226802381/docker-preparation.json"
+  },
+  "toolchain": {
+    "node": "v24.22.3",
+    "nodeArchitecture": "arm64",
+    "pnpm": "12.16.1"
+  },
+  "image": {
+    "reference": "mkt-agents-exp01b:node-24.22.3-pnpm-12.16.1",
+    "qualifiedProjectImageId": "sha256:3a3d012ea398e8efaf61b0016a969341c0ed372820842b3007a7c0249297fa77",
+    "architecture": "arm64",
+    "os": "linux",
+    "baseImage": "node:24.22.3-bookworm-slim",
+    "baseImageDigest": "sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530",
+    "packageVersions": {
+      "openclaw": "2026.11.10",
+      "@openclaw/gateway-client": "2026.11.10",
+      "@openclaw/gateway-protocol": "2026.11.10"
+    },
+    "requalification": "Latest reviewed harness files were layered onto the existing qualified lifecycle image in a disposable network-none staging container; no dependency rebuild or registry download was performed."
+  },
+  "isolation": {
+    "freshProbe": "PASS",
+    "proofValid": true,
+    "network": "none",
+    "runtimePolicy": "read-only root, non-root, dropped capabilities, no-new-privileges, no host mounts",
+    "ownedResourcesAfterProbe": {
+      "containers": 0,
+      "volumes": 0
+    }
+  },
+  "x0104": {
+    "status": "PASS",
+    "protocol": 4,
+    "serverVersion": "2026.11.10",
+    "effectiveRole": "operator",
+    "effectiveScopes": [
+      "operator.read",
+      "operator.write"
+    ],
+    "authenticationStatus": "ready",
+    "pairing": "not observed; SDK authenticated directly with synthetic identity",
+    "challengeEvidence": {
+      "source": "public-hostDeps.signDevicePayload",
+      "signingInvocationCount": 1,
+      "boundToConnectionAttempt": true,
+      "payloadRecorded": false
+    },
+    "readiness": {
+      "sameConnection": true,
+      "pollCount": 19,
+      "validNotReadyPolls": 18,
+      "readyPolls": 1,
+      "typedCoreReady": true
+    },
+    "startupElapsedMs": 6754,
+    "authenticationElapsedMs": 774,
+    "totalExecutionElapsedMs": 7090,
+    "cleanupElapsedMs": 336,
+    "zeroMockProviderRequests": true,
+    "acceptanceComplete": true,
+    "gateway": {
+      "boundAddressInspection": "procfs",
+      "loopbackOnly": true,
+      "childExitCode": 0,
+      "listenerClosed": true,
+      "ownedDescendantsExited": true
+    },
+    "resourceSample": {
+      "memory": "311.4MiB / 2GiB",
+      "cpu": "147.99%",
+      "pids": 43,
+      "networkIo": "0B / 0B"
+    },
+    "runtimeDiagnostics": {
+      "status": "DEGRADED_RESOURCE_OBSERVATION",
+      "message": "OpenClaw memory-core and model/provider catalog workers repeatedly failed source capture because /tmp reported approximately 42–47 MiB available while the installed runtime requires at least 512 MiB. Formal X01-04 predicates still passed, but this is an unresolved runtime resource limitation."
+    }
+  },
+  "x0105": {
+    "status": "NOT_RUN",
+    "reason": "Stopped after X01-04 because the approved /tmp tmpfs was insufficient for installed OpenClaw plugin source capture. No authentication-negative, pairing, replay or revocation attempt was made."
+  },
+  "x0106": {
+    "status": "NOT_RUN",
+    "reason": "The X01-05 blocker was a runtime resource limitation, not an unsupported authentication scenario; the conditional independent X01-06 allowance did not apply."
+  },
+  "remainingLimitations": [
+    "Owner approval is required before increasing the /tmp tmpfs above the reviewed 64 MiB size; the installed runtime reported a minimum of 512 MiB for plugin source capture.",
+    "Challenge replay and revocation were not tested in this execution; no claim is made for either.",
+    "X01-07–09 and X01-10–17 remain NOT_RUN.",
+    "Hard Budget Validation Gate remains OPEN."
+  ],
+  "prohibitedActions": {
+    "externalProviderCalls": 0,
+    "aiSpending": 0,
+    "realCredentials": false,
+    "modelDownloads": false,
+    "additionalGatewayRetryAfterBoundedAttempt": false
+  }
+}

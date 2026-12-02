@@ -555,3 +555,77 @@ invented in this targeted correction, so X01-05–09 remain `NOT_RUN`; X01-10–
 also remain `NOT_RUN`. This does not advance Checkpoint C or close the Hard
 Budget Validation Gate. Package-to-commit provenance remains unverified because
 published `gitHead` is absent.
+
+## EXP-01B Mac runtime validation — X01-04/X01-05 recovery
+
+This bounded recovery used `/Users/maduro/Developer/mkt-agents-poc` on
+`poc/exp-01`, fast-forwarded from `916695a0b251e50766e8628c5ff4767b69201b4b`
+to remote `8dcc81b603bd7de5a19fdbd347a47afcdb9a3795`. The previous external
+workspace was not accessed. Docker context `desktop-linux` and Docker
+28.2.2/Linux ARM64 were verified. Host disk availability was `57 GiB` and
+the Mac reports `16 GiB` memory; the Docker daemon reports `8` CPUs and about
+`7.65 GiB` available to the engine. Before and after the run, Docker reported
+`2` images, `0` containers, `0` volumes and approximately `5.257 GB` of build
+cache. No global prune or Docker Desktop setting change was performed.
+
+The existing qualified lifecycle image was reused. A disposable network-none
+staging container layered only the latest reviewed runtime files and produced
+qualified project image `sha256:3a3d012ea398e8efaf61b0016a969341c0ed372820842b3007a7c0249297fa77`
+(Linux ARM64, `418649963` bytes). The official base remains separate at
+`sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530`.
+The image contains Node `v24.22.3`, pnpm `12.16.1`, OpenClaw and both public
+SDK packages at `2026.11.10`; runtime creation used the exact project ID and
+`--pull never`. The old qualified image was retained as an existing layer;
+no obsolete or unowned Docker resource was deleted.
+
+The final host verification passed `70/70` deterministic tests under the
+Node `v24.22.3` ARM64 executable, `pnpm check:knowledge`, and
+`git diff --check`. One initial test run was `69/70` because a static safety
+assertion expected the runtime's explicit final exit-code assignment; the
+minimal control-flow correction was applied and the complete suite was then
+rerun successfully. The fresh same-context Docker isolation probe passed
+before Gateway startup.
+
+### X01-04 — `PASS` within the observed run
+
+The one authorized run was `x01-04-1796226802381`. The public SDK received
+authenticated protocol-v4 hello from OpenClaw `2026.11.10` with synthetic
+`operator` authority and exactly `operator.read`/`operator.write` scopes. The
+public `hostDeps.signDevicePayload` callback was observed once and correlated
+to the synthetic SDK attempt/device; nonce, payload, signature and keys were
+not recorded. No pairing request was observed and no CLI pairing result was
+used as SDK proof.
+
+Typed readiness used `19` health polls on one connection generation: `18`
+valid `not-ready` responses followed by one `ready` response. Startup elapsed
+time was `6754 ms`, authentication `774 ms`, total execution `7090 ms`, and
+cleanup `336 ms`, all within the `120000 ms` startup budget. Procfs verified
+loopback-only binding; the Gateway child exited `0`, listeners and owned
+descendants closed, physical mock-provider requests were `0`, and post-cleanup
+inventory contained zero owned containers and volumes. Resource sampling was
+`311.4 MiB / 2 GiB`, `147.99%` CPU, `43` PIDs and `0B / 0B` network I/O.
+
+The run also exposed a resource limitation that must not be silently waived:
+OpenClaw's `memory-core` and model/provider catalog workers repeatedly failed
+plugin source capture because the approved `/tmp` tmpfs had approximately
+`42–47 MiB` available while the installed runtime requires at least `512 MiB`.
+The formal X01-04 acceptance predicates passed, but this degraded runtime
+observation blocks downstream execution until the Owner reviews whether the
+temporary `/tmp` allocation may be increased. No limit was changed in this
+recovery.
+
+### X01-05/X01-06 disposition
+
+X01-05 is `NOT_RUN`: authentication-negative, pairing, invalid-signature,
+challenge-replay and revocation cases were not attempted after the resource
+limitation was observed. No challenge-replay success or revocation claim is
+made. X01-06 is also `NOT_RUN`; its conditional independent release applies
+only when X01-05 is blocked solely by an unsupported or unresolved
+authentication scenario, which was not the observed blocker. X01-07–09 and
+X01-10–17 remain `NOT_RUN`.
+
+Sanitized evidence is
+[`mac-x0104-x0105-runtime-review.json`](../../../evidence/EXP-01/review/mac-x0104-x0105-runtime-review.json).
+Ignored raw per-run evidence remains at
+`evidence/EXP-01/docker/x01-04-1796226802381/`. The Hard Budget Validation
+Gate remains `OPEN`; no automatic retry, Checkpoint C or merge was performed.

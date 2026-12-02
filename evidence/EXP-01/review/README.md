@@ -47,3 +47,10 @@ health payload, nonce, signed data, credential, private key or raw runtime
 state. The released Docker entry point remains X01-04-only; X01-05–09 are
 therefore recorded as not run rather than being implemented implicitly in this
 targeted correction.
+
+`mac-x0104-x0105-runtime-review.json` records the recovered internal Mac
+workspace, latest-harness image qualification, fresh isolation proof, one
+formal X01-04 runtime attempt and its complete cleanup. It also records the
+observed `/tmp` tmpfs insufficiency for OpenClaw plugin source capture and the
+fail-closed decision not to run X01-05 or the conditional X01-06 case. It
+contains no credentials, signing material, raw logs or runtime state.

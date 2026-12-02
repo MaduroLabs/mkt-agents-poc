@@ -277,3 +277,39 @@ Sanitized tracked evidence is
 X01-05–09 remain `NOT_RUN` because the released Docker launcher exposes only
 the explicitly bounded X01-04 operation; no additional operation harness was
 created implicitly in this targeted correction. X01-10–17 remain `NOT_RUN`.
+
+## EXP-01B Mac runtime validation — X01-04/X01-05 recovery
+
+The active workspace was `/Users/maduro/Developer/mkt-agents-poc` on
+`poc/exp-01`; it was clean before fast-forwarding to remote
+`8dcc81b603bd7de5a19fdbd347a47afcdb9a3795`. Node `v24.22.3` ARM64 was
+selected through the existing NVM installation for all verification commands;
+pnpm was `12.16.1` and the actual Node executable was
+`/Users/maduro/.nvm/versions/node/v24.22.3/bin/node`. Docker context was
+`desktop-linux`, Docker `28.2.2`, Linux ARM64 engine. Host disk availability
+was `57 GiB`; the Mac reports `16 GiB` memory and Docker reports `8` CPUs.
+
+The previous qualified lifecycle image was reused without dependency
+installation. A disposable network-none staging container layered the latest
+reviewed harness into project image
+`sha256:3a3d012ea398e8efaf61b0016a969341c0ed372820842b3007a7c0249297fa77`.
+The pinned base digest remains
+`sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530`.
+The image was verified as Linux ARM64 with Node `24.22.3`, pnpm `12.16.1`,
+and exact OpenClaw/SDK versions `2026.11.10`. Runtime uses the existing
+network-none, non-root, read-only, dropped-capability and bounded-resource
+policy with no host mounts. No dependency download or full rebuild was done.
+
+Final checks: `pnpm test` `70/70 PASS`, `pnpm check:knowledge` `PASS`, and
+`git diff --check` `PASS`. The initial `69/70` result was corrected by the
+minimal explicit final exit-code assignment required by the safety regression;
+the suite was rerun to `70/70`.
+
+The fresh isolation probe passed. The one X01-04 runtime attempt passed its
+formal acceptance and cleaned all owned resources. Its degraded worker
+diagnostic reported only `42–47 MiB` available in the approved `/tmp` tmpfs
+against an installed OpenClaw minimum of `512 MiB` for plugin source capture.
+No tmpfs or other resource limit was increased. X01-05 and X01-06 were not
+run; X01-06's conditional exception did not apply because the blocker was
+resource capacity, not an unsupported authentication scenario. See the
+sanitized record [`mac-x0104-x0105-runtime-review.json`](../../evidence/EXP-01/review/mac-x0104-x0105-runtime-review.json).

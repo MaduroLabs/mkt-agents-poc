@@ -22,7 +22,7 @@ export const DOCKER_IMAGE = Object.freeze({
   tag: 'node-24.22.3-pnpm-12.16.1',
   // Qualified project image identity from the reviewed Docker preparation.
   // This is intentionally distinct from the base image digest below.
-  projectImageId: 'sha256:0902b0f0bf5f7845c751d2ee20a544e1dc17e14b5a9448009a1bde6bad66884d',
+  projectImageId: 'sha256:3a3d012ea398e8efaf61b0016a969341c0ed372820842b3007a7c0249297fa77',
   baseReference: 'node:24.22.3-bookworm-slim',
   baseDigest: 'sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530',
 });

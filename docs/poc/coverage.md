@@ -270,3 +270,20 @@ The preserved prior raw health body was unavailable, so the historical exact
 failure field was not reconstructed. The sanitized review record is
 [`readiness-challenge-x0104-review.json`](../../evidence/EXP-01/review/readiness-challenge-x0104-review.json).
 The Hard Budget Validation Gate remains open.
+
+## EXP-01B Mac runtime validation — current recovery
+
+| Area | Status | Evidence / limitation |
+| --- | --- | --- |
+| Workspace/toolchain recovery | `PASS` | Internal `~/Developer/mkt-agents-poc`, Node `v24.22.3` ARM64, pnpm `12.16.1`, Docker `desktop-linux`/`28.2.2`; no external SSD access |
+| Latest harness image | `PASS` | Qualified project ID `sha256:3a3d012ea398e8efaf61b0016a969341c0ed372820842b3007a7c0249297fa77`; base digest kept separate; exact pinned package versions |
+| Deterministic verification | `PASS` | `70/70` tests, `check:knowledge`, and `git diff --check`; initial `69/70` corrected and rerun |
+| Fresh Docker isolation | `PASS` | Current-attempt proof passed before Gateway startup; zero owned resources after probe |
+| X01-04 | `PASS` within observed scope | Authenticated protocol-v4 hello, exact operator scopes, public challenge-signing evidence, typed same-generation readiness, loopback binding, zero mock requests and cleanup |
+| Runtime resource sufficiency | `BLOCKED` for downstream release | OpenClaw plugin/catalog workers require at least `512 MiB` `/tmp`, but reviewed tmpfs had approximately `42–47 MiB` available; no limit increase authorized |
+| X01-05 | `NOT_RUN` | Stopped after resource limitation; no negative-auth, pairing, replay or revocation attempt |
+| X01-06 | `NOT_RUN` | Conditional exception did not apply because X01-05 was not blocked by an unsupported auth scenario |
+| X01-07–09 | `NOT_RUN` | Explicitly excluded after X01-05 stop |
+| X01-10–17 | `NOT_RUN` | Outside this release |
+
+Sanitized evidence: [`mac-x0104-x0105-runtime-review.json`](../../evidence/EXP-01/review/mac-x0104-x0105-runtime-review.json). The Hard Budget Validation Gate remains open.

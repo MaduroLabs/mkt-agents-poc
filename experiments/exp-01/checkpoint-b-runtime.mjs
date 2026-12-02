@@ -1864,7 +1864,11 @@ async function main() {
       'X01-10-17': 'NOT_RUN',
     };
     result.status = finalization.status;
-    result.exitCode = finalization.exitCode;
+    // Keep the serialized evidence and process exit contract explicit at the
+    // final acceptance point. The finalization helper computes the same
+    // fail-closed status, but this assignment makes the runtime's own exit
+    // decision auditable and prevents a stale helper value from diverging.
+    result.exitCode = result.status === 'PASS' ? 0 : 78;
     await fs.writeFile(path.join(evidenceDir, 'runtime-result.json'), `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600 });
     process.stdout.write(`EXP01B_RUNTIME_EVIDENCE ${JSON.stringify(result)}\n`);
   }
