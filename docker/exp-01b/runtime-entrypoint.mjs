@@ -54,6 +54,7 @@ function parseHostPolicy() {
 }
 
 async function run() {
+  const mode = process.env.EXP01B_OPERATION_CASE ?? 'x01-04';
   const attemptId = process.env.EXP01B_ATTEMPT_ID ?? null;
   const profileDigest = process.env.EXP01B_PROFILE_DIGEST ?? null;
   const profileTemplate = process.env.EXP01B_PROFILE_TEMPLATE ?? null;
@@ -99,7 +100,7 @@ async function run() {
   }
   const evidence = {
     schemaVersion: 1,
-    mode: 'x01-04',
+    mode,
     status,
     attemptId,
     profileDigest,
@@ -131,7 +132,7 @@ async function run() {
 await run().catch((error) => {
   process.stdout.write(`EXP01B_CONTAINER_EVIDENCE ${JSON.stringify({
     schemaVersion: 1,
-    mode: 'x01-04',
+    mode: process.env.EXP01B_OPERATION_CASE ?? 'x01-04',
     status: 'BLOCKED',
     attemptId: process.env.EXP01B_ATTEMPT_ID ?? null,
     proofValid: false,

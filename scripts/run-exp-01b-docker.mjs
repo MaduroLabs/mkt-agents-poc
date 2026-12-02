@@ -37,6 +37,7 @@ function parseArgs(argv) {
     if (arg === '--verify-only') options.mode = 'verify-only';
     else if (arg === '--probe-only') options.mode = 'probe-only';
     else if (arg === '--x01-04') options.mode = 'x01-04';
+    else if (/^--x01-(05|06|07|08|09|05-09)$/u.test(arg)) options.mode = arg.slice(2);
     else if (arg === '--lifecycle-smoke') options.mode = 'lifecycle-smoke';
     else if (arg === '--lifecycle-failure') options.mode = 'lifecycle-failure';
     else if (arg === '--help') options.help = true;
@@ -413,8 +414,8 @@ async function probeOnly(runId, before, profileDigest) {
   }
 }
 
-async function x0104(runId, before, profileDigest) {
-  const attemptId = `docker-x01-04-${randomUUID()}`;
+async function x0104(runId, before, profileDigest, operationCase = 'x01-04') {
+  const attemptId = `docker-${operationCase}-${randomUUID()}`;
   const name = `mkt-agents-exp01b-runtime-${runId}`;
   let container;
   const imageIdentity = await resolveProjectImage();
@@ -431,6 +432,7 @@ async function x0104(runId, before, profileDigest) {
         EXP01B_PROFILE_TEMPLATE: DOCKER_PROFILE_TEMPLATE,
         EXP01B_ATTEMPT_ID: attemptId,
         EXP01B_EVIDENCE_RUN: `docker/${runId}`,
+        ...(operationCase !== 'x01-04' ? { EXP01B_OPERATION_CASE: operationCase } : {}),
       },
     });
     const execution = await runOwnedContainer(container);
@@ -439,15 +441,18 @@ async function x0104(runId, before, profileDigest) {
     const after = await dockerSnapshot();
     const validEvidence = execution.outputTruncated === false
       && structuredEvidence?.schemaVersion === 1
-      && structuredEvidence.mode === 'x01-04'
+      && structuredEvidence.mode === operationCase
       && structuredEvidence.attemptId === attemptId
       && structuredEvidence.proofValid === true
       && structuredEvidence.probeExecution?.exitCode === 0
-      && structuredEvidence.runtimeEvidence?.status === 'PASS'
-      && structuredEvidence.runtimeEvidence?.observations?.x0104Acceptance?.complete === true
-      && structuredEvidence.runtimeEvidence?.mock?.requestCount === 0;
+      && (operationCase === 'x01-04'
+        ? structuredEvidence.runtimeEvidence?.status === 'PASS'
+          && structuredEvidence.runtimeEvidence?.observations?.x0104Acceptance?.complete === true
+          && structuredEvidence.runtimeEvidence?.mock?.requestCount === 0
+        : structuredEvidence.runtimeEvidence?.operationEvidence?.operationCase === operationCase
+          && structuredEvidence.runtimeEvidence?.operationEvidence?.summary?.status === 'PASS');
     const result = {
-      mode: 'x01-04',
+      mode: operationCase,
       status: execution.exitCode === 0 && !execution.timedOut && validEvidence && cleanup.complete ? 'PASS' : 'BLOCKED',
       exitCode: execution.exitCode === 0 && !execution.timedOut && validEvidence && cleanup.complete ? 0 : 78,
       image,
@@ -551,7 +556,7 @@ async function main() {
   if (process.env.EXP01B_AUTHORIZED !== '1') throw new Error('refusing Docker preparation: EXP01B_AUTHORIZED=1 is required');
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
-    console.log('Usage: EXP01B_AUTHORIZED=1 node scripts/run-exp-01b-docker.mjs --verify-only|--probe-only|--lifecycle-smoke|--lifecycle-failure|--x01-04');
+    console.log('Usage: EXP01B_AUTHORIZED=1 node scripts/run-exp-01b-docker.mjs --verify-only|--probe-only|--lifecycle-smoke|--lifecycle-failure|--x01-04|--x01-05|--x01-06|--x01-07|--x01-08|--x01-09|--x01-05-09');
     return;
   }
   if (!options.mode) throw new Error('refusing Docker preparation: choose one explicit mode');
@@ -565,7 +570,7 @@ async function main() {
     else if (options.mode === 'probe-only') result = await probeOnly(runId, before, profileDigest);
     else if (options.mode === 'lifecycle-smoke') result = await lifecycleSmoke(runId, before, profileDigest);
     else if (options.mode === 'lifecycle-failure') result = await lifecycleFailure(runId, before);
-    else result = await x0104(runId, before, profileDigest);
+    else result = await x0104(runId, before, profileDigest, options.mode);
     console.log(JSON.stringify({ status: result.status ?? result.tests ?? (result.proofValid ? 'PASS' : 'BLOCKED'), exitCode: result.exitCode ?? null, mode: options.mode, image, runId, evidencePath: result.evidencePath ?? null }, null, 2));
     process.exitCode = result.exitCode ?? (result.status === 'PASS' || result.tests === 'PASS' ? 0 : 78);
   } finally {

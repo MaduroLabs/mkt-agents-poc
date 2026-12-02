@@ -38,7 +38,7 @@ const safeEnv = {
 test('default pnpm test enumerates only deterministic unit tests', () => {
   assert.equal(
     packageJson.scripts.test,
-    'node --test test/knowledge-baseline.test.mjs test/exp-01-public-imports.test.mjs test/exp-01-harness-safety.test.mjs test/exp-01-docker-boundary.test.mjs',
+    'node --test test/knowledge-baseline.test.mjs test/exp-01-public-imports.test.mjs test/exp-01-harness-safety.test.mjs test/exp-01-docker-boundary.test.mjs test/exp-01-checkpoint-b-operations.test.mjs',
   );
   assert.doesNotMatch(packageJson.scripts.test, /checkpoint-b-runtime|openclaw\.mjs|gateway\b/iu);
 });
