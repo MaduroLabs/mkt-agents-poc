@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -18,6 +19,11 @@ import {
   MANDATORY_DOCKER_PROBES,
 } from '../experiments/exp-01/isolation-contracts.mjs';
 import { createBoundedCapture } from '../docker/exp-01b/bounded-output.mjs';
+import {
+  createStructuredEvidenceTransport,
+  parseStructuredEvidenceTransport,
+  STRUCTURED_TRANSPORT_MAX_BYTES,
+} from '../docker/exp-01b/evidence-transport.mjs';
 import { probeOnlyResultExitCode, validateCheckpointBContainerEvidence } from '../scripts/run-exp-01b-docker.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -169,6 +175,62 @@ test('runtime output capture stays bounded while retaining truncation evidence',
   assert.ok(Buffer.byteLength(snapshot.value, 'utf8') <= 8);
 });
 
+test('structured evidence survives oversized diagnostics and child output drain', async () => {
+  const evidence = JSON.stringify({
+    schemaVersion: 1,
+    mode: 'x01-05',
+    attemptId: 'attempt-transport-1',
+    exitCode: 78,
+    status: 'BLOCKED',
+  });
+  const transport = createStructuredEvidenceTransport(evidence, {
+    expectedAttemptId: 'attempt-transport-1',
+    expectedOperationCase: 'x01-05',
+    expectedExitCode: 78,
+  });
+  const diagnostics = createBoundedCapture(32);
+  diagnostics.append('diagnostic '.repeat(200));
+  assert.equal(diagnostics.snapshot().truncated, true);
+
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `process.stdout.write(${JSON.stringify(`${transport.records.join('\n')}\n`)})`], {
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  let output = '';
+  child.stdout.on('data', (chunk) => { output += chunk.toString(); });
+  const [exitCode] = await new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', (code, signal) => resolve([code, signal]));
+  });
+  assert.equal(exitCode, 0);
+  const parsed = parseStructuredEvidenceTransport(output, {
+    expectedAttemptId: 'attempt-transport-1',
+    expectedOperationCase: 'x01-05',
+    expectedExitCode: 78,
+  });
+  assert.equal(parsed.valid, true);
+  assert.equal(parsed.value.status, 'BLOCKED');
+  assert.ok(parsed.transportBytes <= STRUCTURED_TRANSPORT_MAX_BYTES);
+});
+
+test('structured evidence transport rejects partial, malformed and wrong-attempt records', () => {
+  const transport = createStructuredEvidenceTransport(JSON.stringify({
+    schemaVersion: 1,
+    mode: 'x01-05',
+    attemptId: 'attempt-transport-2',
+    exitCode: 78,
+    status: 'BLOCKED',
+  }), {
+    expectedAttemptId: 'attempt-transport-2',
+    expectedOperationCase: 'x01-05',
+    expectedExitCode: 78,
+  });
+  const expected = { expectedAttemptId: 'attempt-transport-2', expectedOperationCase: 'x01-05', expectedExitCode: 78 };
+  assert.equal(parseStructuredEvidenceTransport(transport.records.slice(0, -1), expected).valid, false);
+  assert.equal(parseStructuredEvidenceTransport(transport.records.map((line, index) => index === 1 ? `${line}x` : line), expected).valid, false);
+  assert.equal(parseStructuredEvidenceTransport(transport.records, { ...expected, expectedAttemptId: 'stale-attempt' }).valid, false);
+  assert.equal(parseStructuredEvidenceTransport(`${transport.records.join('\n')}\n${'x'.repeat(STRUCTURED_TRANSPORT_MAX_BYTES)}`, expected).valid, false);
+});
+
 test('container evidence rejects exit/status mismatches and incomplete operation acceptance', () => {
   const base = {
     schemaVersion: 1,
@@ -193,4 +255,10 @@ test('container evidence rejects exit/status mismatches and incomplete operation
   assert.equal(validateCheckpointBContainerEvidence({
     operationCase: 'x01-07', expectedAttemptId: 'attempt-1', executionExitCode: 0, structuredEvidence: { ...base, runtimeEvidence: { ...base.runtimeEvidence, operationEvidence: { operationCase: 'x01-07', summary: { complete: false } } } }, cleanupComplete: true, outputTruncated: false,
   }).validEvidence, false);
+  assert.equal(validateCheckpointBContainerEvidence({
+    operationCase: 'x01-07', expectedAttemptId: 'attempt-1', executionExitCode: 0, structuredEvidence: base, cleanupComplete: false, outputTruncated: false, structuredEvidenceTransportValid: true,
+  }).validEvidence, false);
+  assert.equal(validateCheckpointBContainerEvidence({
+    operationCase: 'x01-07', expectedAttemptId: 'attempt-1', executionExitCode: 0, structuredEvidence: base, cleanupComplete: true, outputTruncated: true, structuredEvidenceTransportValid: true,
+  }).validEvidence, true);
 });

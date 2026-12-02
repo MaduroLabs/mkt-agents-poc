@@ -742,3 +742,46 @@ Sanitized evidence is
 Ignored per-run Docker records remain local at the run-specific paths. The
 Hard Budget Validation Gate remains `OPEN`; no checkpoint advancement or
 merge occurred.
+
+## EXP-01B structured evidence transport correction — RV-EXP01-39
+
+The retained sanitized record for `x01-05-1796232006505` was reviewed before
+retry. It records host/runtime exit `78`, a passing fresh isolation proof and
+complete cleanup, but no recoverable `runtime-result.json`; the ignored
+per-run file is not present in the active workspace. Authentication scenario
+outcomes were therefore not reconstructed, and the missing evidence is not
+classified as an authentication failure.
+
+The correction separates bounded diagnostic logs from structured evidence.
+The runtime writes the complete `runtime-result.json` first. The container
+entrypoint reads that file after the child `close` event, emits bounded
+base64-framed records with attempt/operation/exit identity, byte count and
+SHA-256, and drains stdout with backpressure. The host validates the complete
+frame independently; diagnostic truncation cannot invalidate a complete
+structured record, while missing, oversized, malformed, truncated or
+mismatched structured evidence fails closed. The reviewed limits are 512 KiB
+for the JSON payload, 768 KiB for transport and 12 KiB per chunk.
+
+The replacement ARM64 image was qualified at
+`sha256:a10aa6c2f41e78dcbb7499d5bd56a2483cf11c580f5727b7f54d59bce2f56ff1`,
+with the base digest retained separately. Image verification
+`verify-only-1796234480857` passed, and fresh isolation probe
+`probe-only-1796234485431` passed with complete cleanup. The host/in-image
+profile hash remained
+`ba630d3d6581a109c42ad7a1a7596c929a8ad963a008fc3dfb0fd756cd2d7cda`.
+Deterministic tests passed `73/73`, `check:knowledge` passed and
+`git diff --check` passed.
+
+The single authorized X01-05 attempt was
+`x01-05-1796234357973`. It failed closed with host/container exit `78` because
+the first transport implementation used inconsistent evidence paths: the
+entrypoint looked in `docker/<run>`, while its child was given a duplicated
+`docker/docker/<run>` path. Diagnostic and structured capture limits were not
+exceeded, but the structured transport was empty. Cleanup completed with zero
+owned containers and volumes. The path was corrected and requalified without
+another Gateway execution; no authentication classification or provider
+request count is claimed for that attempt. X01-06–17 remain `NOT_RUN`.
+
+Sanitized details are in
+[`structured-evidence-x0105-transport-review.json`](../../../evidence/EXP-01/review/structured-evidence-x0105-transport-review.json).
+The Hard Budget Validation Gate remains open.

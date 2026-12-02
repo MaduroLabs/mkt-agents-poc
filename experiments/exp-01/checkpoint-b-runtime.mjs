@@ -1472,8 +1472,13 @@ async function main() {
   await writeConfig(gatewayPort, mockPort);
   const gateway = spawnGateway(gatewayPort, mockPort);
   const startedAt = Date.now();
+  const evidenceMode = operationCase ?? 'x01-04';
+  const attemptId = process.env.EXP01B_ATTEMPT_ID ?? null;
   const result = {
+    schemaVersion: 1,
     status: 'FAIL',
+    mode: evidenceMode,
+    attemptId,
     mechanism: runtimeMode === 'docker-linux' ? 'docker-network-none' : '/usr/bin/sandbox-exec',
     profile: sandboxProfile,
     node: { executable: nodePath, version: process.version, platform: process.platform, architecture: process.arch },
@@ -1870,7 +1875,13 @@ async function main() {
     // decision auditable and prevents a stale helper value from diverging.
     result.exitCode = result.status === 'PASS' ? 0 : 78;
     await fs.writeFile(path.join(evidenceDir, 'runtime-result.json'), `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600 });
-    process.stdout.write(`EXP01B_RUNTIME_EVIDENCE ${JSON.stringify(result)}\n`);
+    process.stdout.write(`EXP01B_RUNTIME_RESULT_WRITTEN ${JSON.stringify({
+      schemaVersion: 1,
+      mode: evidenceMode,
+      attemptId,
+      exitCode: result.exitCode,
+      status: result.status,
+    })}\n`);
   }
   if (result.status !== 'PASS') {
     throw new Error(`Checkpoint B runtime harness failed; see ${path.join(evidenceDir, 'runtime-result.json')}`);

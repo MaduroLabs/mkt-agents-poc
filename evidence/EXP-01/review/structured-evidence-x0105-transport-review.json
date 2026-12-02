@@ -1,0 +1,107 @@
+{
+  "recordType": "EXP-01B-structured-evidence-transport-review",
+  "reviewFinding": "RV-EXP01-39",
+  "baseline": "8c02050f671484447bdbf7e39d1511c7e404c283",
+  "workspace": "repository root on the internal Mac workspace",
+  "diagnosis": {
+    "historicalRunId": "x01-05-1796232006505",
+    "historicalSanitizedRecord": "qualified-image-x0104-x0105-runtime-review.json",
+    "rawRuntimeResultAvailable": false,
+    "historicalObservation": "The retained sanitized record reports host/runtime exit 78, fresh proof success, complete cleanup and incomplete/truncated runtime evidence. The raw per-run runtime-result.json is not present in the active workspace, so authentication outcomes were not reconstructed.",
+    "independentCleanupFailure": false,
+    "historicalTransportConclusion": "The missing structured result is a transport-retention loss; the sanitized record does not establish an authentication-case failure."
+  },
+  "correction": {
+    "structuredSource": "runtime-result.json written by the runtime before final exit",
+    "diagnosticTransport": "bounded separately at 49152 bytes and retained with an explicit truncation flag",
+    "structuredEvidenceLimitBytes": 524288,
+    "structuredTransportLimitBytes": 786432,
+    "chunkBytes": 12288,
+    "integrity": "SHA-256, byte count, ordered chunk count, schema, attempt, operation and exit-status validation",
+    "drainBoundary": "child close event and stdout backpressure drain",
+    "failClosedCases": ["missing", "oversized", "malformed", "truncated", "wrong attempt", "wrong operation", "wrong exit status", "cleanup/inventory failure"]
+  },
+  "imageQualification": {
+    "context": "desktop-linux",
+    "server": "28.2.2",
+    "projectImageId": "sha256:a10aa6c2f41e78dcbb7499d5bd56a2483cf11c580f5727b7f54d59bce2f56ff1",
+    "baseImageDigest": "sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530",
+    "platform": "linux/arm64",
+    "node": "v24.22.3",
+    "pnpm": "12.16.1",
+    "packages": {
+      "openclaw": "2026.11.10",
+      "@openclaw/gateway-client": "2026.11.10",
+      "@openclaw/gateway-protocol": "2026.11.10"
+    },
+    "runtimeBoundarySha256": {
+      "host": "ba630d3d6581a109c42ad7a1a7596c929a8ad963a008fc3dfb0fd756cd2d7cda",
+      "inImage": "ba630d3d6581a109c42ad7a1a7596c929a8ad963a008fc3dfb0fd756cd2d7cda"
+    },
+    "tmpfs": "/tmp 768m; /run 16m; state/evidence 256m; rw,noexec,nosuid,nodev; uid/gid 10001; mode 700",
+    "limits": "memory 2g; memory+swap 3g; cpus 2; pids 256; network none; read-only root; no host mounts; capabilities ALL dropped; no-new-privileges; json-file 5m x 2; restart no",
+    "dependencyRebuild": false
+  },
+  "verification": {
+    "hostTests": "73/73 PASS",
+    "knowledge": "PASS",
+    "diffCheck": "PASS",
+    "imageVerifyOnly": {
+      "runId": "verify-only-1796234480857",
+      "status": "PASS",
+      "exitCode": 0,
+      "gatewayExecuted": false,
+      "cleanup": "complete"
+    },
+    "freshIsolationProbe": {
+      "runId": "probe-only-1796234485431",
+      "status": "PASS",
+      "exitCode": 0,
+      "proofAndCleanup": "complete",
+      "ownedContainersAfterCleanup": 0,
+      "ownedVolumesAfterCleanup": 0
+    },
+    "focusedTransportRegressions": [
+      "oversized diagnostics with complete structured evidence",
+      "child close after output drain",
+      "partial/malformed transport",
+      "wrong attempt identity",
+      "oversized transport",
+      "cleanup failure",
+      "all passed in the 73-test suite"
+    ]
+  },
+  "boundedRetry": {
+    "runId": "x01-05-1796234357973",
+    "status": "BLOCKED",
+    "hostExitCode": 78,
+    "containerExitCode": 78,
+    "freshProof": true,
+    "diagnosticOutputTruncated": false,
+    "structuredTransportTruncated": false,
+    "structuredTransportBytes": 0,
+    "runtimeResultGenerated": false,
+    "runtimeEvidenceError": "The first transport implementation used different repository-relative evidence paths for the entrypoint reader and child writer; the child path had a duplicated docker segment.",
+    "cleanup": "complete; owned containers and volumes were empty after cleanup",
+    "gatewayExecution": "The owned runtime was entered, but no valid X01-05 operation evidence was exported. Authentication classifications and provider request count are unknown for this attempt.",
+    "followUp": "The path binding was corrected and the image was requalified without another Gateway execution. The authorization was not used for an automatic second X01-05 run."
+  },
+  "resourceObservation": {
+    "retrySample": "227.6MiB / 2GiB, 148.98% CPU, 42 PIDs, 0B/0B network I/O",
+    "dockerAfter": "0 owned containers, 0 owned volumes, current project image plus two retained historical qualified image tags",
+    "dockerDiskSummary": "8.242GB total Docker images/containers/volumes view; 5.257GB build cache; no global prune",
+    "foreignResourcesUntouched": true
+  },
+  "disposition": {
+    "X01-04": "PASS within previously accepted observed scope",
+    "X01-05": "BLOCKED; complete operation evidence not obtained",
+    "X01-06": "NOT_RUN",
+    "X01-07": "NOT_RUN",
+    "X01-08": "NOT_RUN",
+    "X01-09": "NOT_RUN",
+    "X01-10-17": "NOT_RUN",
+    "externalProviderCalls": 0,
+    "aiSpending": 0,
+    "hardBudgetValidationGate": "OPEN"
+  }
+}

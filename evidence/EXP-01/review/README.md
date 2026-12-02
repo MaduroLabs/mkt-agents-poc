@@ -67,3 +67,11 @@ exact replacement image/profile qualification, the fresh probe with verified
 cleanup/inventory, the single qualified-image X01-04 PASS, and the bounded
 X01-05 BLOCKED result. It contains only sanitized observations, hashes,
 resource samples and dispositions; raw per-run state remains ignored.
+
+`structured-evidence-x0105-transport-review.json` records RV-EXP01-39. It
+preserves the historical incomplete-evidence observation, the bounded
+structured transport design and regression results, the final image/profile
+qualification, and the one X01-05 attempt that failed closed on an evidence
+path-binding defect. It contains no credentials, raw runtime state or
+unreviewed logs; the corrected path was requalified without another Gateway
+execution.

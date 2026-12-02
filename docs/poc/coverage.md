@@ -321,3 +321,17 @@ Sanitized evidence: [`tmpfs768-x0104-runtime-review.json`](../../evidence/EXP-01
 | X01-10–17 | `NOT_RUN` | Outside this bounded release |
 
 Sanitized evidence: [`qualified-image-x0104-x0105-runtime-review.json`](../../evidence/EXP-01/review/qualified-image-x0104-x0105-runtime-review.json). The Hard Budget Validation Gate remains open.
+
+## EXP-01B structured evidence transport correction — RV-EXP01-39
+
+| Area | Status | Evidence / limitation |
+| --- | --- | --- |
+| Historical X01-05 diagnosis | `BLOCKED` | Sanitized record shows incomplete runtime evidence; raw `runtime-result.json` is unavailable, so authentication outcomes are unknown. |
+| Structured evidence transport | `PASS` within deterministic scope | File-first, framed, ordered, hashed transport with schema/attempt/operation/exit validation and child-close drain. |
+| Diagnostic separation | `PASS` | Diagnostic capture is independently bounded and explicitly marked; diagnostic truncation alone cannot invalidate complete structured evidence. |
+| Regression suite | `PASS` | `73/73` deterministic tests, knowledge check and diff check passed. |
+| Image and isolation requalification | `PASS` | Exact image `sha256:a10aa6c2f41e78dcbb7499d5bd56a2483cf11c580f5727b7f54d59bce2f56ff1`; verify-only and fresh probe passed with cleanup. |
+| Authorized X01-05 retry | `BLOCKED` | `x01-05-1796234357973` failed closed because the first transport path binding duplicated `docker/`; cleanup passed, but no operation evidence was exported. |
+| X01-06–17 | `NOT_RUN` | No automatic retry or progression after the bounded failure. |
+
+Sanitized evidence: [`structured-evidence-x0105-transport-review.json`](../../evidence/EXP-01/review/structured-evidence-x0105-transport-review.json). The Hard Budget Validation Gate remains open.

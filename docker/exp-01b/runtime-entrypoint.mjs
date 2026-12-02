@@ -1,8 +1,10 @@
 import { promises as fs } from 'node:fs';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBoundedCapture } from './bounded-output.mjs';
+import { createStructuredEvidenceTransport } from './evidence-transport.mjs';
 import { isCompleteDockerIsolationProof } from '../../experiments/exp-01/isolation-contracts.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -45,8 +47,16 @@ async function runChild(command, args, env = {}) {
       };
     };
     child.once('error', (error) => resolve(result(null, null, error)));
-    child.once('exit', (code, signal) => resolve(result(code, signal)));
+    // Wait for both output streams to close before reading the structured
+    // result written by the child.
+    child.once('close', (code, signal) => resolve(result(code, signal)));
   });
+}
+
+async function writeTransportRecords(records) {
+  for (const record of records) {
+    if (!process.stdout.write(`${record}\n`)) await once(process.stdout, 'drain');
+  }
 }
 
 function parseHostPolicy() {
@@ -72,7 +82,8 @@ async function run() {
     profileTemplate,
   }));
   let runtimeExecution = null;
-  let runtimeEvidence = null;
+  let runtimeEvidenceTransport = null;
+  let runtimeEvidenceError = null;
   let status = 'BLOCKED';
   let error = null;
   if (proofValid) {
@@ -86,18 +97,34 @@ async function run() {
       EXP01B_PROFILE_DIGEST: profileDigest ?? '',
       EXP01B_PROFILE_TEMPLATE: profileTemplate ?? '',
       EXP01B_ATTEMPT_ID: attemptId ?? '',
-      EXP01B_EVIDENCE_RUN: `docker/${process.env.EXP01B_EVIDENCE_RUN ?? 'x01-04'}`,
+      // The host launcher supplies the repository-relative evidence run. Keep
+      // that value identical for the child so the result file and transport
+      // reader are bound to one attempt without an implicit path rewrite.
+      EXP01B_EVIDENCE_RUN: process.env.EXP01B_EVIDENCE_RUN ?? 'docker/x01-04',
     });
-    runtimeEvidence = parseLastJsonLine(
-      runtimeExecution.stdout.split('\n')
-        .filter((line) => line.startsWith('EXP01B_RUNTIME_EVIDENCE '))
-        .map((line) => line.slice('EXP01B_RUNTIME_EVIDENCE '.length))
-        .join('\n'),
+    const evidencePath = path.join(
+      repoRoot,
+      'evidence',
+      'EXP-01',
+      process.env.EXP01B_EVIDENCE_RUN ?? 'docker/x01-04',
+      'runtime-result.json',
     );
-    const runtimeStatus = runtimeEvidence?.status;
-    const runtimeExitMatches = runtimeEvidence?.exitCode === runtimeExecution.exitCode
-      && (runtimeStatus === 'PASS' ? runtimeExecution.exitCode === 0 : runtimeExecution.exitCode === 78);
-    status = runtimeExitMatches ? runtimeStatus : 'BLOCKED';
+    try {
+      const rawEvidence = await fs.readFile(evidencePath);
+      runtimeEvidenceTransport = createStructuredEvidenceTransport(rawEvidence, {
+        expectedAttemptId: attemptId,
+        expectedOperationCase: mode,
+        expectedExitCode: runtimeExecution.exitCode,
+      });
+      await writeTransportRecords(runtimeEvidenceTransport.records);
+    } catch (error) {
+      runtimeEvidenceError = resultError(error);
+    }
+    status = runtimeEvidenceTransport !== null
+      && runtimeExecution.exitCode === runtimeEvidenceTransport.metadata.exitCode
+      && (runtimeExecution.exitCode === 0 || runtimeExecution.exitCode === 78)
+      ? (runtimeExecution.exitCode === 0 ? 'PASS' : 'BLOCKED')
+      : 'BLOCKED';
   } else {
     error = 'fresh in-container Docker isolation proof was incomplete or mismatched';
   }
@@ -125,7 +152,10 @@ async function run() {
       outputBytes: runtimeExecution.outputBytes,
       outputTruncated: runtimeExecution.outputTruncated,
     } : null,
-    runtimeEvidence,
+    runtimeEvidence: null,
+    runtimeEvidenceTransport: runtimeEvidenceTransport?.metadata ?? null,
+    runtimeResultGenerated: runtimeEvidenceTransport !== null,
+    runtimeEvidenceError,
     error,
   };
   process.stdout.write(`EXP01B_CONTAINER_EVIDENCE ${JSON.stringify(evidence)}\n`);

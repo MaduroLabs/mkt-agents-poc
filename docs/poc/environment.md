@@ -371,3 +371,33 @@ was truncated and valid operation evidence was absent. X01-06 was not run
 because this was not proven to be solely an unsupported authentication case.
 No external provider request or AI spending occurred. See
 [`qualified-image-x0104-x0105-runtime-review.json`](../../evidence/EXP-01/review/qualified-image-x0104-x0105-runtime-review.json).
+
+## EXP-01B structured evidence transport correction — RV-EXP01-39
+
+The prior X01-05 sanitized record was reviewed without executing Gateway.
+Its raw runtime result is not available in this workspace, so the reported
+authentication scenarios remain unknown. The correction now transports the
+runtime's independently written `runtime-result.json` as bounded, ordered,
+SHA-256-checked frames after the child `close` event. Diagnostic logs retain a
+separate 48 KiB bounded capture and explicit truncation state. Structured
+evidence is limited to 512 KiB with a 768 KiB transport limit and 12 KiB
+chunks; incomplete or mismatched transport fails closed.
+
+The corrected image is
+`sha256:a10aa6c2f41e78dcbb7499d5bd56a2483cf11c580f5727b7f54d59bce2f56ff1`
+on `desktop-linux` / Docker `28.2.2`, Linux ARM64. Node `v24.22.3`, pnpm
+`12.16.1` and all three OpenClaw packages remain `2026.11.10`. The official
+base digest is
+`sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530`.
+The approved 2 GiB/3 GiB/2 CPU/256 PID/network-none/read-only/non-root policy
+and 768 MiB `/tmp` policy are unchanged. Image verification and a fresh
+isolation probe passed; no second Gateway attempt was made after the path
+correction.
+
+The single X01-05 retry failed closed at
+`x01-05-1796234357973` because the initial corrected entrypoint and child
+used different evidence paths. Its container cleanup and inventory passed,
+but no structured runtime result was exported, so no authentication or
+provider-request outcome is asserted. See the sanitized
+[`structured-evidence-x0105-transport-review.json`](../../evidence/EXP-01/review/structured-evidence-x0105-transport-review.json).
+X01-06–17 remain `NOT_RUN`.

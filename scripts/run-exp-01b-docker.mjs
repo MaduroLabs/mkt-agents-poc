@@ -17,6 +17,14 @@ import {
 } from '../docker/exp-01b/docker-policy.mjs';
 import { isCompleteDockerIsolationProof } from '../experiments/exp-01/isolation-contracts.mjs';
 import { validateStandaloneOperationSelector } from '../experiments/exp-01/checkpoint-b-operations.mjs';
+import { createBoundedCapture } from '../docker/exp-01b/bounded-output.mjs';
+import {
+  parseStructuredEvidenceTransport,
+  STRUCTURED_EVIDENCE_BEGIN,
+  STRUCTURED_EVIDENCE_CHUNK,
+  STRUCTURED_EVIDENCE_END,
+  STRUCTURED_TRANSPORT_MAX_BYTES,
+} from '../docker/exp-01b/evidence-transport.mjs';
 
 const execFileAsync = promisify(execFile);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -223,22 +231,47 @@ function startBoundedLogCollector(containerId) {
     cwd: repoRoot,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  let totalBytes = 0;
-  let truncated = false;
-  let stdout = '';
-  let stderr = '';
-  const append = (target, chunk) => {
-    const text = chunk.toString();
-    totalBytes += Buffer.byteLength(text, 'utf8');
-    if (target === 'stdout') stdout = `${stdout}${text}`.slice(-outputLimit);
-    else stderr = `${stderr}${text}`.slice(-outputLimit);
-    if (Buffer.byteLength(stdout, 'utf8') >= outputLimit || Buffer.byteLength(stderr, 'utf8') >= outputLimit) truncated = true;
+  const diagnosticStdout = createBoundedCapture(outputLimit);
+  const diagnosticStderr = createBoundedCapture(outputLimit);
+  const structured = createBoundedCapture(STRUCTURED_TRANSPORT_MAX_BYTES);
+  let stdoutRemainder = '';
+  const appendStdoutLines = (chunk, flush = false) => {
+    stdoutRemainder += chunk.toString();
+    const lines = stdoutRemainder.split('\n');
+    stdoutRemainder = flush ? '' : (lines.pop() ?? '');
+    for (const line of lines) {
+      const record = `${line}\n`;
+      if (line.startsWith(STRUCTURED_EVIDENCE_BEGIN)
+        || line.startsWith(STRUCTURED_EVIDENCE_CHUNK)
+        || line.startsWith(STRUCTURED_EVIDENCE_END)) structured.append(record);
+      else diagnosticStdout.append(record);
+    }
   };
-  child.stdout.on('data', (chunk) => append('stdout', chunk));
-  child.stderr.on('data', (chunk) => append('stderr', chunk));
+  child.stdout.on('data', (chunk) => appendStdoutLines(chunk));
+  child.stderr.on('data', (chunk) => diagnosticStderr.append(chunk));
   const result = new Promise((resolve) => {
-    child.once('error', (error) => resolve({ logs: stdout, stderr, totalBytes, truncated: true, error: sanitizeDockerOutput(error?.message ?? error) }));
-    child.once('close', (code, signal) => resolve({ logs: stdout, stderr, totalBytes, truncated, code, signal }));
+    const snapshot = (code, signal, error = null) => {
+      appendStdoutLines('', true);
+      const stdout = diagnosticStdout.snapshot();
+      const stderr = diagnosticStderr.snapshot();
+      const structuredEvidenceTransport = structured.snapshot();
+      return {
+        logs: stdout.value,
+        stderr: stderr.value,
+        totalBytes: stdout.totalBytes + stderr.totalBytes + structuredEvidenceTransport.totalBytes,
+        truncated: stdout.truncated || stderr.truncated || structuredEvidenceTransport.truncated,
+        diagnosticOutputBytes: stdout.totalBytes + stderr.totalBytes,
+        diagnosticOutputTruncated: stdout.truncated || stderr.truncated,
+        structuredEvidenceTransport: structuredEvidenceTransport.value,
+        structuredEvidenceTransportBytes: structuredEvidenceTransport.totalBytes,
+        structuredEvidenceTransportTruncated: structuredEvidenceTransport.truncated,
+        code,
+        signal,
+        ...(error ? { error: sanitizeDockerOutput(error?.message ?? error) } : {}),
+      };
+    };
+    child.once('error', (error) => resolve(snapshot(null, null, error)));
+    child.once('close', (code, signal) => resolve(snapshot(code, signal)));
   });
   return { child, result };
 }
@@ -282,6 +315,11 @@ async function runOwnedContainer(container, timeoutMs = 180_000) {
     logStderr: sanitizeDockerOutput(collectedLogs.stderr).slice(-outputLimit),
     outputBytes: collectedLogs.totalBytes,
     outputTruncated: collectedLogs.truncated === true,
+    diagnosticOutputBytes: collectedLogs.diagnosticOutputBytes,
+    diagnosticOutputTruncated: collectedLogs.diagnosticOutputTruncated,
+    structuredEvidenceTransport: collectedLogs.structuredEvidenceTransport,
+    structuredEvidenceTransportBytes: collectedLogs.structuredEvidenceTransportBytes,
+    structuredEvidenceTransportTruncated: collectedLogs.structuredEvidenceTransportTruncated,
   };
 }
 
@@ -422,7 +460,7 @@ export function probeOnlyResultExitCode(proofValid, cleanupComplete) {
   return proofValid === true && cleanupComplete === true ? 0 : 78;
 }
 
-export function validateCheckpointBContainerEvidence({ operationCase, expectedAttemptId = null, executionExitCode, structuredEvidence, cleanupComplete, outputTruncated }) {
+export function validateCheckpointBContainerEvidence({ operationCase, expectedAttemptId = null, executionExitCode, structuredEvidence, cleanupComplete, outputTruncated, structuredEvidenceTransportValid = null }) {
   const runtimeEvidence = structuredEvidence?.runtimeEvidence;
   const runtimeStatus = runtimeEvidence?.status;
   const expectedRuntimeExit = runtimeStatus === 'PASS' ? 0 : 78;
@@ -436,7 +474,10 @@ export function validateCheckpointBContainerEvidence({ operationCase, expectedAt
       && runtimeEvidence?.operationEvidence?.summary?.complete === true
       && runtimeEvidence?.observations?.runtimeSafety?.status === 'PASS'
       && runtimeEvidence?.observations?.finalCleanup?.complete === true;
-  const validEvidence = outputTruncated === false
+  const evidenceTransportComplete = structuredEvidenceTransportValid === null
+    ? outputTruncated === false
+    : structuredEvidenceTransportValid === true;
+  const validEvidence = evidenceTransportComplete
     && cleanupComplete === true
     && structuredEvidence?.schemaVersion === 1
     && structuredEvidence?.mode === operationCase
@@ -472,7 +513,15 @@ async function x0104(runId, before, profileDigest, operationCase = 'x01-04') {
       },
     });
     const execution = await runOwnedContainer(container);
-    const structuredEvidence = parseStructuredEvidence(execution.logs);
+    const containerEvidence = parseStructuredEvidence(execution.logs);
+    const structuredTransport = parseStructuredEvidenceTransport(execution.structuredEvidenceTransport, {
+      expectedAttemptId: attemptId,
+      expectedOperationCase: operationCase,
+      expectedExitCode: containerEvidence?.runtimeExecution?.exitCode ?? null,
+    });
+    const structuredEvidence = containerEvidence && structuredTransport.valid
+      ? { ...containerEvidence, runtimeEvidence: structuredTransport.value, runtimeEvidenceTransport: structuredTransport.metadata }
+      : containerEvidence;
     const cleanup = await cleanupAndInventory(container);
     const after = await dockerSnapshot();
     const evidenceValidation = validateCheckpointBContainerEvidence({
@@ -482,6 +531,7 @@ async function x0104(runId, before, profileDigest, operationCase = 'x01-04') {
       structuredEvidence,
       cleanupComplete: cleanup.complete,
       outputTruncated: execution.outputTruncated,
+      structuredEvidenceTransportValid: structuredTransport.valid,
     });
     const runtimeEvidence = structuredEvidence?.runtimeEvidence;
     const runtimeStatus = runtimeEvidence?.status;
@@ -497,7 +547,24 @@ async function x0104(runId, before, profileDigest, operationCase = 'x01-04') {
       image,
       imageIdentity,
       runtimeUser: DOCKER_RUNTIME_USER,
-      execution: { exitCode: execution.exitCode, timedOut: execution.timedOut, outputTruncated: execution.outputTruncated, outputBytes: execution.outputBytes, stats: execution.stats, logsCapturedBytes: Buffer.byteLength(execution.logs, 'utf8') },
+      execution: {
+        exitCode: execution.exitCode,
+        timedOut: execution.timedOut,
+        outputTruncated: execution.outputTruncated,
+        diagnosticOutputTruncated: execution.diagnosticOutputTruncated,
+        structuredEvidenceTransportTruncated: execution.structuredEvidenceTransportTruncated,
+        outputBytes: execution.outputBytes,
+        structuredEvidenceTransportBytes: execution.structuredEvidenceTransportBytes,
+        stats: execution.stats,
+        logsCapturedBytes: Buffer.byteLength(execution.logs, 'utf8'),
+      },
+      structuredEvidenceTransport: {
+        valid: structuredTransport.valid,
+        reason: structuredTransport.valid ? null : structuredTransport.reason,
+        metadata: structuredTransport.valid ? structuredTransport.metadata : null,
+        bytes: structuredTransport.valid ? structuredTransport.bytes : null,
+        sha256: structuredTransport.valid ? structuredTransport.sha256 : null,
+      },
       structuredEvidence,
       validEvidence,
       runtimeExitMatches,
