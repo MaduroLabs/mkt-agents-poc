@@ -394,12 +394,13 @@ async function probeOnly(runId, before, profileDigest) {
       profileDigest,
       profileTemplate: DOCKER_PROFILE_TEMPLATE,
     }) && execution.exitCode === 0 && execution.outputTruncated === false;
-    const cleanup = await ensureOwnedContainerRemoved(container.id);
+    const cleanup = await cleanupAndInventory(container);
+    const probeAccepted = proofValid && cleanup.complete === true;
     const after = await dockerSnapshot();
     const evidence = {
       mode: 'probe-only',
-      status: proofValid ? 'PASS' : 'BLOCKED',
-      exitCode: probeOnlyResultExitCode(proofValid),
+      status: probeAccepted ? 'PASS' : 'BLOCKED',
+      exitCode: probeOnlyResultExitCode(proofValid, cleanup.complete),
       image,
       baseDigest: DOCKER_IMAGE.baseDigest,
       proof: rawProof,
@@ -410,15 +411,15 @@ async function probeOnly(runId, before, profileDigest) {
       cleanup,
     };
     await writeEvidence(runId, evidence);
-    if (!proofValid) throw new Error('Docker isolation proof is incomplete or policy-boundary validation failed');
+    if (!probeAccepted) throw new Error('Docker isolation proof or owned-resource cleanup/inventory was incomplete');
     return evidence;
   } finally {
     if (container) await ensureOwnedContainerRemoved(container.id);
   }
 }
 
-export function probeOnlyResultExitCode(proofValid) {
-  return proofValid === true ? 0 : 78;
+export function probeOnlyResultExitCode(proofValid, cleanupComplete) {
+  return proofValid === true && cleanupComplete === true ? 0 : 78;
 }
 
 export function validateCheckpointBContainerEvidence({ operationCase, expectedAttemptId = null, executionExitCode, structuredEvidence, cleanupComplete, outputTruncated }) {

@@ -61,3 +61,9 @@ probe launcher exit-status correction, image requalification and the single
 X01-04 attempt that stopped before Gateway startup on stale image/profile
 binding. It records X01-05 and X01-06 as not run and contains no credentials,
 raw logs or runtime state.
+
+`qualified-image-x0104-x0105-runtime-review.json` records RV-EXP01-38, the
+exact replacement image/profile qualification, the fresh probe with verified
+cleanup/inventory, the single qualified-image X01-04 PASS, and the bounded
+X01-05 BLOCKED result. It contains only sanitized observations, hashes,
+resource samples and dispositions; raw per-run state remains ignored.

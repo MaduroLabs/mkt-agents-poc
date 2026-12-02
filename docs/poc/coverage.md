@@ -305,3 +305,19 @@ Sanitized evidence: [`mac-x0104-x0105-runtime-review.json`](../../evidence/EXP-0
 | X01-10–17 | `NOT_RUN` | Outside this release |
 
 Sanitized evidence: [`tmpfs768-x0104-runtime-review.json`](../../evidence/EXP-01/review/tmpfs768-x0104-runtime-review.json). The Hard Budget Validation Gate remains open.
+
+## EXP-01B qualified image runtime retry — RV-EXP01-38
+
+| Area | Status | Evidence / limitation |
+| --- | --- | --- |
+| Exact image/profile qualification | `PASS` | Project ID `sha256:4591619995ac672b3724617170590cc46760f274f8b30a4d6e20efcd56597e6e`; host/in-image profile hash matched; base digest remained separate |
+| Probe-only cleanup binding | `PASS` | `probe-only-1796231940840` required valid proof plus complete cleanup/inventory and returned exit `0` |
+| Deterministic verification | `PASS` | `71/71` tests, `check:knowledge`, and `git diff --check` passed |
+| X01-04 | `PASS` within observed scope | Authenticated v4 hello, challenge evidence, exact operator scopes, typed same-generation readiness, loopback binding, 8,380 ms startup, zero provider requests, and complete cleanup |
+| 768 MiB tmpfs sufficiency | `PASS` for prior source-capture capacity symptom | No prior source-capture/ENOSPC/EROFS capacity error observed; one non-fatal worker-pool warning retained |
+| X01-05 | `BLOCKED` | Runtime evidence truncated/incomplete; host/runtime exit `78`; cleanup passed; cause not classifiable solely as unsupported authentication |
+| X01-06 | `NOT_RUN` | Conditional exception did not apply |
+| X01-07–09 | `NOT_RUN` | Stopped after X01-05 |
+| X01-10–17 | `NOT_RUN` | Outside this bounded release |
+
+Sanitized evidence: [`qualified-image-x0104-x0105-runtime-review.json`](../../evidence/EXP-01/review/qualified-image-x0104-x0105-runtime-review.json). The Hard Budget Validation Gate remains open.

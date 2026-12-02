@@ -340,3 +340,34 @@ and a fresh post-requalification isolation probe passed. No second Gateway
 attempt was made. X01-05/X01-06 remain `NOT_RUN`; the prior plugin source
 capture error is not yet re-tested under the corrected capacity. See
 [`tmpfs768-x0104-runtime-review.json`](../../evidence/EXP-01/review/tmpfs768-x0104-runtime-review.json).
+
+## EXP-01B qualified image runtime retry — RV-EXP01-38
+
+The exact qualified project image
+`sha256:4591619995ac672b3724617170590cc46760f274f8b30a4d6e20efcd56597e6e`
+was independently inspected on Docker context `desktop-linux` / Docker
+28.2.2 / ARM64. The image tag resolved to that ID, while the official base
+digest remained separate at
+`sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530`.
+The host and in-image runtime-boundary SHA-256 was
+`ba630d3d6581a109c42ad7a1a7596c929a8ad963a008fc3dfb0fd756cd2d7cda`.
+In-image Node was `v24.22.3` ARM64, pnpm was `12.16.1`, and OpenClaw plus
+both public SDK packages were `2026.11.10`.
+
+The actual container policy retained network none, no published ports, no
+host mounts, non-root UID/GID `10001:10001`, read-only root, `ALL`
+capabilities dropped, no-new-privileges, 2 GiB memory, 3 GiB memory+swap,
+2 CPUs, PID 256, no restart, JSON logs at 5 MiB/2 files, and tmpfs options
+of `/tmp` 768 MiB, `/run` 16 MiB and state/evidence 256 MiB with
+`rw,noexec,nosuid,nodev` and mode 700. No Docker Desktop settings changed.
+
+RV-EXP01-38 makes probe-only acceptance depend on both valid fresh isolation
+proof and complete `cleanupAndInventory`; cleanup/inventory failures cannot
+produce PASS or exit 0. The fresh probe passed as
+`probe-only-1796231940840` and left zero owned containers and volumes.
+The single X01-04 retry passed as `x01-04-1796231959794`. The single X01-05
+retry failed closed as `x01-05-1796232006505` because bounded runtime output
+was truncated and valid operation evidence was absent. X01-06 was not run
+because this was not proven to be solely an unsupported authentication case.
+No external provider request or AI spending occurred. See
+[`qualified-image-x0104-x0105-runtime-review.json`](../../evidence/EXP-01/review/qualified-image-x0104-x0105-runtime-review.json).

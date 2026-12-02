@@ -1,0 +1,133 @@
+{
+  "recordType": "EXP-01B-qualified-image-runtime-retry",
+  "reviewFinding": "RV-EXP01-38",
+  "status": "X01-04_PASS_X01-05_BLOCKED",
+  "workspace": "$HOME/Developer/mkt-agents-poc",
+  "branch": "poc/exp-01",
+  "docker": {
+    "context": "desktop-linux",
+    "server": "28.2.2",
+    "architecture": "aarch64",
+    "projectImageId": "sha256:4591619995ac672b3724617170590cc46760f274f8b30a4d6e20efcd56597e6e",
+    "projectImageReference": "mkt-agents-exp01b:node-24.22.3-pnpm-12.16.1",
+    "baseImageDigest": "sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530",
+    "platform": "linux/arm64",
+    "pullPolicy": "never",
+    "resourcePolicy": {
+      "memory": "2g",
+      "memorySwap": "3g",
+      "cpus": "2",
+      "pidsLimit": 256,
+      "network": "none",
+      "readOnlyRoot": true,
+      "user": "10001:10001",
+      "capDrop": ["ALL"],
+      "noNewPrivileges": true,
+      "restart": "no",
+      "logDriver": "json-file",
+      "logOptions": { "max-size": "5m", "max-file": "2" },
+      "tmpfs": {
+        "/tmp": "rw,noexec,nosuid,nodev,size=768m,uid=10001,gid=10001,mode=700",
+        "/run": "rw,noexec,nosuid,nodev,size=16m,uid=10001,gid=10001,mode=700",
+        "/workspace/.poc-local": "rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=700",
+        "/workspace/evidence/EXP-01": "rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=700"
+      },
+      "hostMounts": [],
+      "publishedPorts": false
+    },
+    "ownedResourceAfterRuns": {
+      "containers": 0,
+      "volumes": 0,
+      "images": 3,
+      "buildCache": "5.257GB",
+      "diskUsage": "unchanged at 6.832GB total Docker space in captured snapshots"
+    }
+  },
+  "profileAndHarness": {
+    "runtimeBoundarySha256": {
+      "host": "ba630d3d6581a109c42ad7a1a7596c929a8ad963a008fc3dfb0fd756cd2d7cda",
+      "inImage": "ba630d3d6581a109c42ad7a1a7596c929a8ad963a008fc3dfb0fd756cd2d7cda"
+    },
+    "hostAndImageHarnessSha256Match": true,
+    "harnessSha256": {
+      "docker/exp-01b/runtime-entrypoint.mjs": "9ff33ab6a09a6f302c2bcadf3ffb01e55f0bf1d7b7db08d55634275dffd597be",
+      "docker/exp-01b/isolation-probe.mjs": "c5567e37dd6abd3c0a1ff5a1b56f6ac77ad80117b51e48fea0003707559d5cde",
+      "experiments/exp-01/checkpoint-b-runtime.mjs": "20669cffc32fea05437832f5ba7e69b27ba1661db69f7bed668c81eec479fc57",
+      "experiments/exp-01/checkpoint-b-operations.mjs": "cfaceb9c63a96b45a266f8fcc2ab45427ea7f619bc01aab17e75fed213c4d64a"
+    },
+    "node": "v24.22.3",
+    "pnpm": "12.16.1",
+    "openclaw": "2026.11.10",
+    "gatewayClient": "2026.11.10",
+    "gatewayProtocol": "2026.11.10"
+  },
+  "verification": {
+    "deterministicTests": "71/71 PASS",
+    "knowledgeCheck": "PASS",
+    "diffCheck": "PASS",
+    "rvExp01_38": {
+      "probePassRequiresProofAndCleanup": true,
+      "regression": "probeOnlyResultExitCode(true, false) returns 78; source path uses cleanupAndInventory and requires cleanup.complete"
+    }
+  },
+  "probe": {
+    "runId": "probe-only-1796231940840",
+    "status": "PASS",
+    "exitCode": 0,
+    "proofValid": true,
+    "cleanupComplete": true,
+    "ownedContainersAfterCleanup": 0,
+    "ownedVolumesAfterCleanup": 0,
+    "evidenceSha256": "44988df4ea2fbe54fec383da7869a2f3b73732e72dc6b2b228723e0e21c4ba7b",
+    "profileDigest": "ba630d3d6581a109c42ad7a1a7596c929a8ad963a008fc3dfb0fd756cd2d7cda"
+  },
+  "x0104": {
+    "runId": "x01-04-1796231959794",
+    "status": "PASS",
+    "hostExitCode": 0,
+    "imageIdentityVerified": true,
+    "freshProbeExitCode": 0,
+    "protocol": 4,
+    "serverVersion": "2026.11.10",
+    "identity": { "role": "operator", "scopes": ["operator.read", "operator.write"] },
+    "challengeEvidence": "public hostDeps.signDevicePayload callback, one invocation, synthetic device/attempt bound; sensitive signing material omitted",
+    "readiness": "typed HealthSummary coreReady=true on the authenticated connection; 19 polls (18 not-ready, 1 ready)",
+    "startupElapsedMs": 8380,
+    "startupBudgetMs": 120000,
+    "authenticationElapsedMs": 868,
+    "cleanupElapsedMs": 406,
+    "totalExecutionElapsedMs": 8786,
+    "mockProviderRequestCount": 0,
+    "pluginSourceCaptureCapacityErrorObserved": false,
+    "otherSanitizedDiagnostic": "non-fatal worker task pool closed warning during skills refresh",
+    "acceptanceComplete": true,
+    "cleanupComplete": true,
+    "evidenceSha256": "2334d28b9b69909928c270d94a0d0c65287b8e3d1788aba8097866eb71e0e004",
+    "resourceSample": { "memory": "188.8MiB / 2GiB", "cpu": "83.71%", "pids": 34, "networkIo": "0B / 0B" }
+  },
+  "x0105": {
+    "runId": "x01-05-1796232006505",
+    "status": "BLOCKED",
+    "hostExitCode": 78,
+    "runtimeExitCode": 78,
+    "freshProbeExitCode": 0,
+    "runtimeEvidenceComplete": false,
+    "runtimeOutputTruncated": true,
+    "reason": "The runtime failed closed before exporting valid operation evidence; the cause cannot be classified solely as an unsupported or unresolved authentication scenario.",
+    "cleanupComplete": true,
+    "ownedContainersAfterCleanup": 0,
+    "ownedVolumesAfterCleanup": 0,
+    "evidenceSha256": "70e9afd2b67eb392ab698f87e54ab9e5cfa0bf234be808e669f5d9307040b6bf",
+    "resourceSample": { "memory": "280.8MiB / 2GiB", "cpu": "145.73%", "pids": 43 }
+  },
+  "disposition": {
+    "x0106": "NOT_RUN; conditional exception did not apply because X01-05 evidence was incomplete rather than solely an unsupported authentication case",
+    "x0107_x0109": "NOT_RUN",
+    "x0110_x0117": "NOT_RUN",
+    "externalProviderRequests": 0,
+    "aiSpending": 0,
+    "credentials": "none",
+    "rawRuntimeState": "not included; ignored per-run records remain local",
+    "hardBudgetValidationGate": "OPEN"
+  }
+}

@@ -679,3 +679,66 @@ unsupported authentication scenario. X01-07–09 and X01-10–17 remain
 change remains unverified. Sanitized evidence is
 [`tmpfs768-x0104-runtime-review.json`](../../../evidence/EXP-01/review/tmpfs768-x0104-runtime-review.json).
 The Hard Budget Validation Gate remains `OPEN`.
+
+## EXP-01B qualified image runtime retry — RV-EXP01-38
+
+This bounded retry preserved the prior tmpfs correction and used the existing
+replacement image without rebuilding dependencies. The exact project image
+ID was `sha256:4591619995ac672b3724617170590cc46760f274f8b30a4d6e20efcd56597e6e`
+on Docker context `desktop-linux` / Linux ARM64. The official base digest
+remained separate at
+`sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530`.
+Host and in-image `runtime-boundary.json` matched at SHA-256
+`ba630d3d6581a109c42ad7a1a7596c929a8ad963a008fc3dfb0fd756cd2d7cda`.
+Node `v24.22.3`, pnpm `12.16.1`, OpenClaw and both public SDK packages were
+verified at `2026.11.10`.
+
+RV-EXP01-38 is corrected: probe-only PASS and exit `0` now require both a
+complete current-attempt isolation proof and `cleanupAndInventory.complete`,
+which requires successful owned-container removal, successful inventory
+queries/parsing, and zero owned containers and volumes. The targeted
+regression passed in the `71/71` deterministic suite. The fresh probe
+`probe-only-1796231940840` returned PASS/0 with complete cleanup and zero
+owned containers/volumes.
+
+The approved Docker limits were unchanged: 2 GiB memory, 3 GiB memory+swap,
+2 CPUs, PID 256, network none, non-root/read-only root, dropped capabilities,
+no-new-privileges, no host mounts, JSON log rotation and exact tmpfs policy
+(`/tmp` 768 MiB, `/run` 16 MiB, state/evidence 256 MiB). Before and after
+snapshots recorded 0 owned containers, 0 owned volumes and 5.257 GB build
+cache; the retained project image inventory contained three owned image
+records and no resource was globally pruned.
+
+### X01-04 — `PASS` within the observed scope
+
+The one authorized run was `x01-04-1796231959794`. OpenClaw Gateway
+2026.11.10 started in 8,380 ms, within the 120,000 ms budget. The SDK
+received authenticated protocol-v4 hello with synthetic `operator` role and
+exact `operator.read`/`operator.write` scopes. Public challenge-signing
+evidence was observed once and bound to the synthetic SDK attempt/device.
+Typed `HealthSummary` readiness used 19 same-generation polls: 18 valid
+not-ready responses followed by one ready response. Loopback binding and
+cleanup were verified; physical mock-provider requests were `0`; the owned
+Gateway/container/listener cleanup completed in 406 ms. The resource sample
+was 188.8 MiB / 2 GiB, 83.71% CPU and 34 PIDs.
+
+The prior plugin source-capture capacity failure was absent under the 768 MiB
+tmpfs. A separate non-fatal `worker task pool closed` warning appeared during
+skills refresh and is retained as a limitation; it did not invalidate the
+X01-04 acceptance predicates.
+
+### X01-05/X01-06 disposition
+
+The one authorized X01-05 run was `x01-05-1796232006505` and is `BLOCKED`
+with host/runtime exit `78`. Its fresh proof passed and cleanup completed,
+but the runtime evidence was truncated/incomplete and no valid operation
+evidence was exported. Therefore the blocker cannot be classified solely as
+an unsupported or unresolved authentication scenario, so the conditional
+X01-06 exception does not apply. X01-06, X01-07–09 and X01-10–17 remain
+`NOT_RUN`; no further retry was made.
+
+Sanitized evidence is
+[`qualified-image-x0104-x0105-runtime-review.json`](../../../evidence/EXP-01/review/qualified-image-x0104-x0105-runtime-review.json).
+Ignored per-run Docker records remain local at the run-specific paths. The
+Hard Budget Validation Gate remains `OPEN`; no checkpoint advancement or
+merge occurred.

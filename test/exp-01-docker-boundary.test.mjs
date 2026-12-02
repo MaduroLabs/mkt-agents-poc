@@ -150,10 +150,13 @@ test('Docker lifecycle scripts use project ownership and never global prune', ()
 });
 
 test('successful Docker isolation probes expose a zero launcher exit code', () => {
-  assert.equal(probeOnlyResultExitCode(true), 0);
-  assert.equal(probeOnlyResultExitCode(false), 78);
-  assert.match(runnerSource, /status: proofValid \? 'PASS' : 'BLOCKED'/iu);
-  assert.match(runnerSource, /exitCode: probeOnlyResultExitCode\(proofValid\)/iu);
+  assert.equal(probeOnlyResultExitCode(true, true), 0);
+  assert.equal(probeOnlyResultExitCode(false, true), 78);
+  assert.equal(probeOnlyResultExitCode(true, false), 78);
+  assert.match(runnerSource, /const cleanup = await cleanupAndInventory\(container\)/iu);
+  assert.match(runnerSource, /const probeAccepted = proofValid && cleanup\.complete === true/iu);
+  assert.match(runnerSource, /status: probeAccepted \? 'PASS' : 'BLOCKED'/iu);
+  assert.match(runnerSource, /exitCode: probeOnlyResultExitCode\(proofValid, cleanup\.complete\)/iu);
 });
 
 test('runtime output capture stays bounded while retaining truncation evidence', () => {
