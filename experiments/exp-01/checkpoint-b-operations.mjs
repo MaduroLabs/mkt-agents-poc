@@ -140,6 +140,13 @@ function isExpectedLeastPrivilegeAuthority(value) {
     && authority.scopes.join(',') === 'operator.read,operator.write';
 }
 
+function isEffectiveAdminAuthority(value) {
+  const authority = authoritySnapshot(value);
+  return authority.role === 'operator'
+    && Array.isArray(authority.scopes)
+    && authority.scopes.includes('operator.admin');
+}
+
 function hasNumericRequestCount(snapshot) {
   return Number.isSafeInteger(snapshot?.requestCount) && snapshot.requestCount >= 0;
 }
@@ -183,7 +190,7 @@ async function waitForProvider(adapter, caseId, predicate, correlationToken) {
     CHECKPOINT_B_LIMITS.runMs,
     `${caseId} provider barrier`,
   );
-  return validateProviderRecord(record, { caseId, correlationToken, assistantMarker: adapter.providerAssistantMarker });
+  return validateProviderRecord(record, { caseId, correlationToken });
 }
 
 function textFromContent(value) {
@@ -242,6 +249,8 @@ function normalizeBarrierResult(value) {
     sameProfile: record?.sameProfile === true,
     owned: record?.owned === true,
     oldExited: record?.oldExited === true,
+    newProcessTreeCaptured: record?.newProcessTreeCaptured === true,
+    authLifecycle: asRecord(record?.authLifecycle),
   };
 }
 
@@ -252,15 +261,20 @@ async function request(adapter, caseId, method, params, options) {
 
 async function observeExpectedRejection(adapter, caseId, method, params, expectedCodes) {
   const before = await providerSnapshot(adapter, caseId);
+  const auditBefore = typeof adapter.rpcAuditSnapshot === 'function' ? await adapter.rpcAuditSnapshot() : null;
   try {
     const payload = await request(adapter, caseId, method, params);
     const after = await providerSnapshot(adapter, caseId);
-    return { rejected: false, expectedCodes: [...expectedCodes], payload: payload === undefined ? null : '<payload-present>', providerDelta: providerDelta(before, after, caseId), effectFree: false };
+    const auditAfter = typeof adapter.rpcAuditSnapshot === 'function' ? await adapter.rpcAuditSnapshot() : null;
+    return { rejected: false, expectedCodes: [...expectedCodes], payload: payload === undefined ? null : '<payload-present>', providerDelta: providerDelta(before, after, caseId), effectFree: false, rpcAudit: auditAfter ?? auditBefore };
   } catch (error) {
     const after = await providerSnapshot(adapter, caseId);
+    const auditAfter = typeof adapter.rpcAuditSnapshot === 'function' ? await adapter.rpcAuditSnapshot() : null;
     const observed = errorObservation(error);
     const delta = providerDelta(before, after, caseId);
-    return { rejected: true, error: observed, expectedCodes: [...expectedCodes], providerDelta: delta, effectFree: delta === 0, transportFailure: ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'TIMEOUT'].includes(observed.code) };
+    const lastRpc = asRecord(auditAfter?.last);
+    const rpcAudit = lastRpc?.method === method && lastRpc?.ok === false;
+    return { rejected: true, error: observed, expectedCodes: [...expectedCodes], providerDelta: delta, effectFree: delta === 0 && rpcAudit, rpcAudit, transportFailure: ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'TIMEOUT'].includes(observed.code) };
   }
 }
 
@@ -269,6 +283,7 @@ function expectedDenial(caseId, method, observation, expectedCodes) {
     && observation.transportFailure !== true
     && expectedCodes.has(observation?.error?.code)
     && observation.effectFree === true
+    && observation.rpcAudit === true
     && observation.providerDelta === 0;
   return result(pass ? 'PASS' : 'FAIL', { caseId, method, expected: [...expectedCodes], observation });
 }
@@ -296,6 +311,7 @@ export function createPublicOperationAdapter({
   ownedSessionProof = null,
   providerAssistantMarker = null,
   maxMockRequests = CHECKPOINT_B_LIMITS.maxMockRequests,
+  rpcAuditSnapshot,
   now = () => Date.now(),
 } = {}) {
   if (typeof requestFn !== 'function') throw new TypeError('public Gateway request function is required');
@@ -322,6 +338,7 @@ export function createPublicOperationAdapter({
     ownedSessionProof,
     providerAssistantMarker: readString(providerAssistantMarker),
     maxMockRequests,
+    rpcAuditSnapshot,
     now,
   };
 }
@@ -358,6 +375,7 @@ export async function runX0105AuthenticationCases({ cases = {} } = {}) {
           && authority.scopes?.join(',') === 'operator.read,operator.write'
           && observation?.identityDistinct === true
           && observation?.unauthorizedRpcCount === 0
+          && observation?.sideEffects?.rpcDispatched === false
           && observation?.providerRequestCount === 0;
         observations.push(result(pass ? 'PASS' : 'FAIL', { caseId, description, observation }));
         continue;
@@ -368,6 +386,7 @@ export async function runX0105AuthenticationCases({ cases = {} } = {}) {
         && observation?.transportFailure !== true
         && observation?.timeout !== true
         && observation?.missingAdvertisement !== true
+        && (caseId !== 'challenge-replay' || (observation?.challengeCount >= 2 && observation?.distinctChallengeCount >= 2 && observation?.replayAttempted === true))
         && observation?.unauthorizedRpcCount === 0
         && observation?.providerRequestCount === 0
         && observation?.effectiveAuthority == null
@@ -390,7 +409,9 @@ export async function runX0106LeastPrivilege(adapter) {
   const caseId = 'X01-06';
   try {
     if (!isExpectedLeastPrivilegeAuthority(adapter.authority)) return result('BLOCKED', { caseId, reason: 'effective hello authority is not operator.read/operator.write', authority: adapter.authority });
-    if (!adapter.adminRequest || !adapter.adminAuthority?.role || adapter.identityDistinct !== true) return result('BLOCKED', { caseId, reason: adapter.adminSetupError ?? 'separate bootstrap/admin identity helper was not supplied or was not distinct', authority: adapter.authority });
+    if (!adapter.adminRequest || !isEffectiveAdminAuthority(adapter.adminAuthority) || adapter.identityDistinct !== true) return result('BLOCKED', { caseId, reason: adapter.adminSetupError ?? 'separate effective operator.admin identity helper was not supplied or was not distinct', authority: adapter.authority, adminAuthority: adapter.adminAuthority });
+    const adminProbe = await adapter.adminRequest(CHECKPOINT_B_METHODS.health, { probe: false });
+    if (!adminProbe) return result('FAIL', { caseId, reason: 'admin helper did not return an observable public health response', adminAuthority: adapter.adminAuthority });
     const reads = {};
     reads.health = await request(adapter, caseId, CHECKPOINT_B_METHODS.health, { probe: false });
     reads.agentsList = await request(adapter, caseId, CHECKPOINT_B_METHODS.agentsList, {});
@@ -408,6 +429,7 @@ export async function runX0106LeastPrivilege(adapter) {
       effectiveAuthority: adapter.authority,
       separateAdminIdentity: adapter.adminAuthority,
       identityDistinct: adapter.identityDistinct,
+      adminProbe: 'response-present',
       scopeProof: 'authority was read from authenticated hello; denial was exercised through least-privileged client',
     });
   } catch (error) {
@@ -429,7 +451,7 @@ export async function runX0107SessionAndChat(adapter, { sessionKey = `exp01-x010
     const runId = readRunId(accepted);
     if (!runId) throw new ProviderEvidenceError(`${caseId}: chat acceptance did not return a run identity`);
     const afterAccepted = await providerSnapshot(adapter, caseId);
-    await waitForProvider(adapter, caseId, (record) => record?.correlationToken === marker, marker);
+    const providerRecord = await waitForProvider(adapter, caseId, (record) => record?.correlationToken === marker, marker);
     const duplicate = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatSend, sendParams);
     const duplicateRunId = readRunId(duplicate);
     const afterDuplicate = await providerSnapshot(adapter, caseId);
@@ -440,7 +462,7 @@ export async function runX0107SessionAndChat(adapter, { sessionKey = `exp01-x010
     const delta = await waitForEvent((event) => event?.event === 'chat' && event?.payload?.runId === runId && event?.payload?.sessionKey === resolvedSessionKey && event?.payload?.state === 'delta', CHECKPOINT_B_LIMITS.runMs);
     const terminal = await waitForEvent((event) => event?.event === 'chat' && event?.payload?.runId === runId && event?.payload?.sessionKey === resolvedSessionKey && TERMINAL_CHAT_STATES.has(event?.payload?.state), CHECKPOINT_B_LIMITS.runMs);
     const history = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatHistory, { sessionKey: resolvedSessionKey, limit: 50 });
-    const assistantMarker = adapter.providerAssistantMarker;
+    const assistantMarker = providerRecord.expectedAssistantMarker;
     const assistant = assistantHistoryMatch(history, { runId, sessionKey: resolvedSessionKey, assistantMarker });
     const assistantGenerated = Boolean(assistantMarker && eventText(delta).includes(assistantMarker) && eventText(terminal).includes(assistantMarker));
     const historyAssistant = Boolean(assistant && textFromContent(assistant.content ?? assistant.message ?? assistant.text).includes(assistantMarker));
@@ -498,15 +520,23 @@ export async function runX0108StatusAndCancellation(adapter, { sessionKey, marke
       const accepted = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatSend, { sessionKey, message: marker, idempotencyKey: `exp01-x0108-chat-${randomUUID()}` });
       const runId = readRunId(accepted);
       if (!runId) throw new ProviderEvidenceError(`${caseId}: delayed chat acceptance did not return runId`);
-      await waitForProvider(adapter, caseId, (record) => record?.correlationToken === marker, marker);
+      const providerRecord = await waitForProvider(adapter, caseId, (record) => record?.correlationToken === marker && record?.inFlight === true, marker);
+      const heldInFlight = providerRecord.inFlight === true;
       const abortParams = abortMethod === CHECKPOINT_B_METHODS.chatAbort ? { sessionKey, runId, userInitiated: true } : { key: sessionKey, runId, userInitiated: true };
       const abortResponse = await request(adapter, caseId, abortMethod, abortParams);
       adapter.releaseDelayedProvider({ correlationToken: marker });
       const terminal = await makeWaitForEvent(adapter, caseId)((event) => event?.event === 'chat' && event?.payload?.runId === runId && event?.payload?.sessionKey === sessionKey && TERMINAL_CHAT_STATES.has(event?.payload?.state), CHECKPOINT_B_LIMITS.runMs);
       const after = await providerSnapshot(adapter, caseId);
       const delta = providerDelta(before, after, caseId);
-      const scopeValidated = abortMethod === CHECKPOINT_B_METHODS.sessionsAbort ? abortParams.key === sessionKey && abortParams.runId === runId : abortParams.sessionKey === sessionKey && abortParams.runId === runId;
-      observations.push({ kind: 'delayed-chat-abort', method: abortMethod, runId, abortResponse: abortResponse ? 'response-present' : null, terminal: summarizeEvent(terminal), terminalState: terminal?.payload?.state ?? null, providerRequestDelta: delta, perRunBarrier: true, sessionAbortScopeValidated: scopeValidated, accepted: terminal?.payload?.state === 'aborted' && scopeValidated && delta === 1 });
+      const abortResponseRecord = asRecord(abortResponse);
+      const abortResponseCorrelated = Boolean(abortResponseRecord?.ok === true)
+        && (!readRunId(abortResponseRecord) || readRunId(abortResponseRecord) === runId)
+        && (!readSessionKey(abortResponseRecord) || readSessionKey(abortResponseRecord) === sessionKey);
+      const sessionAbortScopeEvidence = terminal?.payload?.state === 'aborted'
+        && terminal?.payload?.runId === runId
+        && terminal?.payload?.sessionKey === sessionKey
+        && providerRecord?.correlationToken === marker;
+      observations.push({ kind: 'delayed-chat-abort', method: abortMethod, runId, abortResponse: abortResponse ? 'response-present' : null, terminal: summarizeEvent(terminal), terminalState: terminal?.payload?.state ?? null, providerRequestDelta: delta, perRunBarrier: heldInFlight, sessionAbortScopeEvidence, abortResponseCorrelated, accepted: abortResponseCorrelated && heldInFlight && sessionAbortScopeEvidence && delta === 1 });
     }
     const hasFailure = observations.some((item) => item.status === 'FAIL' || item.accepted === false);
     const hasBlocked = observations.some((item) => item.status === 'BLOCKED');
@@ -525,25 +555,26 @@ export async function runX0109ReconnectAndRecovery(adapter, { sessionKey, marker
     const accepted = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatSend, { sessionKey, message: marker, idempotencyKey: `exp01-x0109-chat-${randomUUID()}` });
     const runId = readRunId(accepted);
     if (!runId) throw new ProviderEvidenceError(`${caseId}: recovery run did not return runId`);
-    await waitForProvider(adapter, caseId, (record) => record?.correlationToken === marker, marker);
+    const providerRecord = await waitForProvider(adapter, caseId, (record) => record?.correlationToken === marker && record?.inFlight === true, marker);
     const afterRun = await providerSnapshot(adapter, caseId);
     const closed = normalizeBarrierResult(await adapter.disconnect());
     if (!closed.closed || !closed.generationBefore) throw new ProviderEvidenceError(`${caseId}: controlled disconnect did not report closed owned connection generation`);
     const reconnected = normalizeBarrierResult(await adapter.reconnect());
-    if (!reconnected.authenticated || !reconnected.generationAfter || reconnected.generationAfter === closed.generationBefore) throw new ProviderEvidenceError(`${caseId}: reconnect did not establish distinct authenticated generation`);
+    if (!reconnected.authenticated || !reconnected.generationAfter || reconnected.generationAfter === closed.generationBefore || reconnected.authLifecycle?.distinct !== true || reconnected.authLifecycle?.authenticated !== true) throw new ProviderEvidenceError(`${caseId}: reconnect did not establish distinct authenticated generation`);
     const subscriptionMethod = adapter.methods.has(CHECKPOINT_B_METHODS.sessionsMessagesSubscribe) ? CHECKPOINT_B_METHODS.sessionsMessagesSubscribe : adapter.methods.has(CHECKPOINT_B_METHODS.sessionsSubscribe) ? CHECKPOINT_B_METHODS.sessionsSubscribe : null;
     if (!subscriptionMethod) throw new UnsupportedPublicMethodError(caseId, 'sessions.messages.subscribe|sessions.subscribe');
     const subscriptionParams = subscriptionMethod === CHECKPOINT_B_METHODS.sessionsMessagesSubscribe ? { key: sessionKey, subscriptionId: `exp01-x0109-sub-${randomUUID()}`, initialHistory: { limit: 50 } } : { source: 'sessions-page', includeMessageBodies: true, limit: 20 };
     const subscribed = await request(adapter, caseId, subscriptionMethod, subscriptionParams);
     const history = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatHistory, { sessionKey, limit: 50 });
     const sessionStatus = await request(adapter, caseId, CHECKPOINT_B_METHODS.sessionsList, { source: 'sessions-page', rowMode: 'compact', limit: 20 });
-    const restoredBeforeRestart = Boolean(assistantHistoryMatch(history, { runId, sessionKey, assistantMarker: adapter.providerAssistantMarker })) || JSON.stringify(sessionStatus).includes(sessionKey);
+    const correlatedSessionState = (value) => JSON.stringify(value).includes(sessionKey) && JSON.stringify(value).includes(runId);
+    const restoredBeforeRestart = Boolean(assistantHistoryMatch(history, { runId, sessionKey, assistantMarker: providerRecord.expectedAssistantMarker })) || correlatedSessionState(sessionStatus);
     const afterReconnect = await providerSnapshot(adapter, caseId);
     const restarted = normalizeBarrierResult(await adapter.restartGateway());
-    if (!restarted.owned || !restarted.sameProfile || !restarted.oldExited || !restarted.authenticated || !restarted.generationBefore || !restarted.generationAfter || restarted.generationBefore === restarted.generationAfter) throw new ProviderEvidenceError(`${caseId}: owned Gateway restart proof is incomplete or reused a connection generation`);
+    if (!restarted.owned || !restarted.sameProfile || !restarted.oldExited || !restarted.newProcessTreeCaptured || !restarted.authenticated || !restarted.generationBefore || !restarted.generationAfter || restarted.generationBefore === restarted.generationAfter || restarted.authLifecycle?.distinct !== true) throw new ProviderEvidenceError(`${caseId}: owned Gateway restart proof is incomplete or reused a connection generation`);
     const restartedHistory = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatHistory, { sessionKey, limit: 50 });
     const restartedStatus = await request(adapter, caseId, CHECKPOINT_B_METHODS.sessionsList, { source: 'sessions-page', rowMode: 'compact', limit: 20 });
-    const restoredAfterRestart = Boolean(assistantHistoryMatch(restartedHistory, { runId, sessionKey, assistantMarker: adapter.providerAssistantMarker })) || JSON.stringify(restartedStatus).includes(sessionKey);
+    const restoredAfterRestart = Boolean(assistantHistoryMatch(restartedHistory, { runId, sessionKey, assistantMarker: providerRecord.expectedAssistantMarker })) || correlatedSessionState(restartedStatus);
     if (typeof adapter.releaseDelayedProvider === 'function') adapter.releaseDelayedProvider({ correlationToken: marker });
     const afterRestart = await providerSnapshot(adapter, caseId);
     const runDelta = providerDelta(before, afterRun, caseId);
@@ -551,10 +582,17 @@ export async function runX0109ReconnectAndRecovery(adapter, { sessionKey, marker
     const restartDelta = providerDelta(afterReconnect, afterRestart, caseId);
     const noBlindResend = runDelta === 1 && reconnectDelta === 0 && restartDelta === 0;
     const outcome = restoredAfterRestart ? 'restored' : restoredBeforeRestart ? 'restored-before-restart-unknown-after-restart' : 'unknown';
-    return result(noBlindResend && outcome !== 'unknown' ? 'PASS' : 'FAIL', { caseId, runId, subscriptionMethod, subscription: subscribed ? 'response-present' : null, history: restoredBeforeRestart ? 'correlated-or-session-match' : 'unknown', statusResponse: sessionStatus ? 'response-present' : null, reconnectGenerationObserved: reconnected.generationAfter, restartGenerationObserved: restarted.generationAfter, restartedHistory: restoredAfterRestart ? 'correlated-or-session-match' : 'unknown', restartedStatus: restartedStatus ? 'response-present' : null, providerRequestCountBefore: before.requestCount, providerRequestCountAfterRun: afterRun.requestCount, providerRequestCountAfterReconnect: afterReconnect.requestCount, providerRequestCountAfterRestart: afterRestart.requestCount, noBlindResend, recoveryOutcome: outcome, noCannedTranscript: true });
+    return result(noBlindResend && outcome !== 'unknown' ? 'PASS' : 'FAIL', { caseId, runId, subscriptionMethod, subscription: subscribed ? 'response-present' : null, history: restoredBeforeRestart ? 'correlated-or-session-match' : 'unknown', statusResponse: sessionStatus ? 'response-present' : null, reconnectGenerationObserved: reconnected.generationAfter, reconnectAuthLifecycle: reconnected.authLifecycle ?? null, restartGenerationObserved: restarted.generationAfter, restartAuthLifecycle: restarted.authLifecycle ?? null, processOwnership: { owned: restarted.owned, sameProfile: restarted.sameProfile, oldExited: restarted.oldExited }, restartedHistory: restoredAfterRestart ? 'correlated-or-session-match' : 'unknown', restartedStatus: restartedStatus ? 'response-present' : null, providerRequestCountBefore: before.requestCount, providerRequestCountAfterRun: afterRun.requestCount, providerRequestCountAfterReconnect: afterReconnect.requestCount, providerRequestCountAfterRestart: afterRestart.requestCount, noBlindResend, recoveryOutcome: outcome, noCannedTranscript: true });
   } catch (error) {
     return result(error instanceof UnsupportedPublicMethodError ? 'BLOCKED' : 'FAIL', { caseId, error: errorObservation(error) });
   }
+}
+
+export function validateStandaloneOperationSelector(operationCase) {
+  if (operationCase === 'x01-08' || operationCase === 'x01-09') {
+    return { accepted: false, status: 'BLOCKED', reason: `${operationCase} requires the independently proven X01-07 owned-session prerequisite; use --x01-05-09` };
+  }
+  return { accepted: true, status: 'PASS' };
 }
 
 export function summarizeCheckpointBResults(results, { selectedCaseIds = null, stopReason = null } = {}) {

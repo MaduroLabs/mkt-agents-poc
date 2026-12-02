@@ -32,8 +32,10 @@ import {
   runX0107SessionAndChat,
   runX0108StatusAndCancellation,
   runX0109ReconnectAndRecovery,
+  validateStandaloneOperationSelector,
   summarizeCheckpointBResults,
 } from './checkpoint-b-operations.mjs';
+import { finalizeCheckpointBResult } from './runtime-finalization.mjs';
 
 const execFileAsync = promisify(execFile);
 const nodePath = process.execPath;
@@ -60,6 +62,10 @@ const timeouts = {
 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function assistantMarkerForCorrelation(correlationToken) {
+  return `EXP01-B-ASSISTANT-${createHash('sha256').update(String(correlationToken ?? '')).digest('hex').slice(0, 16)}`;
+}
 
 function createEventCollector() {
   const events = [];
@@ -217,6 +223,7 @@ function createMockProvider() {
     requestCount += 1;
     if (requestCount > maxRequests) capExceeded = true;
     const message = typeof body?.messages?.at(-1)?.content === 'string' ? body.messages.at(-1).content : null;
+    const isDelayed = typeof message === 'string' && (message.includes('EXP01-CANCEL') || message.includes('EXP01-RECOVERY-BARRIER'));
     const entry = {
       count: requestCount,
       method: req.method,
@@ -227,7 +234,9 @@ function createMockProvider() {
       stream: body?.stream === true,
       messageMarker: typeof message === 'string' ? message.includes(marker) : false,
       correlationToken: typeof message === 'string' && message.length <= 240 ? message : null,
-      expectedAssistantMarker: marker,
+      expectedAssistantMarker: assistantMarkerForCorrelation(message),
+      delayed: isDelayed,
+      inFlight: isDelayed,
     };
     if (requests.length < maxRequests + 1) requests.push(entry);
     if (requestCount === 1) firstRequest(entry);
@@ -254,9 +263,9 @@ function createMockProvider() {
       res.end(JSON.stringify({ error: { message: 'not found' } }));
       return;
     }
-    const isDelayed = typeof body?.messages?.at(-1)?.content === 'string' && body.messages.at(-1).content.includes('EXP01-CANCEL');
     if (isDelayed) {
-      await new Promise((resolve) => delayedReleases.set(entry.correlationToken, resolve));
+      await new Promise((resolve) => delayedReleases.set(entry.correlationToken, { entry, resolve }));
+      entry.inFlight = false;
     }
     if (res.destroyed) return;
     const now = Math.floor(Date.now() / 1000);
@@ -286,8 +295,8 @@ function createMockProvider() {
       });
     },
     releaseDelayed({ correlationToken } = {}) {
-      if (correlationToken) delayedReleases.get(correlationToken)?.();
-      else for (const release of delayedReleases.values()) release();
+      if (correlationToken) delayedReleases.get(correlationToken)?.resolve();
+      else for (const pending of delayedReleases.values()) pending.resolve();
       if (correlationToken) delayedReleases.delete(correlationToken);
       else delayedReleases.clear();
     },
@@ -385,6 +394,7 @@ function spawnGateway(port, mockPort) {
     child,
     stdout,
     stderr,
+    profileKey: `${stateDir}|${configDir}|${homeDir}|${workspaceDir}`,
     snapshot() {
       const out = stdout.snapshot();
       const err = stderr.snapshot();
@@ -554,6 +564,7 @@ function allProcessesExited(pids) {
 function makeClient({ port, identity, token = gatewayToken, minProtocol = 4, maxProtocol = 4, scopes = ['operator.read', 'operator.write'], signerMode = 'valid', onHello, onDeviceSigning, connectionAttemptId, onClose, onConnectError, onRequestTiming, onEvent }) {
   let storedToken = null;
   let replayPayload = null;
+  let replaySignature = null;
   return new GatewayClient({
     url: `ws://127.0.0.1:${port}`,
     token,
@@ -571,18 +582,30 @@ function makeClient({ port, identity, token = gatewayToken, minProtocol = 4, max
     deviceIdentity: identity,
     hostDeps: {
       signDevicePayload(privateKeyPem, payload) {
+        const payloadText = String(payload);
+        const payloadDigest = createHash('sha256').update(payloadText).digest('hex');
+        const validSignature = sign(null, Buffer.from(payloadText), createPrivateKey(privateKeyPem)).toString('base64url');
+        const replaySignatureUsed = signerMode === 'challenge-replay' && replaySignature !== null && payloadText !== replayPayload;
         onDeviceSigning?.({
           attemptId: connectionAttemptId?.() ?? null,
           deviceId: identity.deviceId,
           payloadType: typeof payload,
           payloadNonEmpty: typeof payload === 'string' && payload.length > 0,
+          payloadDigest,
+          replaySignatureUsed,
         });
-        const signedPayload = signerMode === 'invalid-signature'
-          ? `${payload}:tampered`
-          : signerMode === 'challenge-replay'
-            ? (replayPayload ??= payload)
-            : payload;
-        return sign(null, Buffer.from(signedPayload), createPrivateKey(privateKeyPem)).toString('base64url');
+        if (signerMode === 'invalid-signature') {
+          return sign(null, Buffer.from(`${payloadText}:tampered`), createPrivateKey(privateKeyPem)).toString('base64url');
+        }
+        if (signerMode === 'challenge-replay') {
+          if (replaySignature === null) {
+            replayPayload = payloadText;
+            replaySignature = validSignature;
+            return validSignature;
+          }
+          if (replaySignatureUsed) return replaySignature;
+        }
+        return validSignature;
       },
       publicKeyRawBase64UrlFromPem,
       loadDeviceAuthToken() { return storedToken ? { token: storedToken.token, scopes: storedToken.scopes } : null; },
@@ -832,6 +855,8 @@ async function stopChild(child) {
 async function runRejectedAuthenticationProbe({ port, identity, token, minProtocol = 4, maxProtocol = 4, signerMode = 'valid', mock, label }) {
   const before = mock.requestCount;
   let observedError = null;
+  const signingEvents = [];
+  const requestTimings = [];
   let probe;
   const rejection = new Promise((resolve) => {
     probe = makeClient({
@@ -841,6 +866,8 @@ async function runRejectedAuthenticationProbe({ port, identity, token, minProtoc
       minProtocol,
       maxProtocol,
       signerMode,
+      onDeviceSigning: (event) => signingEvents.push(event),
+      onRequestTiming: (timing) => requestTimings.push(timing),
       onConnectError: (error) => {
         observedError = connectErrorObservation(error);
         resolve(true);
@@ -864,14 +891,17 @@ async function runRejectedAuthenticationProbe({ port, identity, token, minProtoc
     detail: observedError,
     transportFailure,
     timeout: rejected !== true,
-    missingAdvertisement: false,
+    missingAdvertisement: observedError?.kind === 'missing-advertisement',
     effectiveAuthority: null,
-    unauthorizedRpcCount: 0,
+    unauthorizedRpcCount: requestTimings.length,
     providerRequestCount: mock.requestCount - before,
     sideEffects: {
-      rpcDispatched: false,
+      rpcDispatched: requestTimings.length > 0,
       providerDispatched: mock.requestCount !== before,
     },
+    challengeCount: signingEvents.length,
+    distinctChallengeCount: new Set(signingEvents.map((event) => event.payloadDigest).filter(Boolean)).size,
+    replayAttempted: signingEvents.some((event) => event.replaySignatureUsed === true),
     label,
   };
 }
@@ -1002,7 +1032,7 @@ async function createAdminOperationClient({ port, startupStartedAt, clients }) {
   return { client, hello, identity };
 }
 
-async function runConfiguredOperationCases({ operationCase, client, hello, events, mock, mockPort, gatewayPort, identity, connection, startSdkConnection, gateway, clients, startupStartedAt }) {
+async function runConfiguredOperationCases({ operationCase, client, hello, events, mock, mockPort, gatewayPort, identity, connection, startSdkConnection, gateway, clients, startupStartedAt, requestTimings, updateOwnedProcessPids }) {
   const adapter = createPublicOperationAdapter({
     request: (method, params, options) => client.request(method, params, options),
     advertisedMethods: hello?.features?.methods ?? [],
@@ -1013,6 +1043,10 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
     authority: hello?.auth,
     authorityIdentity: { deviceId: identity.deviceId, clientName: 'gateway-client' },
     providerAssistantMarker: marker,
+    rpcAuditSnapshot: async () => {
+      const last = requestTimings.at(-1);
+      return { count: requestTimings.length, last: last ? { method: last.method ?? null, ok: last.ok === true } : null };
+    },
     // The least-privileged connection is intentionally never reused as an
     // admin/bootstrap client. Until a supported public admin helper is
     // supplied, X01-06 records BLOCKED rather than inferring authority.
@@ -1031,21 +1065,35 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
       const helloEvent = await events.waitFor((event) => event?.event === 'connection'
         && event?.payload?.generation
         && event.payload.generation !== generationBefore, timeouts.rpcMs);
-      return { authenticated: helloEvent.payload.authenticated === true, generationBefore, generationAfter: helloEvent.payload.generation };
+      return { authenticated: helloEvent.payload.authenticated === true, generationBefore, generationAfter: helloEvent.payload.generation, authLifecycle: { generationBefore, generationAfter: helloEvent.payload.generation, distinct: generationBefore !== helloEvent.payload.generation, authenticated: helloEvent.payload.authenticated === true, status: helloEvent.payload.authStatus ?? null } };
     },
     restartGateway: async () => {
       const generationBefore = connection.activeGeneration;
+      const oldPid = gateway.child.pid;
+      const oldProfileKey = gateway.profileKey;
       const oldExit = await stopChild(gateway.child);
-      gateway.child = spawnGateway(gatewayPort, mockPort);
+      const replacement = spawnGateway(gatewayPort, mockPort);
+      gateway.child = replacement.child;
+      gateway.stdout = replacement.stdout;
+      gateway.stderr = replacement.stderr;
+      gateway.snapshot = replacement.snapshot;
+      gateway.profileKey = replacement.profileKey;
       await withDeadline(waitForTcp(gatewayPort, timeouts.rpcMs), timeouts.rpcMs, 'owned Gateway restart readiness');
+      const restartedTree = await captureProcessTree(gateway.child.pid);
+      if (!restartedTree.captured) throw new Error('owned Gateway restart process tree could not be captured');
+      updateOwnedProcessPids?.(restartedTree.pids);
       startSdkConnection();
       const helloEvent = await events.waitFor((event) => event?.event === 'connection'
         && event?.payload?.generation
         && event.payload.generation !== generationBefore, timeouts.rpcMs);
       return {
         owned: true,
-        sameProfile: true,
+        sameProfile: oldProfileKey === gateway.profileKey,
         oldExited: oldExit.exitCode !== null || oldExit.signal !== null,
+        oldPid,
+        newPid: gateway.child.pid,
+        newProcessTreeCaptured: restartedTree.captured,
+        authLifecycle: { generationBefore, generationAfter: helloEvent.payload.generation, distinct: generationBefore !== helloEvent.payload.generation, authenticated: helloEvent.payload.authenticated === true, status: helloEvent.payload.authStatus ?? null },
         authenticated: helloEvent.payload.authenticated === true,
         generationBefore,
         generationAfter: helloEvent.payload.generation,
@@ -1126,7 +1174,7 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
     if (caseId === 'X01-06') return runX0106LeastPrivilege(adapter);
     if (caseId === 'X01-07') return runX0107SessionAndChat(adapter, { marker });
     if (caseId === 'X01-08') return runX0108StatusAndCancellation(adapter, { sessionKey: adapter.ownedSessionProof?.sessionKey, marker: `${marker} EXP01-CANCEL` });
-    if (caseId === 'X01-09') return runX0109ReconnectAndRecovery(adapter, { sessionKey: adapter.ownedSessionProof?.sessionKey, marker: `${marker} EXP01-X0109` });
+    if (caseId === 'X01-09') return runX0109ReconnectAndRecovery(adapter, { sessionKey: adapter.ownedSessionProof?.sessionKey, marker: `${marker} EXP01-X0109 EXP01-RECOVERY-BARRIER` });
     throw new Error(`unknown Checkpoint B operation case: ${caseId}`);
   };
   let stopReason = null;
@@ -1152,9 +1200,11 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
 }
 
 async function main() {
+  const operationCase = process.env.EXP01B_OPERATION_CASE ?? null;
+  const selector = validateStandaloneOperationSelector(operationCase);
+  if (!selector.accepted) throw new Error(`refusing runtime launch: ${selector.reason}`);
   await ensureDirs();
   const installedContracts = await verifyInstalledRuntime();
-  const operationCase = process.env.EXP01B_OPERATION_CASE ?? null;
   const mock = createMockProvider();
   const mockPort = await mock.listen();
   const gatewayPort = await freePort();
@@ -1182,6 +1232,7 @@ async function main() {
   let cleanupStartedAt = null;
   let ownedProcessPids = [];
   let ownedProcessTreeCaptured = false;
+  const events = createEventCollector();
   try {
     result.observations.startupBudgetMs = timeouts.startupMs;
     result.observations.tcpReadyMs = await waitForTcp(gatewayPort, remainingBudgetMs(startedAt, timeouts.startupMs));
@@ -1213,13 +1264,14 @@ async function main() {
     let startSdkConnection;
     const connection = {
       activeGeneration: null,
+      authGenerations: new Map(),
+      authLifecycles: new Map(),
       connectionClosed: false,
       replaced: false,
       openedAtMs: null,
       closedAtMs: null,
     };
     const requestTimings = [];
-    const events = createEventCollector();
     const authPromise = new Promise((resolve, reject) => {
       resolveAuth = (value) => { if (!authSettled) { authSettled = true; resolve(value); } };
       rejectAuth = (error) => { if (!authSettled) { authSettled = true; reject(error); } };
@@ -1284,10 +1336,30 @@ async function main() {
           return;
         }
         connection.activeGeneration = helloGeneration;
+        let generationAuth = connection.authLifecycles.get(helloGeneration);
+        if (!generationAuth) {
+          generationAuth = createAuthenticationStateMachine({
+            deviceId: identity.deviceId,
+            publicKey: publicKeyRawBase64UrlFromPem(identity.publicKeyPem),
+            clientId: 'gateway-client',
+            clientMode: 'cli',
+            role: 'operator',
+            scopes: ['operator.read', 'operator.write'],
+          });
+          connection.authLifecycles.set(helloGeneration, generationAuth);
+        }
+        const generationSnapshot = generationAuth.observeSdkHello(hello, { generation: helloGeneration });
+        connection.authGenerations.set(helloGeneration, {
+          generation: helloGeneration,
+          authenticated: generationSnapshot.status === 'authenticated' || generationSnapshot.status === 'ready',
+          role: hello?.auth?.role ?? null,
+          scopes: Array.isArray(hello?.auth?.scopes) ? [...hello.auth.scopes] : [],
+          status: generationSnapshot.status,
+        });
         connection.connectionClosed = false;
         connection.closedAtMs = null;
         connection.openedAtMs = Date.now();
-        events.record({ event: 'connection', payload: { generation: helloGeneration, authenticated: true } });
+        events.record({ event: 'connection', payload: { generation: helloGeneration, authenticated: connection.authGenerations.get(helloGeneration)?.authenticated === true, authStatus: generationSnapshot.status } });
         const snapshot = auth.observeSdkHello(hello, { generation: connection.activeGeneration });
         result.observations.authentication = sanitizedAuthSnapshot(snapshot);
         if (snapshot.lastEventIgnored) return;
@@ -1396,6 +1468,8 @@ async function main() {
         gateway,
         clients,
         startupStartedAt: startedAt,
+        requestTimings,
+        updateOwnedProcessPids: (pids) => { ownedProcessPids = pids; ownedProcessTreeCaptured = true; },
       });
     }
   } catch (error) {
@@ -1460,15 +1534,22 @@ async function main() {
       complete: acceptance.ownedProcessCleanup && acceptance.listenerCleanup && acceptance.mockProviderCleanup,
       elapsedMs: result.observations.cleanupElapsedMs,
     };
-    const runtimeSafetyComplete = acceptance.complete
-      && events.snapshot().overflow === false
-      && mock.capExceeded === false;
+    const eventEvidence = events.snapshot();
+    const finalization = finalizeCheckpointBResult({
+      startupAcceptance: result.observations.startupAcceptance.complete === true,
+      finalCleanup: result.observations.finalCleanup.complete === true,
+      eventEvidence,
+      providerCapNotExceeded: mock.capExceeded === false,
+      operationStatus: operationSummary?.status ?? null,
+    });
+    const runtimeSafetyComplete = finalization.safetyComplete;
     result.observations.runtimeSafety = {
       status: runtimeSafetyComplete ? 'PASS' : 'BLOCKED',
       startupAcceptance: result.observations.startupAcceptance.complete,
       finalCleanup: result.observations.finalCleanup.complete,
-      eventEvidenceBounded: events.snapshot().overflow === false,
-      providerCapNotExceeded: mock.capExceeded === false,
+      eventEvidenceBounded: finalization.eventEvidenceBounded,
+      providerCapNotExceeded: finalization.providerCapNotExceeded,
+      finalizationComplete: finalization.finalizationComplete,
     };
     result.disposition = {
       'X01-04': acceptance.complete ? 'PASS' : 'BLOCKED',
@@ -1479,10 +1560,8 @@ async function main() {
       'X01-09': result.operationEvidence?.results.find((entry) => entry.caseId === 'X01-09')?.status ?? 'NOT_RUN',
       'X01-10-17': 'NOT_RUN',
     };
-    result.status = runtimeSafetyComplete
-      ? (operationSummary ? operationSummary.status : 'PASS')
-      : 'BLOCKED';
-    result.exitCode = result.status === 'PASS' ? 0 : 78;
+    result.status = finalization.status;
+    result.exitCode = finalization.exitCode;
     await fs.writeFile(path.join(evidenceDir, 'runtime-result.json'), `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600 });
     process.stdout.write(`EXP01B_RUNTIME_EVIDENCE ${JSON.stringify(result)}\n`);
   }

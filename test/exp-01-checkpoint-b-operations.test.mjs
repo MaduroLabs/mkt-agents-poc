@@ -9,6 +9,7 @@ import {
   runX0107SessionAndChat,
   runX0108StatusAndCancellation,
   runX0109ReconnectAndRecovery,
+  validateStandaloneOperationSelector,
   summarizeCheckpointBResults,
 } from '../experiments/exp-01/checkpoint-b-operations.mjs';
 
@@ -29,6 +30,7 @@ function syntheticAdapter({ includeOptional = true, malformedCode = 'INVALID_REQ
   let requestCount = 0;
   let sessionKey = null;
   let runCounter = 0;
+  let lastRpc = null;
   const methods = [
     CHECKPOINT_B_METHODS.health,
     CHECKPOINT_B_METHODS.agentsList,
@@ -42,7 +44,7 @@ function syntheticAdapter({ includeOptional = true, malformedCode = 'INVALID_REQ
     CHECKPOINT_B_METHODS.sessionsMessagesSubscribe,
   ];
   if (includeOptional) methods.push(CHECKPOINT_B_METHODS.modelsList, CHECKPOINT_B_METHODS.agent, CHECKPOINT_B_METHODS.agentWait);
-  const request = async (method, params) => {
+  const requestImpl = async (method, params) => {
     if (method === CHECKPOINT_B_METHODS.configPatch) throw Object.assign(new Error('synthetic expected denial'), { code: 'FORBIDDEN' });
     if (method === CHECKPOINT_B_METHODS.sessionsList && params.limit === 0) throw Object.assign(new Error('synthetic malformed parameters'), { code: malformedCode });
     if (method === CHECKPOINT_B_METHODS.sessionsCreate) {
@@ -55,7 +57,8 @@ function syntheticAdapter({ includeOptional = true, malformedCode = 'INVALID_REQ
         run = { runId: `run-${++runCounter}`, sessionKey: params.sessionKey, message: params.message };
         idempotentRuns.set(params.idempotencyKey, run);
         requestCount += 1;
-        providerRequests.push({ count: requestCount, method: 'POST', url: '/v1/chat/completions', messageMarker: true, correlationToken: params.message, expectedAssistantMarker: assistantMarker });
+        const delayed = params.message.includes('EXP01-CANCEL') || params.message.includes('EXP01-X0109');
+        providerRequests.push({ count: requestCount, method: 'POST', url: '/v1/chat/completions', messageMarker: true, correlationToken: params.message, expectedAssistantMarker: assistantMarker, delayed, inFlight: delayed });
         if (!params.message.includes('EXP01-CANCEL') || finalForCancel) {
           events.push({ event: 'chat', payload: { runId: run.runId, sessionKey: run.sessionKey, state: 'delta', deltaText: `${assistantMarker}-PART-1` } });
           events.push({ event: 'chat', payload: { runId: run.runId, sessionKey: run.sessionKey, state: 'final', message: { role: 'assistant', content: `${assistantMarker}-PART-1-PART-2` } } });
@@ -80,9 +83,22 @@ function syntheticAdapter({ includeOptional = true, malformedCode = 'INVALID_REQ
     if (method === CHECKPOINT_B_METHODS.sessionsMessagesSubscribe) return { key: params.key, subscriptionId: params.subscriptionId };
     if (method === CHECKPOINT_B_METHODS.health) return { ok: true };
     if (method === CHECKPOINT_B_METHODS.agentsList) return { agents: [] };
-    if (method === CHECKPOINT_B_METHODS.sessionsList) return { sessions: sessionKey ? [{ key: sessionKey }] : [] };
+    if (method === CHECKPOINT_B_METHODS.sessionsList) {
+      const runs = [...idempotentRuns.values()].filter((entry) => entry.sessionKey === sessionKey);
+      return { sessions: sessionKey ? [{ key: sessionKey, runIds: runs.map((entry) => entry.runId) }] : [] };
+    }
     if (method === CHECKPOINT_B_METHODS.modelsList) return { models: [] };
     return { ok: true };
+  };
+  const request = async (method, params) => {
+    try {
+      const response = await requestImpl(method, params);
+      lastRpc = { method, ok: true };
+      return response;
+    } catch (error) {
+      lastRpc = { method, ok: false };
+      throw error;
+    }
   };
   const adapter = createPublicOperationAdapter({
     request,
@@ -95,9 +111,10 @@ function syntheticAdapter({ includeOptional = true, malformedCode = 'INVALID_REQ
     },
     releaseDelayedProvider: () => {},
     providerSnapshot: async () => ({ requestCount, capExceeded: requestCount > CHECKPOINT_B_LIMITS.maxMockRequests }),
+    rpcAuditSnapshot: async () => ({ last: lastRpc }),
     disconnect: async () => ({ closed: true, generationBefore: 'g1' }),
-    reconnect: async () => ({ authenticated: true, generationBefore: 'g1', generationAfter: 'g2' }),
-    restartGateway: async () => ({ owned: true, sameProfile: true, oldExited: true, authenticated: true, generationBefore: 'g2', generationAfter: 'g3' }),
+    reconnect: async () => ({ authenticated: true, generationBefore: 'g1', generationAfter: 'g2', authLifecycle: { distinct: true, authenticated: true } }),
+    restartGateway: async () => ({ owned: true, sameProfile: true, oldExited: true, newProcessTreeCaptured: true, authenticated: true, generationBefore: 'g2', generationAfter: 'g3', authLifecycle: { distinct: true, authenticated: true } }),
     adminRequest: request,
     authority: { role: 'operator', scopes: ['operator.read', 'operator.write'] },
     authorityIdentity: { deviceId: 'least-priv-device' },
@@ -109,12 +126,12 @@ function syntheticAdapter({ includeOptional = true, malformedCode = 'INVALID_REQ
 }
 
 function validAuthCases(overrides = {}) {
-  const negative = (errorCode) => ({ rejected: true, errorCode, unauthorizedRpcCount: 0, providerRequestCount: 0, effectiveAuthority: null, sideEffects: { rpcDispatched: false, providerDispatched: false } });
+  const negative = (errorCode, extra = {}) => ({ rejected: true, errorCode, unauthorizedRpcCount: 0, providerRequestCount: 0, effectiveAuthority: null, sideEffects: { rpcDispatched: false, providerDispatched: false }, ...extra });
   return {
     'invalid-bootstrap': async () => negative('AUTH_BOOTSTRAP_TOKEN_INVALID'),
     'incompatible-protocol': async () => negative('PROTOCOL_MISMATCH'),
     'invalid-signature': async () => negative('DEVICE_AUTH_SIGNATURE_INVALID'),
-    'challenge-replay': async () => negative('DEVICE_AUTH_NONCE_MISMATCH'),
+    'challenge-replay': async () => negative('DEVICE_AUTH_NONCE_MISMATCH', { challengeCount: 2, distinctChallengeCount: 2, replayAttempted: true }),
     'unpaired-device': async () => negative('PAIRING_REQUIRED'),
     'revoked-device': async () => negative('DEVICE_AUTH_DEVICE_ID_MISMATCH'),
     'synthetic-pairing': async () => ({ paired: true, reconnected: true, helloObserved: true, identityDistinct: true, effectiveAuthority: { role: 'operator', scopes: ['operator.read', 'operator.write'] }, unauthorizedRpcCount: 0, providerRequestCount: 0 }),
@@ -151,6 +168,14 @@ test('X01-06 requires effective authority, a separate admin identity and exact d
   assert.equal(outcome.malformedParameters.status, 'PASS');
   const wrongCode = await runX0106LeastPrivilege(syntheticAdapter({ malformedCode: 'FORBIDDEN' }).adapter);
   assert.equal(wrongCode.status, 'FAIL');
+  const noRpcAudit = syntheticAdapter();
+  noRpcAudit.adapter.rpcAuditSnapshot = undefined;
+  const unaudited = await runX0106LeastPrivilege(noRpcAudit.adapter);
+  assert.equal(unaudited.status, 'FAIL');
+  const nonAdmin = syntheticAdapter();
+  nonAdmin.adapter.adminAuthority = { role: 'operator', scopes: ['operator.read', 'operator.write'] };
+  const missingAdminScope = await runX0106LeastPrivilege(nonAdmin.adapter);
+  assert.equal(missingAdminScope.status, 'BLOCKED');
 });
 
 test('X01-07 requires provider correlation, assistant deltas/final and assistant history', async () => {
@@ -215,4 +240,10 @@ test('summary enforces selected-case completeness and records the first stop', (
   assert.equal(summary.complete, false);
   assert.deepEqual(summary.missingCaseIds, ['X01-06']);
   assert.deepEqual(summary.firstNonPass, { caseId: 'X01-05', status: 'BLOCKED' });
+});
+
+test('unsupported standalone selectors are rejected before runtime startup', () => {
+  assert.equal(validateStandaloneOperationSelector('x01-08').accepted, false);
+  assert.equal(validateStandaloneOperationSelector('x01-09').status, 'BLOCKED');
+  assert.equal(validateStandaloneOperationSelector('x01-05').accepted, true);
 });

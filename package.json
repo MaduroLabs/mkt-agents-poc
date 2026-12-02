@@ -8,7 +8,7 @@
   },
   "packageManager": "pnpm@12.16.1",
   "scripts": {
-    "test": "node --test test/knowledge-baseline.test.mjs test/exp-01-public-imports.test.mjs test/exp-01-harness-safety.test.mjs test/exp-01-docker-boundary.test.mjs test/exp-01-checkpoint-b-operations.test.mjs",
+    "test": "node --test test/knowledge-baseline.test.mjs test/exp-01-public-imports.test.mjs test/exp-01-harness-safety.test.mjs test/exp-01-docker-boundary.test.mjs test/exp-01-checkpoint-b-operations.test.mjs test/exp-01-runtime-finalization.test.mjs",
     "test:docker-lifecycle": "node --test test/exp-01-docker-lifecycle.test.mjs",
     "check:knowledge": "node scripts/check-knowledge.mjs"
   },

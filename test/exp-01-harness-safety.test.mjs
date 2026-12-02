@@ -38,7 +38,7 @@ const safeEnv = {
 test('default pnpm test enumerates only deterministic unit tests', () => {
   assert.equal(
     packageJson.scripts.test,
-    'node --test test/knowledge-baseline.test.mjs test/exp-01-public-imports.test.mjs test/exp-01-harness-safety.test.mjs test/exp-01-docker-boundary.test.mjs test/exp-01-checkpoint-b-operations.test.mjs',
+    'node --test test/knowledge-baseline.test.mjs test/exp-01-public-imports.test.mjs test/exp-01-harness-safety.test.mjs test/exp-01-docker-boundary.test.mjs test/exp-01-checkpoint-b-operations.test.mjs test/exp-01-runtime-finalization.test.mjs',
   );
   assert.doesNotMatch(packageJson.scripts.test, /checkpoint-b-runtime|openclaw\.mjs|gateway\b/iu);
 });
@@ -171,7 +171,7 @@ test('runtime binds health completion to SDK close/timing state and defers PASS 
   assert.match(runtimeSource, /client\.request\('health',[\s\S]*\{ signal \}/iu);
   assert.match(runtimeSource, /refusing SDK reconnect after terminal authentication state, deadline or cleanup/iu);
   assert.match(runtimeSource, /runtimeSafetyComplete/iu);
-  assert.match(runtimeSource, /result\.status = runtimeSafetyComplete/iu);
+  assert.match(runtimeSource, /result\.status = finalization\.status/iu);
   assert.match(runtimeSource, /result\.exitCode = result\.status === 'PASS' \? 0 : 78/iu);
   assert.match(runtimeSource, /startupMockRequestCount/iu);
   assert.match(runtimeSource, /mock\.releaseDelayed/iu);

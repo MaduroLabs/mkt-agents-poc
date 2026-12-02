@@ -16,6 +16,7 @@ import {
   policyPasses,
 } from '../docker/exp-01b/docker-policy.mjs';
 import { isCompleteDockerIsolationProof } from '../experiments/exp-01/isolation-contracts.mjs';
+import { validateStandaloneOperationSelector } from '../experiments/exp-01/checkpoint-b-operations.mjs';
 
 const execFileAsync = promisify(execFile);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -593,6 +594,8 @@ async function main() {
     return;
   }
   if (!options.mode) throw new Error('refusing Docker preparation: choose one explicit mode');
+  const selector = validateStandaloneOperationSelector(options.mode);
+  if (!selector.accepted) throw new Error(`refusing Docker preparation: ${selector.reason}`);
   const runId = `${options.mode}-${Date.now()}`;
   const releaseLock = await acquireExecutionLock(runId);
   try {

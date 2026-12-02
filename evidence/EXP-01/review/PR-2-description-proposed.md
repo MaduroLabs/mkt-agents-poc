@@ -2,7 +2,7 @@
 
 ## Summary
 
-Resolves RV-EXP01-20 through RV-EXP01-25 for the Checkpoint B runtime-operation harness on `poc/exp-01`. Accepted X01-04 startup/readiness/challenge/isolation behavior remains preserved. No Gateway, Docker, provider, model inference, or Checkpoint C execution was performed on Ubuntu.
+Resolves RV-EXP01-20 through RV-EXP01-30 for the Checkpoint B runtime-operation harness on `poc/exp-01`. Accepted X01-04 startup/readiness/challenge/isolation behavior remains preserved. No Gateway, Docker, provider, model inference, or Checkpoint C execution was performed on Ubuntu.
 
 ### Harness corrections
 
@@ -14,11 +14,16 @@ Resolves RV-EXP01-20 through RV-EXP01-25 for the Checkpoint B runtime-operation 
 - Requires public `agent`/`agent.wait` status, remote aborted terminal evidence, owned-session prerequisites, and session abort scope.
 - Adds controlled disconnect/reconnect generations, subscription/history/status reconciliation, owned same-profile restart proof, and no-blind-resend accounting.
 - Adds per-run provider barriers, stale-barrier rejection, the physical request cap, bounded bodies/events/evidence, bounded deadlines, and delayed-provider cleanup.
+- Fixes finalization scope so evidence and cleanup remain valid after success, early startup failure, timeout, and operation failure; adds an executable finalization-control-flow regression suite.
+- Requires challenge replay to use distinct challenge payloads, records actual SDK signing/RPC dispatch observations, and keeps unsupported synthetic revocation explicitly BLOCKED.
+- Binds assistant markers to the causal provider request, requires audited denial evidence beyond provider-request absence, and validates the separate admin helper's effective `operator.admin` authority.
+- Corrects restart wrapper replacement and owned process-tree capture, records distinct authentication lifecycle state per connection generation, and rejects unsupported X01-08/X01-09 standalone selectors before runtime startup.
 
 ### Verification
 
 - Node v24.22.3 x86-64 syntax checks: PASS.
-- Focused Checkpoint B operation tests: 9/9 PASS.
+- Focused Checkpoint B operation tests: 10/10 PASS.
+- Finalization control-flow regression tests: 4/4 PASS.
 - Docker boundary/evidence tests: 6/6 PASS.
 - `check:knowledge`: PASS; approved P0 and all eight knowledge hashes unchanged.
 - `git diff --check`: PASS.
@@ -26,7 +31,7 @@ Resolves RV-EXP01-20 through RV-EXP01-25 for the Checkpoint B runtime-operation 
 
 ### Runtime limitations
 
-- X01-05–09 remain NOT_RUN; these changes are harness preparation only.
+- X01-05 and X01-06 are the next runtime-validation targets; they remain NOT_RUN on Ubuntu. X01-07–09 remain NOT_RUN and are not claimed ready solely from synthetic fixtures.
 - The qualified ARM64 Docker image remains the primary runtime-validation environment and must be requalified before execution.
 - Hard Budget Validation Gate remains OPEN.
 - No external providers, real credentials, model downloads, Core modifications, merge, or Checkpoint C work were performed.
