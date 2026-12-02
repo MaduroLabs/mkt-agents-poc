@@ -629,3 +629,53 @@ Sanitized evidence is
 Ignored raw per-run evidence remains at
 `evidence/EXP-01/docker/x01-04-1796226802381/`. The Hard Budget Validation
 Gate remains `OPEN`; no automatic retry, Checkpoint C or merge was performed.
+
+## EXP-01B temporary storage capacity correction — X01-04/X01-05 recovery
+
+This bounded correction started from `6a17a9708bdef3d8ef6f91c4fd243e81b3f41236`
+in `/Users/maduro/Developer/mkt-agents-poc` on `poc/exp-01`. The Owner-approved
+deviation changed only the EXP-01B `/tmp` tmpfs from `64m` to `768m`.
+`/run` remains `16m`; state and evidence tmpfs remain `256m` each. The
+`rw,noexec,nosuid,nodev`, UID/GID `10001`, mode `700`, network-none,
+read-only-root, non-root, dropped-capability, `no-new-privileges`, memory,
+swap, CPU, PID, log-rotation and restart constraints were preserved. Docker
+Desktop settings were not changed.
+
+The policy and verification tests now derive all tmpfs arguments from explicit
+configuration and validate actual `HostConfig.Tmpfs` options, not only mount
+targets. Direct Docker inspection confirmed `/tmp` `size=768m` and all other
+flags/limits. The complete deterministic suite passed `71/71`, knowledge
+verification passed, and `git diff --check` passed under Node `v24.22.3` ARM64
+and pnpm `12.16.1`.
+
+The first fresh probe after the policy edit exposed a launcher defect: valid
+probe evidence lacked a probe-only status/exit code and the host returned
+`78`. That fail-closed defect was corrected and regression-tested. The
+corrected probe `probe-only-1796231112999` passed with exit `0`, all mandatory
+probes passed, and owned-container/volume cleanup was verified.
+
+The first and only X01-04 attempt for this correction was
+`x01-04-1796231151194`. Its fresh probe passed, but the reused project image
+still contained the previous `runtime-boundary.json`; the host proof digest
+therefore did not match the image runtime template. The runtime correctly
+rejected the stale proof before Gateway startup with exit `78`. No Gateway
+PID/listener, SDK hello, readiness response, provider request or plugin
+capacity observation was produced in this attempt. Cleanup and inventory
+completed successfully with zero owned containers and volumes.
+
+The image was then requalified without a dependency rebuild by layering only
+the reviewed policy file. The new exact project image is
+`sha256:4591619995ac672b3724617170590cc46760f274f8b30a4d6e20efcd56597e6e`,
+Linux ARM64, with the same pinned packages and base digest. A fresh
+post-requalification isolation probe `probe-only-1796231234938` passed with
+exit `0`. No second Gateway/X01-04 attempt was made because the authorization
+prohibits automatic runtime retries.
+
+X01-04 is `BLOCKED_BEFORE_GATEWAY_STARTUP` for this correction attempt;
+X01-05 and X01-06 are `NOT_RUN`. The X01-06 conditional release does not
+apply because the observed blocker was stale image/profile binding, not an
+unsupported authentication scenario. X01-07–09 and X01-10–17 remain
+`NOT_RUN`. Absence of the prior plugin source-capture error after the 768 MiB
+change remains unverified. Sanitized evidence is
+[`tmpfs768-x0104-runtime-review.json`](../../../evidence/EXP-01/review/tmpfs768-x0104-runtime-review.json).
+The Hard Budget Validation Gate remains `OPEN`.

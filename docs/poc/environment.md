@@ -313,3 +313,30 @@ No tmpfs or other resource limit was increased. X01-05 and X01-06 were not
 run; X01-06's conditional exception did not apply because the blocker was
 resource capacity, not an unsupported authentication scenario. See the
 sanitized record [`mac-x0104-x0105-runtime-review.json`](../../evidence/EXP-01/review/mac-x0104-x0105-runtime-review.json).
+
+## EXP-01B temporary storage capacity correction — X01-04/X01-05 recovery
+
+The Owner-approved change increased only the runtime container's `/tmp`
+tmpfs from `64m` to `768m`. Exact direct Docker inspection confirmed the
+new capacity and preserved `rw,noexec,nosuid,nodev`, UID/GID `10001`, mode
+`700`; `/run` remains `16m` and the two PoC state/evidence mounts remain
+`256m`. Memory `2g`, memory+swap `3g`, CPU `2`, PID limit `256`, JSON log
+rotation, no restart, network-none, read-only root, non-root, dropped
+capabilities, no-new-privileges and no-host-mounts were unchanged.
+
+The policy now validates actual tmpfs option strings. Final host verification
+passed `71/71` deterministic tests, `pnpm check:knowledge`, and
+`git diff --check` under Node `v24.22.3` ARM64 and pnpm `12.16.1`.
+
+The first probe after the policy edit returned valid proof but exposed a
+launcher status/exit-code defect; it was corrected and the next probe passed
+with exit `0`. The single X01-04 attempt then stopped before Gateway startup
+because the reused image still contained the prior runtime-boundary template,
+so the runtime rejected the stale proof. No Gateway or provider ran in that
+attempt; cleanup left zero owned resources. A replacement image containing the
+updated template was qualified at
+`sha256:4591619995ac672b3724617170590cc46760f274f8b30a4d6e20efcd56597e6e`,
+and a fresh post-requalification isolation probe passed. No second Gateway
+attempt was made. X01-05/X01-06 remain `NOT_RUN`; the prior plugin source
+capture error is not yet re-tested under the corrected capacity. See
+[`tmpfs768-x0104-runtime-review.json`](../../evidence/EXP-01/review/tmpfs768-x0104-runtime-review.json).

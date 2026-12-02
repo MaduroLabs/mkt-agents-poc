@@ -398,6 +398,8 @@ async function probeOnly(runId, before, profileDigest) {
     const after = await dockerSnapshot();
     const evidence = {
       mode: 'probe-only',
+      status: proofValid ? 'PASS' : 'BLOCKED',
+      exitCode: probeOnlyResultExitCode(proofValid),
       image,
       baseDigest: DOCKER_IMAGE.baseDigest,
       proof: rawProof,
@@ -413,6 +415,10 @@ async function probeOnly(runId, before, profileDigest) {
   } finally {
     if (container) await ensureOwnedContainerRemoved(container.id);
   }
+}
+
+export function probeOnlyResultExitCode(proofValid) {
+  return proofValid === true ? 0 : 78;
 }
 
 export function validateCheckpointBContainerEvidence({ operationCase, expectedAttemptId = null, executionExitCode, structuredEvidence, cleanupComplete, outputTruncated }) {

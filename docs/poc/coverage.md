@@ -287,3 +287,21 @@ The Hard Budget Validation Gate remains open.
 | X01-10–17 | `NOT_RUN` | Outside this release |
 
 Sanitized evidence: [`mac-x0104-x0105-runtime-review.json`](../../evidence/EXP-01/review/mac-x0104-x0105-runtime-review.json). The Hard Budget Validation Gate remains open.
+
+## EXP-01B temporary storage capacity correction — current recovery
+
+| Area | Status | Evidence / limitation |
+| --- | --- | --- |
+| Approved resource deviation | `PASS` | Only `/tmp` changed from 64 MiB to 768 MiB; all other limits and security flags preserved |
+| Actual tmpfs inspection | `PASS` | Docker `HostConfig.Tmpfs` confirmed 768 MiB `/tmp`, 16 MiB `/run`, 256 MiB state/evidence mounts and exact flags |
+| Deterministic verification | `PASS` | `71/71` tests, knowledge checks and `git diff --check` passed |
+| Fresh isolation after correction | `PASS` | Corrected probe and post-requalification probe exited 0 with complete mandatory results and cleanup |
+| Image requalification | `PASS` | New exact project image `sha256:4591619995ac672b3724617170590cc46760f274f8b30a4d6e20efcd56597e6e`; dependencies reused |
+| X01-04 attempt | `BLOCKED_BEFORE_GATEWAY_STARTUP` | Fresh proof passed, but the reused image contained a stale policy template; runtime rejected the mismatched proof fail-closed |
+| Resource sufficiency after correction | `NOT_VERIFIED` | No second Gateway attempt was permitted, so the prior plugin source-capture error was not re-tested |
+| X01-05 | `NOT_RUN` | X01-04 did not start Gateway and automatic retry was prohibited |
+| X01-06 | `NOT_RUN` | Conditional release did not apply; blocker was stale image/profile binding |
+| X01-07–09 | `NOT_RUN` | Explicitly excluded |
+| X01-10–17 | `NOT_RUN` | Outside this release |
+
+Sanitized evidence: [`tmpfs768-x0104-runtime-review.json`](../../evidence/EXP-01/review/tmpfs768-x0104-runtime-review.json). The Hard Budget Validation Gate remains open.

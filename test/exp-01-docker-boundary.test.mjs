@@ -18,7 +18,7 @@ import {
   MANDATORY_DOCKER_PROBES,
 } from '../experiments/exp-01/isolation-contracts.mjs';
 import { createBoundedCapture } from '../docker/exp-01b/bounded-output.mjs';
-import { validateCheckpointBContainerEvidence } from '../scripts/run-exp-01b-docker.mjs';
+import { probeOnlyResultExitCode, validateCheckpointBContainerEvidence } from '../scripts/run-exp-01b-docker.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const runnerSource = readFileSync(path.join(repoRoot, 'scripts', 'run-exp-01b-docker.mjs'), 'utf8');
@@ -40,6 +40,7 @@ function inspectedFixture(overrides = {}) {
       PidsLimit: DOCKER_LIMITS.pidsLimit,
       LogConfig: { Type: 'json-file', Config: { ...DOCKER_LIMITS.logOptions } },
       RestartPolicy: { Name: 'no' },
+      Tmpfs: { ...DOCKER_LIMITS.tmpfs },
     },
     Mounts: [
       { Type: 'tmpfs', Destination: '/tmp' },
@@ -78,6 +79,23 @@ test('Docker host inspection requires every actual boundary and resource control
   assert.equal(isOwnedResource(inspected[0]), true);
   assert.equal(policyPasses(inspected), true);
   assert.equal(inspectMatchesPolicy(inspected).noHostMounts, true);
+  assert.equal(inspectMatchesPolicy(inspected).tmpfsOptions, true);
+
+  const args = dockerResourceArgs({ name: 'owned', image: 'image:tag' });
+  assert.ok(args.includes('/tmp:rw,noexec,nosuid,nodev,size=768m,uid=10001,gid=10001,mode=700'));
+  assert.equal(args.includes('/tmp:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=700'), false);
+  assert.equal(inspectMatchesPolicy(inspectedFixture({
+    HostConfig: {
+      ...inspected[0].HostConfig,
+      Tmpfs: { ...DOCKER_LIMITS.tmpfs, '/tmp': DOCKER_LIMITS.tmpfs['/tmp'].replace('size=768m', 'size=64m') },
+    },
+  })).tmpfsOptions, false);
+  assert.equal(inspectMatchesPolicy(inspectedFixture({
+    HostConfig: {
+      ...inspected[0].HostConfig,
+      Tmpfs: { ...DOCKER_LIMITS.tmpfs, '/tmp': DOCKER_LIMITS.tmpfs['/tmp'].replace('noexec', 'exec') },
+    },
+  })).tmpfsOptions, false);
 
   assert.equal(policyPasses(inspectedFixture({ HostConfig: { ...inspected[0].HostConfig, NetworkMode: 'host' } })), false);
   assert.equal(policyPasses(inspectedFixture({ Mounts: [{ Type: 'bind', Destination: '/Users' }] })), false);
@@ -129,6 +147,13 @@ test('Docker lifecycle scripts use project ownership and never global prune', ()
   assert.match(cleanupSource, /isOwnedResource/iu);
   assert.doesNotMatch(cleanupSource, /docker\s+(system|volume|image)\s+prune/iu);
   assert.doesNotMatch(cleanupSource, /builder\s+prune/iu);
+});
+
+test('successful Docker isolation probes expose a zero launcher exit code', () => {
+  assert.equal(probeOnlyResultExitCode(true), 0);
+  assert.equal(probeOnlyResultExitCode(false), 78);
+  assert.match(runnerSource, /status: proofValid \? 'PASS' : 'BLOCKED'/iu);
+  assert.match(runnerSource, /exitCode: probeOnlyResultExitCode\(proofValid\)/iu);
 });
 
 test('runtime output capture stays bounded while retaining truncation evidence', () => {

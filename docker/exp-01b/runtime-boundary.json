@@ -29,6 +29,12 @@
     "/workspace/.poc-local",
     "/workspace/evidence/EXP-01"
   ],
+  "temporaryPathOptions": {
+    "/tmp": "rw,noexec,nosuid,nodev,size=768m,uid=10001,gid=10001,mode=700",
+    "/run": "rw,noexec,nosuid,nodev,size=16m,uid=10001,gid=10001,mode=700",
+    "/workspace/.poc-local": "rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=700",
+    "/workspace/evidence/EXP-01": "rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=700"
+  },
   "hostMounts": [],
   "credentials": "none",
   "gatewayExecution": "not executed during preparation",

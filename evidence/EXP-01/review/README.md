@@ -54,3 +54,10 @@ formal X01-04 runtime attempt and its complete cleanup. It also records the
 observed `/tmp` tmpfs insufficiency for OpenClaw plugin source capture and the
 fail-closed decision not to run X01-05 or the conditional X01-06 case. It
 contains no credentials, signing material, raw logs or runtime state.
+
+`tmpfs768-x0104-runtime-review.json` records the Owner-approved `/tmp`
+capacity change from 64 MiB to 768 MiB, exact Docker policy inspection, the
+probe launcher exit-status correction, image requalification and the single
+X01-04 attempt that stopped before Gateway startup on stale image/profile
+binding. It records X01-05 and X01-06 as not run and contains no credentials,
+raw logs or runtime state.

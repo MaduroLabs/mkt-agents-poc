@@ -15,6 +15,12 @@ export const DOCKER_LIMITS = Object.freeze({
   logDriver: 'json-file',
   logOptions: Object.freeze({ 'max-size': '5m', 'max-file': '2' }),
   restart: 'no',
+  tmpfs: Object.freeze({
+    '/tmp': 'rw,noexec,nosuid,nodev,size=768m,uid=10001,gid=10001,mode=700',
+    '/run': 'rw,noexec,nosuid,nodev,size=16m,uid=10001,gid=10001,mode=700',
+    '/workspace/.poc-local': 'rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=700',
+    '/workspace/evidence/EXP-01': 'rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=700',
+  }),
 });
 
 export const DOCKER_IMAGE = Object.freeze({
@@ -22,7 +28,7 @@ export const DOCKER_IMAGE = Object.freeze({
   tag: 'node-24.22.3-pnpm-12.16.1',
   // Qualified project image identity from the reviewed Docker preparation.
   // This is intentionally distinct from the base image digest below.
-  projectImageId: 'sha256:3a3d012ea398e8efaf61b0016a969341c0ed372820842b3007a7c0249297fa77',
+  projectImageId: 'sha256:4591619995ac672b3724617170590cc46760f274f8b30a4d6e20efcd56597e6e',
   baseReference: 'node:24.22.3-bookworm-slim',
   baseDigest: 'sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530',
 });
@@ -66,14 +72,11 @@ export function dockerResourceArgs({ name, image, command = [], env = {} } = {})
     '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges:true',
     '--read-only',
-    '--tmpfs', '/tmp:rw,noexec,nosuid,nodev,size=64m,uid=10001,gid=10001,mode=700',
-    '--tmpfs', '/run:rw,noexec,nosuid,nodev,size=16m,uid=10001,gid=10001,mode=700',
-    '--tmpfs', '/workspace/.poc-local:rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=700',
-    '--tmpfs', '/workspace/evidence/EXP-01:rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=700',
     '-e', 'HOME=/home/poc',
     '-e', 'TMPDIR=/tmp',
     '-e', 'NODE_NO_WARNINGS=1',
   ];
+  for (const [target, options] of Object.entries(DOCKER_LIMITS.tmpfs)) args.push('--tmpfs', `${target}:${options}`);
   for (const [key, value] of Object.entries(env)) args.push('-e', `${key}=${value}`);
   for (const [key, value] of Object.entries(ownedLabels())) args.push('--label', `${key}=${value}`);
   args.push(image, ...command);
@@ -99,9 +102,11 @@ export function inspectMatchesPolicy(inspect) {
   const mountTargets = mounts.length > 0
     ? mounts.map((mount) => mount.Destination ?? mount.Target)
     : Object.keys(configuredTmpfs);
-  const allowedTmpfsTargets = ['/tmp', '/run', '/workspace/.poc-local', '/workspace/evidence/EXP-01'];
+  const allowedTmpfsTargets = Object.keys(DOCKER_LIMITS.tmpfs);
   const exactTmpfsTargets = mountTargets.length === allowedTmpfsTargets.length
     && allowedTmpfsTargets.every((target) => mountTargets.includes(target));
+  const exactTmpfsOptions = Object.keys(configuredTmpfs).length === allowedTmpfsTargets.length
+    && Object.entries(DOCKER_LIMITS.tmpfs).every(([target, options]) => configuredTmpfs[target] === options);
   const noHostMounts = mounts.length > 0
     ? mounts.every((mount) => mount.Type === 'tmpfs')
     : Object.keys(configuredTmpfs).length > 0;
@@ -126,6 +131,7 @@ export function inspectMatchesPolicy(inspect) {
     noRestart: host?.RestartPolicy?.Name === '' || host?.RestartPolicy?.Name === DOCKER_LIMITS.restart,
     noHostMounts,
     allowedTmpfsTargets: exactTmpfsTargets,
+    tmpfsOptions: exactTmpfsOptions,
   };
 }
 
