@@ -94,6 +94,13 @@ function readSessionKey(value) {
     ?? null;
 }
 
+function readSessionId(value) {
+  const record = asRecord(value);
+  return readString(record?.sessionId)
+    ?? readString(asRecord(record?.session)?.sessionId)
+    ?? null;
+}
+
 function errorObservation(error) {
   const record = asRecord(error);
   const details = asRecord(record?.details);
@@ -407,10 +414,10 @@ export async function runX0105AuthenticationCases({ cases = {} } = {}) {
         && observation?.transportFailure !== true
         && observation?.timeout !== true
         && observation?.missingAdvertisement !== true
-        && (caseId !== 'challenge-replay' || (observation?.challengeCount >= 2 && observation?.distinctChallengeCount >= 2 && observation?.replayAttempted === true))
+        && (caseId !== 'challenge-replay' || (observation?.challengeCount >= 2 && observation?.distinctChallengeCount >= 2 && observation?.distinctHandshakeAttemptCount >= 2 && observation?.replayAttempted === true))
         && observation?.unauthorizedRpcCount === 0
         && observation?.providerRequestCount === 0
-        && observation?.effectiveAuthority == null
+        && observation?.unexpectedAuthenticatedHello !== true
         && observation?.sideEffects?.rpcDispatched === false
         && observation?.sideEffects?.providerDispatched === false
         && (caseId !== 'revoked-device' || (observation?.revocationAccepted === true && observation?.revokedDeviceTokenCaptured === true && observation?.reconnectedWithRevokedToken === true));
@@ -465,36 +472,54 @@ export async function runX0107SessionAndChat(adapter, { sessionKey = `exp01-x010
   const idempotencyKey = `exp01-x0107-idem-${randomUUID()}`;
   const createParams = { key: sessionKey, idempotencyKey: `exp01-x0107-create-${randomUUID()}` };
   const sendParams = { sessionKey, message: marker, idempotencyKey };
+  let resolvedSessionKey = null;
+  let sessionId = null;
+  let runId = null;
+  let providerDispatchObserved = false;
+  let terminalState = null;
   try {
     const before = await providerSnapshot(adapter, caseId);
     const created = await request(adapter, caseId, CHECKPOINT_B_METHODS.sessionsCreate, createParams);
-    const resolvedSessionKey = readSessionKey(created) ?? sessionKey;
+    resolvedSessionKey = readSessionKey(created);
+    sessionId = readSessionId(created);
+    if (!resolvedSessionKey) throw new ProviderEvidenceError(`${caseId}: sessions.create did not return the accepted session key`);
     sendParams.sessionKey = resolvedSessionKey;
+    if (sessionId) sendParams.sessionId = sessionId;
     const accepted = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatSend, sendParams);
-    const runId = readRunId(accepted);
+    runId = readRunId(accepted);
     if (!runId) throw new ProviderEvidenceError(`${caseId}: chat acceptance did not return a run identity`);
-    const afterAccepted = await providerSnapshot(adapter, caseId);
     const providerRecord = await waitForProvider(adapter, caseId, (record) => record?.correlationToken === marker, marker);
+    providerDispatchObserved = true;
+    const afterProviderBarrier = await providerSnapshot(adapter, caseId);
     const duplicate = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatSend, sendParams);
     const duplicateRunId = readRunId(duplicate);
     const afterDuplicate = await providerSnapshot(adapter, caseId);
     if (!duplicateRunId || duplicateRunId !== runId) throw new ProviderEvidenceError(`${caseId}: duplicate idempotency response did not replay original run identity`);
-    const acceptedDelta = providerDelta(before, afterAccepted, caseId);
-    const duplicateDelta = providerDelta(afterAccepted, afterDuplicate, caseId);
+    const acceptedDelta = providerDelta(before, afterProviderBarrier, caseId);
+    const duplicateDelta = providerDelta(afterProviderBarrier, afterDuplicate, caseId);
     const waitForEvent = makeWaitForEvent(adapter, caseId);
     const delta = await waitForEvent((event) => event?.event === 'chat' && event?.payload?.runId === runId && event?.payload?.sessionKey === resolvedSessionKey && event?.payload?.state === 'delta', CHECKPOINT_B_LIMITS.runMs);
     const terminal = await waitForEvent((event) => event?.event === 'chat' && event?.payload?.runId === runId && event?.payload?.sessionKey === resolvedSessionKey && TERMINAL_CHAT_STATES.has(event?.payload?.state), CHECKPOINT_B_LIMITS.runMs);
-    const history = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatHistory, { sessionKey: resolvedSessionKey, limit: 50 });
+    terminalState = terminal?.payload?.state ?? null;
+    const historyParams = { sessionKey: resolvedSessionKey, limit: 50 };
+    if (sessionId) historyParams.sessionId = sessionId;
+    const history = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatHistory, historyParams);
     const assistantMarker = providerRecord.expectedAssistantMarker;
     const assistant = assistantHistoryMatch(history, { runId, sessionKey: resolvedSessionKey, assistantMarker });
     const assistantGenerated = Boolean(assistantMarker && eventText(delta).includes(assistantMarker) && eventText(terminal).includes(assistantMarker));
     const historyAssistant = Boolean(assistant && textFromContent(assistant.content ?? assistant.message ?? assistant.text).includes(assistantMarker));
+    const historySessionKey = readSessionKey(history);
+    const historySessionId = readSessionId(history);
+    const historyMatchesSession = historySessionKey === resolvedSessionKey && (!sessionId || historySessionId === sessionId);
+    const terminalHistoryConsistent = eventText(terminal) === textFromContent(assistant?.content ?? assistant?.message ?? assistant?.text);
     const finalAfterHistory = await providerSnapshot(adapter, caseId);
     const historyDelta = providerDelta(afterDuplicate, finalAfterHistory, caseId);
-    const pass = acceptedDelta === 1 && duplicateDelta === 0 && historyDelta === 0 && terminal?.payload?.state === 'final' && assistantGenerated && historyAssistant;
+    const executionOutcome = terminalState === 'final' ? 'success' : terminalState === 'error' ? 'failure' : terminalState === 'aborted' ? 'cancellation' : 'unknown';
+    const pass = acceptedDelta === 1 && duplicateDelta === 0 && historyDelta === 0 && executionOutcome === 'success' && assistantGenerated && historyAssistant && historyMatchesSession && terminalHistoryConsistent;
     return result(pass ? 'PASS' : 'FAIL', {
       caseId,
       sessionKey: resolvedSessionKey,
+      sessionId,
       idempotencyKey,
       createResponse: 'response-present',
       acceptedResponse: 'response-present',
@@ -506,6 +531,9 @@ export async function runX0107SessionAndChat(adapter, { sessionKey = `exp01-x010
       history: assistant ? 'assistant-history-match' : 'assistant-history-missing',
       assistantGenerated,
       historyAssistant,
+      historyMatchesSession,
+      terminalHistoryConsistent,
+      executionOutcome,
       providerRequestDelta: acceptedDelta + duplicateDelta + historyDelta,
       providerRequestDeltaBeforeDuplicate: acceptedDelta,
       providerRequestDeltaForDuplicate: duplicateDelta,
@@ -515,7 +543,17 @@ export async function runX0107SessionAndChat(adapter, { sessionKey = `exp01-x010
       noCannedTranscript: true,
     });
   } catch (error) {
-    return result(error instanceof UnsupportedPublicMethodError ? 'BLOCKED' : 'FAIL', { caseId, error: errorObservation(error), noCannedTranscript: true });
+    return result(error instanceof UnsupportedPublicMethodError ? 'BLOCKED' : 'FAIL', {
+      caseId,
+      error: errorObservation(error),
+      accepted: Boolean(runId),
+      sessionKey: resolvedSessionKey,
+      sessionId,
+      runId,
+      providerDispatchObserved,
+      executionOutcome: terminalState === 'error' ? 'failure' : terminalState === 'aborted' ? 'cancellation' : 'unknown',
+      noCannedTranscript: true,
+    });
   }
 }
 

@@ -277,13 +277,14 @@ function createMockProvider() {
     }
     if (res.destroyed) return;
     const now = Math.floor(Date.now() / 1000);
-    const common = { id: `chatcmpl-${marker}`, object: 'chat.completion.chunk', created: now, model: 'mock-model' };
+    const assistantMarker = assistantMarkerForCorrelation(message);
+    const common = { id: `chatcmpl-${assistantMarker}`, object: 'chat.completion.chunk', created: now, model: 'mock-model' };
     res.writeHead(200, {
       'content-type': 'text/event-stream',
       'cache-control': 'no-cache',
       connection: 'keep-alive',
     });
-    res.write(`data: ${JSON.stringify({ ...common, choices: [{ index: 0, delta: { role: 'assistant', content: `${marker}-PART-1` }, finish_reason: null }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ ...common, choices: [{ index: 0, delta: { role: 'assistant', content: `${assistantMarker}-PART-1` }, finish_reason: null }] })}\n\n`);
     res.write(`data: ${JSON.stringify({ ...common, choices: [{ index: 0, delta: { content: '-PART-2' }, finish_reason: null }] })}\n\n`);
     res.write(`data: ${JSON.stringify({ ...common, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
     res.end('data: [DONE]\n\n');
@@ -870,6 +871,10 @@ async function stopChild(child) {
 async function runRejectedAuthenticationProbe({ port, identity, token, disableSharedToken = false, bootstrapToken, deviceToken, password, preferBootstrapToken = false, minProtocol = 4, maxProtocol = 4, signerMode = 'valid', mock, label }) {
   const before = mock.requestCount;
   let observedError = null;
+  let authenticatedHelloObserved = false;
+  let effectiveAuthority = null;
+  let activeHandshakeAttemptId = null;
+  let handshakeAttemptCounter = 0;
   const signingEvents = [];
   const requestTimings = [];
   let probe;
@@ -886,13 +891,23 @@ async function runRejectedAuthenticationProbe({ port, identity, token, disableSh
       minProtocol,
       maxProtocol,
       signerMode,
+      connectionAttemptId: () => {
+        activeHandshakeAttemptId ??= `${label}-handshake-${++handshakeAttemptCounter}`;
+        return activeHandshakeAttemptId;
+      },
       onDeviceSigning: (event) => signingEvents.push(event),
+      onHello: (hello) => {
+        authenticatedHelloObserved = true;
+        effectiveAuthority = { role: hello?.auth?.role ?? null, scopes: hello?.auth?.scopes ?? null };
+      },
       onRequestTiming: (timing) => requestTimings.push(timing),
       onConnectError: (error) => {
         observedError = connectErrorObservation(error);
+        activeHandshakeAttemptId = null;
         resolve(true);
       },
       onClose: (_code, _reason, info) => {
+        activeHandshakeAttemptId = null;
         if (info?.connectError) {
           observedError = connectErrorObservation(info.connectError);
           resolve(true);
@@ -912,7 +927,9 @@ async function runRejectedAuthenticationProbe({ port, identity, token, disableSh
     transportFailure,
     timeout: rejected !== true,
     missingAdvertisement: observedError?.kind === 'missing-advertisement',
-    effectiveAuthority: null,
+    authenticatedHelloObserved,
+    unexpectedAuthenticatedHello: authenticatedHelloObserved,
+    effectiveAuthority,
     unauthorizedRpcCount: requestTimings.length,
     providerRequestCount: mock.requestCount - before,
     sideEffects: {
@@ -921,6 +938,8 @@ async function runRejectedAuthenticationProbe({ port, identity, token, disableSh
     },
     challengeCount: signingEvents.length,
     distinctChallengeCount: new Set(signingEvents.map((event) => event.payloadDigest).filter(Boolean)).size,
+    handshakeAttemptCount: new Set(signingEvents.map((event) => event.attemptId).filter(Boolean)).size,
+    distinctHandshakeAttemptCount: new Set(signingEvents.map((event) => event.attemptId).filter(Boolean)).size,
     replayAttempted: signingEvents.some((event) => event.replaySignatureUsed === true),
     label,
   };
@@ -1263,7 +1282,7 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
       },
     });
     if (caseId === 'X01-06') return runX0106LeastPrivilege(adapter);
-    if (caseId === 'X01-07') return runX0107SessionAndChat(adapter, { marker });
+    if (caseId === 'X01-07') return runX0107SessionAndChat(adapter, { marker: `${marker}-X01-07-${randomUUID()}` });
     if (caseId === 'X01-08') return runX0108StatusAndCancellation(adapter, { sessionKey: adapter.ownedSessionProof?.sessionKey, marker: `${marker} EXP01-CANCEL` });
     if (caseId === 'X01-09') return runX0109ReconnectAndRecovery(adapter, { sessionKey: adapter.ownedSessionProof?.sessionKey, marker: `${marker} EXP01-X0109 EXP01-RECOVERY-BARRIER` });
     throw new Error(`unknown Checkpoint B operation case: ${caseId}`);

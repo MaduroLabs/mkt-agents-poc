@@ -23,7 +23,19 @@ function eventWaiter(events) {
   };
 }
 
-function syntheticAdapter({ includeOptional = true, malformedCode = 'INVALID_REQUEST', finalForCancel = false } = {}) {
+function syntheticAdapter({
+  includeOptional = true,
+  malformedCode = 'INVALID_REQUEST',
+  finalForCancel = false,
+  providerDispatchDelayMs = 0,
+  duplicateDispatch = false,
+  wrongRunId = false,
+  wrongSessionKey = false,
+  missingProviderAccounting = false,
+  terminalState = 'final',
+  historyMode = 'assistant',
+  inconsistentAssistant = false,
+} = {}) {
   const events = [];
   const providerRequests = [];
   const idempotentRuns = new Map();
@@ -46,6 +58,37 @@ function syntheticAdapter({ includeOptional = true, malformedCode = 'INVALID_REQ
     CHECKPOINT_B_METHODS.sessionsMessagesSubscribe,
   ];
   if (includeOptional) methods.push(CHECKPOINT_B_METHODS.modelsList, CHECKPOINT_B_METHODS.agent, CHECKPOINT_B_METHODS.agentWait);
+  const assistantMarkerForMessage = (message) => `${assistantMarker}:${message}`;
+  const publishRunEvents = (run) => {
+    if (run.message.includes('EXP01-CANCEL') && !finalForCancel) return;
+    const eventSessionKey = wrongSessionKey ? `${run.sessionKey}-wrong` : run.sessionKey;
+    events.push({ event: 'chat', payload: { runId: run.runId, sessionKey: eventSessionKey, state: 'delta', deltaText: `${run.assistantMarker}-PART-1` } });
+    if (terminalState !== 'unknown') {
+      const terminalText = inconsistentAssistant ? `${run.assistantMarker}-STREAMED-DIFFERENT` : `${run.assistantMarker}-PART-1-PART-2`;
+      events.push({ event: 'chat', payload: { runId: run.runId, sessionKey: eventSessionKey, state: terminalState, message: { role: 'assistant', content: terminalText } } });
+    }
+  };
+  const dispatchProvider = (run, { emitEvents = true } = {}) => {
+    const record = {
+      count: null,
+      method: 'POST',
+      url: '/v1/chat/completions',
+      messageMarker: true,
+      correlationToken: run.message,
+      expectedAssistantMarker: run.assistantMarker,
+      delayed: run.message.includes('EXP01-CANCEL') || run.message.includes('EXP01-X0109'),
+      inFlight: run.message.includes('EXP01-CANCEL') || run.message.includes('EXP01-X0109'),
+    };
+    const commit = () => {
+      requestCount += 1;
+      record.count = requestCount;
+      providerRequests.push(record);
+      if (emitEvents) publishRunEvents(run);
+    };
+    if (providerDispatchDelayMs > 0) setTimeout(commit, providerDispatchDelayMs);
+    else commit();
+    return record;
+  };
   const requestImpl = async (method, params) => {
     if (method === CHECKPOINT_B_METHODS.configPatch) throw Object.assign(new Error('synthetic expected denial'), { code: 'FORBIDDEN' });
     if (method === CHECKPOINT_B_METHODS.sessionsList && params.limit === 0) throw Object.assign(new Error('synthetic malformed parameters'), { code: malformedCode });
@@ -56,17 +99,19 @@ function syntheticAdapter({ includeOptional = true, malformedCode = 'INVALID_REQ
     if (method === CHECKPOINT_B_METHODS.chatSend) {
       let run = idempotentRuns.get(params.idempotencyKey);
       if (!run) {
-        run = { runId: `run-${++runCounter}`, sessionKey: params.sessionKey, message: params.message };
+        run = {
+          runId: `run-${++runCounter}`,
+          sessionKey: params.sessionKey,
+          sessionId: `session-${params.sessionKey}`,
+          message: params.message,
+          assistantMarker: assistantMarkerForMessage(params.message),
+        };
         idempotentRuns.set(params.idempotencyKey, run);
-        requestCount += 1;
-        const delayed = params.message.includes('EXP01-CANCEL') || params.message.includes('EXP01-X0109');
-        providerRequests.push({ count: requestCount, method: 'POST', url: '/v1/chat/completions', messageMarker: true, correlationToken: params.message, expectedAssistantMarker: assistantMarker, delayed, inFlight: delayed });
-        if (!params.message.includes('EXP01-CANCEL') || finalForCancel) {
-          events.push({ event: 'chat', payload: { runId: run.runId, sessionKey: run.sessionKey, state: 'delta', deltaText: `${assistantMarker}-PART-1` } });
-          events.push({ event: 'chat', payload: { runId: run.runId, sessionKey: run.sessionKey, state: 'final', message: { role: 'assistant', content: `${assistantMarker}-PART-1-PART-2` } } });
-        }
+        dispatchProvider(run);
+      } else if (duplicateDispatch) {
+        dispatchProvider(run, { emitEvents: false });
       }
-      return { runId: run.runId, sessionKey: run.sessionKey };
+      return { runId: wrongRunId ? `${run.runId}-wrong` : run.runId, sessionKey: run.sessionKey };
     }
     if (method === CHECKPOINT_B_METHODS.agent) return { runId: `agent-${++runCounter}`, sessionKey: params.sessionKey };
     if (method === CHECKPOINT_B_METHODS.agentWait) return { runId: params.runId, status: 'done' };
@@ -77,10 +122,15 @@ function syntheticAdapter({ includeOptional = true, malformedCode = 'INVALID_REQ
     }
     if (method === CHECKPOINT_B_METHODS.chatHistory) {
       const run = [...idempotentRuns.values()].find((entry) => entry.sessionKey === params.sessionKey);
-      return { messages: run ? [
-        { role: 'user', content: run.message, runId: run.runId, sessionKey: run.sessionKey },
-        { role: 'assistant', content: `${assistantMarker}-PART-1-PART-2`, runId: run.runId, sessionKey: run.sessionKey },
-      ] : [] };
+      const responseSessionKey = wrongSessionKey ? `${params.sessionKey}-wrong` : params.sessionKey;
+      if (!run) return { sessionKey: responseSessionKey, sessionId: `session-${responseSessionKey}`, messages: [] };
+      const messages = historyMode === 'user-only'
+        ? [{ role: 'user', content: run.message, runId: run.runId, sessionKey: run.sessionKey }]
+        : [
+          { role: 'user', content: run.message, runId: run.runId, sessionKey: run.sessionKey },
+          { role: 'assistant', content: inconsistentAssistant ? `${run.assistantMarker}-PERSISTED-DIFFERENT` : `${run.assistantMarker}-PART-1-PART-2`, runId: run.runId, sessionKey: run.sessionKey },
+        ];
+      return { sessionKey: responseSessionKey, sessionId: `session-${responseSessionKey}`, messages };
     }
     if (method === CHECKPOINT_B_METHODS.sessionsMessagesSubscribe) return { key: params.key, subscriptionId: params.subscriptionId };
     if (method === CHECKPOINT_B_METHODS.health) return { ok: true };
@@ -107,13 +157,19 @@ function syntheticAdapter({ includeOptional = true, malformedCode = 'INVALID_REQ
     request,
     advertisedMethods: methods,
     waitForEvent: eventWaiter(events),
-    waitForProviderRequest: async (predicate) => {
-      const match = providerRequests.find(predicate);
-      if (!match) throw new Error('synthetic provider barrier was not satisfied');
-      return match;
+    waitForProviderRequest: async (predicate, timeoutMs = CHECKPOINT_B_LIMITS.runMs) => {
+      const startedAt = Date.now();
+      while (Date.now() - startedAt <= timeoutMs) {
+        const match = providerRequests.find(predicate);
+        if (match) return match;
+        await new Promise((resolve) => setTimeout(resolve, Math.min(5, Math.max(1, timeoutMs - (Date.now() - startedAt)))));
+      }
+      throw new Error('synthetic provider barrier was not satisfied');
     },
     releaseDelayedProvider: () => {},
-    providerSnapshot: async () => ({ requestCount, capExceeded: requestCount > CHECKPOINT_B_LIMITS.maxMockRequests }),
+    providerSnapshot: async () => missingProviderAccounting
+      ? { capExceeded: requestCount > CHECKPOINT_B_LIMITS.maxMockRequests }
+      : { requestCount, capExceeded: requestCount > CHECKPOINT_B_LIMITS.maxMockRequests },
     mutationStateSnapshot: async () => ({ complete: true, source: 'config.get', digest: String(mutationStateVersion) }),
     rpcAuditSnapshot: async () => ({ last: lastRpc }),
     disconnect: async () => ({ closed: true, generationBefore: 'g1' }),
@@ -130,12 +186,12 @@ function syntheticAdapter({ includeOptional = true, malformedCode = 'INVALID_REQ
 }
 
 function validAuthCases(overrides = {}) {
-  const negative = (errorCode, extra = {}) => ({ rejected: true, errorCode, unauthorizedRpcCount: 0, providerRequestCount: 0, effectiveAuthority: null, sideEffects: { rpcDispatched: false, providerDispatched: false }, ...extra });
+  const negative = (errorCode, extra = {}) => ({ rejected: true, errorCode, unauthorizedRpcCount: 0, providerRequestCount: 0, sideEffects: { rpcDispatched: false, providerDispatched: false }, ...extra });
   return {
     'invalid-bootstrap': async () => negative('AUTH_BOOTSTRAP_TOKEN_INVALID'),
     'incompatible-protocol': async () => negative('PROTOCOL_MISMATCH'),
     'invalid-signature': async () => negative('DEVICE_AUTH_SIGNATURE_INVALID'),
-    'challenge-replay': async () => negative('DEVICE_AUTH_NONCE_MISMATCH', { challengeCount: 2, distinctChallengeCount: 2, replayAttempted: true }),
+    'challenge-replay': async () => negative('DEVICE_AUTH_NONCE_MISMATCH', { challengeCount: 2, distinctChallengeCount: 2, handshakeAttemptCount: 2, distinctHandshakeAttemptCount: 2, replayAttempted: true }),
     'unpaired-device': async () => negative('PAIRING_REQUIRED'),
     'revoked-device': async () => negative('AUTH_DEVICE_TOKEN_MISMATCH', { revocationAccepted: true, revokedDeviceTokenCaptured: true, reconnectedWithRevokedToken: true }),
     'synthetic-pairing': async () => ({ paired: true, reconnected: true, helloObserved: true, identityDistinct: true, effectiveAuthority: { role: 'operator', scopes: ['operator.read', 'operator.write'] }, unauthorizedRpcCount: 0, providerRequestCount: 0, sideEffects: { rpcDispatched: false, providerDispatched: false } }),
@@ -158,10 +214,22 @@ test('X01-05 stays BLOCKED when authentication adapters are absent', async () =>
 
 test('X01-05 requires exact public error classification and side-effect evidence', async () => {
   const outcome = await runX0105AuthenticationCases({ cases: validAuthCases({
-    'challenge-replay': async () => ({ rejected: true, errorCode: 'TIMEOUT', timeout: true, unauthorizedRpcCount: 0, providerRequestCount: 0, effectiveAuthority: null, sideEffects: { rpcDispatched: false, providerDispatched: false } }),
+    'challenge-replay': async () => ({ rejected: true, errorCode: 'TIMEOUT', timeout: true, unauthorizedRpcCount: 0, providerRequestCount: 0, sideEffects: { rpcDispatched: false, providerDispatched: false } }),
   }) });
   assert.equal(outcome.status, 'FAIL');
   assert.equal(outcome.observations.find((entry) => entry.caseId === 'challenge-replay').status, 'FAIL');
+});
+
+test('X01-05 records unexpected authenticated hellos instead of assuming absent authority', async () => {
+  const cases = validAuthCases();
+  const baseline = await cases['invalid-bootstrap']();
+  const outcome = await runX0105AuthenticationCases({ cases: {
+    ...cases,
+    'invalid-bootstrap': async () => ({ ...baseline, effectiveAuthority: { role: 'operator', scopes: ['operator.read'] }, unexpectedAuthenticatedHello: true }),
+  } });
+  const observation = outcome.observations.find((entry) => entry.caseId === 'invalid-bootstrap');
+  assert.equal(observation.status, 'FAIL');
+  assert.deepEqual(observation.observation.effectiveAuthority, { role: 'operator', scopes: ['operator.read'] });
 });
 
 test('X01-05 accepts only the pinned auth classifications and verified revocation path', async () => {
@@ -170,7 +238,7 @@ test('X01-05 accepts only the pinned auth classifications and verified revocatio
   assert.equal(outcome.observations.find((entry) => entry.caseId === 'invalid-bootstrap').observation.errorCode, 'AUTH_BOOTSTRAP_TOKEN_INVALID');
   assert.equal(outcome.observations.find((entry) => entry.caseId === 'revoked-device').observation.errorCode, 'AUTH_DEVICE_TOKEN_MISMATCH');
   const widened = await runX0105AuthenticationCases({ cases: validAuthCases({
-    'invalid-bootstrap': async () => ({ rejected: true, errorCode: 'AUTH_TOKEN_MISMATCH', unauthorizedRpcCount: 0, providerRequestCount: 0, effectiveAuthority: null, sideEffects: { rpcDispatched: false, providerDispatched: false } }),
+    'invalid-bootstrap': async () => ({ rejected: true, errorCode: 'AUTH_TOKEN_MISMATCH', unauthorizedRpcCount: 0, providerRequestCount: 0, sideEffects: { rpcDispatched: false, providerDispatched: false } }),
   }) });
   assert.equal(widened.observations.find((entry) => entry.caseId === 'invalid-bootstrap').status, 'FAIL');
 });
@@ -222,6 +290,52 @@ test('X01-07 rejects the old marker-only false-positive path', async () => {
   const outcome = await runX0107SessionAndChat(fixture.adapter, { sessionKey: 'exp01-history-mismatch', marker: 'EXP01-X0107-MISMATCH' });
   assert.equal(outcome.status, 'FAIL');
   assert.equal(outcome.historyAssistant, false);
+});
+
+test('X01-07 waits for causal provider dispatch before accounting', async () => {
+  const fixture = syntheticAdapter({ providerDispatchDelayMs: 15 });
+  const outcome = await runX0107SessionAndChat(fixture.adapter, { sessionKey: 'exp01-delayed-dispatch', marker: 'EXP01-X0107-DELAYED' });
+  assert.equal(outcome.status, 'PASS');
+  assert.equal(outcome.providerRequestDeltaBeforeDuplicate, 1);
+});
+
+test('X01-07 rejects duplicate physical dispatch and identity mismatches', async () => {
+  const duplicate = await runX0107SessionAndChat(syntheticAdapter({ duplicateDispatch: true }).adapter, { sessionKey: 'exp01-duplicate-dispatch', marker: 'EXP01-X0107-DUPLICATE' });
+  assert.equal(duplicate.status, 'FAIL');
+  assert.equal(duplicate.providerRequestDeltaForDuplicate, 1);
+
+  const wrongRun = await runX0107SessionAndChat(syntheticAdapter({ wrongRunId: true }).adapter, { sessionKey: 'exp01-wrong-run', marker: 'EXP01-X0107-WRONG-RUN' });
+  assert.equal(wrongRun.status, 'FAIL');
+
+  const wrongSession = await runX0107SessionAndChat(syntheticAdapter({ wrongSessionKey: true }).adapter, { sessionKey: 'exp01-wrong-session', marker: 'EXP01-X0107-WRONG-SESSION' });
+  assert.equal(wrongSession.status, 'FAIL');
+});
+
+test('X01-07 rejects missing accounting, user-only history and inconsistent assistant output', async () => {
+  const missingAccounting = await runX0107SessionAndChat(syntheticAdapter({ missingProviderAccounting: true }).adapter, { sessionKey: 'exp01-missing-accounting', marker: 'EXP01-X0107-MISSING-ACCOUNTING' });
+  assert.equal(missingAccounting.status, 'FAIL');
+
+  const userOnly = await runX0107SessionAndChat(syntheticAdapter({ historyMode: 'user-only' }).adapter, { sessionKey: 'exp01-user-only', marker: 'EXP01-X0107-USER-ONLY' });
+  assert.equal(userOnly.status, 'FAIL');
+  assert.equal(userOnly.historyAssistant, false);
+
+  const inconsistent = await runX0107SessionAndChat(syntheticAdapter({ inconsistentAssistant: true }).adapter, { sessionKey: 'exp01-inconsistent', marker: 'EXP01-X0107-INCONSISTENT' });
+  assert.equal(inconsistent.status, 'FAIL');
+  assert.equal(inconsistent.terminalHistoryConsistent, false);
+});
+
+test('X01-07 distinguishes terminal error, abort and unknown outcomes', async () => {
+  const errored = await runX0107SessionAndChat(syntheticAdapter({ terminalState: 'error' }).adapter, { sessionKey: 'exp01-terminal-error', marker: 'EXP01-X0107-ERROR' });
+  assert.equal(errored.status, 'FAIL');
+  assert.equal(errored.executionOutcome, 'failure');
+
+  const aborted = await runX0107SessionAndChat(syntheticAdapter({ terminalState: 'aborted' }).adapter, { sessionKey: 'exp01-terminal-aborted', marker: 'EXP01-X0107-ABORTED' });
+  assert.equal(aborted.status, 'FAIL');
+  assert.equal(aborted.executionOutcome, 'cancellation');
+
+  const unknown = await runX0107SessionAndChat(syntheticAdapter({ terminalState: 'unknown' }).adapter, { sessionKey: 'exp01-terminal-unknown', marker: 'EXP01-X0107-UNKNOWN' });
+  assert.equal(unknown.status, 'FAIL');
+  assert.equal(unknown.executionOutcome, 'unknown');
 });
 
 test('X01-08 requires remote aborted terminal evidence and an owned-session prerequisite', async () => {

@@ -10,7 +10,7 @@ Resolves RV-EXP01-20 through RV-EXP01-30 for the Checkpoint B runtime-operation 
 - Enforces selected-case completeness and stops combined X01-05–09 execution at the first FAIL or BLOCKED case.
 - Binds host/container exit codes to complete structured evidence.
 - Adds exact pinned public authentication error classification, genuine two-challenge replay evidence, unpaired-device rejection, public synthetic pairing, and public `device.token.revoke` verification with the resulting `AUTH_DEVICE_TOKEN_MISMATCH` reconnect rejection.
-- Requires actual `sessions.create`/`chat.send` run identity, physical mock-provider correlation, assistant delta/final events, assistant history correlation, exact duplicate idempotency replay, and mandatory provider accounting.
+- Requires actual `sessions.create`/`chat.send` run identity, physical mock-provider correlation after a causal request barrier, a unique per-run assistant marker, assistant delta/final events, assistant history correlation, exact duplicate idempotency replay, and mandatory provider accounting.
 - Requires public `agent`/`agent.wait` status, remote aborted terminal evidence, owned-session prerequisites, and session abort scope.
 - Adds controlled disconnect/reconnect generations, subscription/history/status reconciliation, owned same-profile restart proof, and no-blind-resend accounting.
 - Adds per-run provider barriers, stale-barrier rejection, the physical request cap, bounded bodies/events/evidence, bounded deadlines, and delayed-provider cleanup.
@@ -20,16 +20,17 @@ Resolves RV-EXP01-20 through RV-EXP01-30 for the Checkpoint B runtime-operation 
 - Corrects restart wrapper replacement and owned process-tree capture, records distinct authentication lifecycle state per connection generation, and rejects unsupported X01-08/X01-09 standalone selectors before runtime startup.
 - Prevents a selected operation with missing or unclassified operation evidence from finalizing as PASS, and exposes that completeness in runtime-safety evidence.
 - Records the exact public authentication, pairing, token, protocol, scope, and error-code contracts from OpenClaw commit `6ea542fd97e2876aa4c871ccc494ed5419a03c5c` in `evidence/EXP-01/review/X01-05-06-upstream-contracts.md`.
+- Records the pinned X01-07 session, run, chat-event, history, idempotency, and OpenAI-compatible streaming contracts in `evidence/EXP-01/review/X01-07-upstream-contracts.md`.
 
 ### Verification
 
-- Node v24.22.3 x86-64 syntax checks: PASS.
-- Focused Checkpoint B operation tests: 11/11 PASS.
+- Node v22.23.2 x86-64 is the available interpreter on this Ubuntu machine; syntax checks: PASS. Required Node v24.22.3 was not installed or changed under this task.
+- Focused Checkpoint B operation tests: 16/16 deterministic tests PASS when executed directly.
 - Finalization control-flow regression tests: 5/5 PASS.
 - Docker boundary/evidence tests: 6/6 PASS.
 - `check:knowledge`: PASS; approved P0 and all eight knowledge hashes unchanged.
 - `git diff --check`: PASS.
-- Runtime-dependent public SDK/import and harness safety suites: BLOCKED because pinned OpenClaw dependencies are not installed on this Ubuntu machine; no alternative dependencies were installed.
+- Runtime-dependent public SDK/import and harness safety suites: BLOCKED because pinned OpenClaw dependencies are not installed on this Ubuntu machine; no alternative dependencies were installed. The aggregate `npm test` result was 4 PASS / 2 BLOCKED for this dependency reason.
 
 ### Runtime limitations
 
