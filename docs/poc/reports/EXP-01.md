@@ -1,6 +1,6 @@
 # EXP-01 — Checkpoint A Recovery & Checkpoint B Runtime Attempt
 
-Status: **Checkpoint A accepted within tested scope; Checkpoint B remains `BLOCKED` at X01-04 after the targeted Unix socket-path and authentication-harness corrections**. The prior B attempts are preserved separately. The corrected short-root preflight passed in the prior execution, but the latest same-context preflight was blocked by the outer Codex sandbox before Gateway startup. X01-05–09 and X01-10–17 remain `NOT_RUN`. This report does not change the OpenClaw baseline, close the Hard Budget Validation Gate, or qualify production behavior.
+Status: **Checkpoint A accepted within tested scope; Checkpoint B is `IN_PROGRESS` with X01-04 `PASS` within its tested scope after the targeted Unix socket-path and authentication-harness corrections**. The prior B attempts, including historical `BLOCKED` observations, are preserved separately. X01-05–09 and X01-10–17 remain `NOT_RUN` pending the approved harness review and qualified ARM64 runtime execution. This report does not change the OpenClaw baseline, close the Hard Budget Validation Gate, or qualify production behavior.
 
 ## Authority and scope
 

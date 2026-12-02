@@ -1,6 +1,6 @@
 # Canonical coverage scaffold
 
-Status: **Accepted EXP-01 Checkpoint A evidence plus blocked EXP-01B socket-path and authentication-harness recovery**. Historical rows remain governed by their stated dispositions; X01-01–03 have accepted evidence and X01-04 remains blocked before Gateway startup in the latest bounded recovery. This file does not promote historical E0/E1/E2 analysis, close the Hard Budget Validation Gate, or release Checkpoint C/D.
+Status: **Accepted EXP-01 Checkpoint A evidence plus EXP-01B Checkpoint B `IN_PROGRESS`**. X01-01–03 and X01-04 have accepted evidence within their tested scopes; X01-05–17 remain `NOT_RUN` pending the approved harness review and qualified ARM64 runtime execution. Historical `BLOCKED` rows remain governed by their stated dispositions. This file does not promote historical E0/E1/E2 analysis, close the Hard Budget Validation Gate, or release Checkpoint C/D.
 
 ## Source ledger
 
@@ -73,7 +73,7 @@ The following inventory keeps every canonical identifier in scope. Descriptions,
 | Scope | Canonical anchors | Bootstrap status |
 | --- | --- | --- |
 | Bootstrap | Baseline, immutable sources, environment, deterministic checker | Completed locally; pending review |
-| EXP-01 / X01-01–X01-17 | G1 §12.2; P0 §6 and §6.0 | Checkpoint A recovery executed in the internal workspace: X01-01 `PASS`, X01-02 `PASS` for the retry and previously `BLOCKED` on the external volume, X01-03 `PASS`; EXP-01B X01-04 `BLOCKED`, X01-05–17 remain `NOT_RUN` |
+| EXP-01 / X01-01–X01-17 | G1 §12.2; P0 §6 and §6.0 | Checkpoint A recovery executed in the internal workspace: X01-01 `PASS`, X01-02 `PASS` for the retry and previously `BLOCKED` on the external volume, X01-03 `PASS`; Checkpoint B `IN_PROGRESS`, X01-04 `PASS` within tested scope, X01-05–17 remain `NOT_RUN` |
 | EXP-02 / X02-01–X02-11 | EP-01–07, GAP-017/019/020/021/025/032, UB-03/04 | Not authorized; NOT_RUN |
 | EXP-03 / X03-01–X03-09 | GAP-001/003/004/008/017/025/035, UB-01/02/04 | Not authorized; NOT_RUN |
 | EXP-04 / X04-01–X04-10 | PKG-01–10, RS-01–20, GAP-006/007/008/014/015/016/021/022/029/031 | Not authorized; NOT_RUN |

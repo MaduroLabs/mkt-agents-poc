@@ -1,6 +1,6 @@
 # Bootstrap environment record
 
-Status: **Bootstrap record retained; EXP-01 Checkpoint A accepted within tested scope; EXP-01B authentication-correction recovery blocked before Gateway startup**. This file includes separate recovery/retry records; it does not qualify production behavior or close the Hard Budget Validation Gate.
+Status: **Bootstrap record retained; EXP-01 Checkpoint A accepted within tested scope; Checkpoint B is `IN_PROGRESS` with X01-04 `PASS` within its tested scope**. Earlier EXP-01B authentication-correction recovery attempts that were `BLOCKED` before Gateway startup remain preserved below; this file does not qualify production behavior or close the Hard Budget Validation Gate.
 
 ## EXP-01 Checkpoint A recovery record
 
