@@ -14,6 +14,7 @@ import {
 } from '../experiments/exp-01/checkpoint-b-operations.mjs';
 
 const assistantMarker = 'SYNTHETIC-ASSISTANT-MARKER';
+let preparedFixtureCounter = 0;
 
 function eventWaiter(events) {
   return async (predicate) => {
@@ -39,6 +40,17 @@ function syntheticAdapter({
   omitAbortEvent = false,
   abortEventWrongSession = false,
   replaceDelta = false,
+  staleConnectionEvidence = true,
+  reusedGeneration = false,
+  reconnectUnauthenticated = false,
+  missingSubscriptionConfirmation = false,
+  wrongRecoveryHistory = false,
+  wrongRecoveryStatus = false,
+  incompleteProcessTree = false,
+  differentProfile = false,
+  lostTerminal = false,
+  duplicateDispatchAfterReconnect = false,
+  delayedCleanupFailure = false,
 } = {}) {
   const events = [];
   const providerRequests = [];
@@ -46,6 +58,7 @@ function syntheticAdapter({
   let requestCount = 0;
   let sessionKey = null;
   let runCounter = 0;
+  let connectionGeneration = 'g1';
   let lastRpc = null;
   let mutationStateVersion = 1;
   const methods = [
@@ -65,6 +78,7 @@ function syntheticAdapter({
   const assistantMarkerForMessage = (message) => `${assistantMarker}:${message}`;
   const publishRunEvents = (run) => {
     if (run.message.includes('EXP01-CANCEL') && !finalForCancel) return;
+    if (run.message.includes('EXP01-X0109') && lostTerminal) return;
     const eventSessionKey = wrongSessionKey ? `${run.sessionKey}-wrong` : run.sessionKey;
     const firstPart = `${run.assistantMarker}-PART-1`;
     const fullText = `${run.assistantMarker}-PART-1-PART-2`;
@@ -85,6 +99,12 @@ function syntheticAdapter({
       expectedAssistantMarker: run.assistantMarker,
       delayed: run.message.includes('EXP01-CANCEL') || run.message.includes('EXP01-X0109'),
       inFlight: run.message.includes('EXP01-CANCEL') || run.message.includes('EXP01-X0109'),
+      owned: true,
+      requestCompleted: true,
+      requestConnectionState: 'request-complete',
+      cleanupComplete: false,
+      responseState: run.message.includes('EXP01-X0109') ? 'pending' : 'completed',
+      responseCompleted: run.message.includes('EXP01-X0109') !== true,
     };
     const commit = () => {
       requestCount += 1;
@@ -132,10 +152,12 @@ function syntheticAdapter({
       return { ok: true, abortedRunId: runId, status: 'aborted' };
     }
     if (method === CHECKPOINT_B_METHODS.chatHistory) {
-      const run = [...idempotentRuns.values()].find((entry) => entry.sessionKey === params.sessionKey);
-      const responseSessionKey = wrongSessionKey ? `${params.sessionKey}-wrong` : params.sessionKey;
+      const sessionRuns = [...idempotentRuns.values()].filter((entry) => entry.sessionKey === params.sessionKey);
+      const run = sessionRuns.find((entry) => entry.message.includes('EXP01-X0109')) ?? sessionRuns[0];
+      const recoveryRun = run?.message.includes('EXP01-X0109') === true;
+      const responseSessionKey = wrongSessionKey || (recoveryRun && wrongRecoveryHistory) ? `${params.sessionKey}-wrong` : params.sessionKey;
       if (!run) return { sessionKey: responseSessionKey, sessionId: `session-${responseSessionKey}`, messages: [] };
-      const messages = historyMode === 'user-only'
+      const messages = historyMode === 'user-only' || (recoveryRun && lostTerminal)
         ? [{ role: 'user', content: run.message, runId: run.runId, sessionKey: run.sessionKey }]
         : [
           { role: 'user', content: run.message, runId: run.runId, sessionKey: run.sessionKey },
@@ -143,13 +165,13 @@ function syntheticAdapter({
         ];
       return { sessionKey: responseSessionKey, sessionId: `session-${responseSessionKey}`, messages };
     }
-    if (method === CHECKPOINT_B_METHODS.sessionsMessagesSubscribe) return { key: params.key, subscriptionId: params.subscriptionId };
+    if (method === CHECKPOINT_B_METHODS.sessionsMessagesSubscribe) return { key: missingSubscriptionConfirmation ? `${params.key}-wrong` : params.key, subscriptionId: params.subscriptionId };
     if (method === CHECKPOINT_B_METHODS.health) return { ok: true };
     if (method === CHECKPOINT_B_METHODS.agentsList) return { agents: [] };
     if (method === CHECKPOINT_B_METHODS.configGet) return { config: { syntheticVersion: mutationStateVersion } };
     if (method === CHECKPOINT_B_METHODS.sessionsList) {
       const runs = [...idempotentRuns.values()].filter((entry) => entry.sessionKey === sessionKey);
-      return { sessions: sessionKey ? [{ key: sessionKey, runIds: runs.map((entry) => entry.runId) }] : [] };
+      return { sessions: sessionKey ? [{ key: sessionKey, sessionId: `session-${sessionKey}`, runIds: wrongRecoveryStatus && runs.some((entry) => entry.message.includes('EXP01-X0109')) ? ['wrong-run-id'] : runs.map((entry) => entry.runId) }] : [] };
     }
     if (method === CHECKPOINT_B_METHODS.modelsList) return { models: [] };
     return { ok: true };
@@ -180,18 +202,38 @@ function syntheticAdapter({
     },
     releaseDelayedProvider: ({ correlationToken } = {}) => {
       for (const record of providerRequests) {
-        if (!correlationToken || record.correlationToken === correlationToken) record.inFlight = false;
+        if (!correlationToken || record.correlationToken === correlationToken) {
+          if (!delayedCleanupFailure) {
+            record.inFlight = false;
+            record.cleanupComplete = true;
+            record.responseState = 'completed';
+            record.responseCompleted = true;
+            record.requestConnectionState = 'request-complete';
+          }
+        }
       }
     },
-    providerStateSnapshot: async () => ({ activeCorrelationTokens: providerRequests.filter((record) => record.inFlight === true).map((record) => record.correlationToken) }),
+    providerStateSnapshot: async () => ({
+      activeCorrelationTokens: providerRequests.filter((record) => record.inFlight === true).map((record) => record.correlationToken),
+      ownedCorrelationTokens: providerRequests.filter((record) => record.owned === true && record.cleanupComplete !== true).map((record) => record.correlationToken),
+      requestStates: providerRequests.map((record) => ({ ...record })),
+    }),
     providerSnapshot: async () => missingProviderAccounting
       ? { capExceeded: requestCount > CHECKPOINT_B_LIMITS.maxMockRequests }
       : { requestCount, capExceeded: requestCount > CHECKPOINT_B_LIMITS.maxMockRequests },
     mutationStateSnapshot: async () => ({ complete: true, source: 'config.get', digest: String(mutationStateVersion) }),
     rpcAuditSnapshot: async () => ({ last: lastRpc }),
-    disconnect: async () => ({ closed: true, generationBefore: 'g1' }),
-    reconnect: async () => ({ authenticated: true, generationBefore: 'g1', generationAfter: 'g2', authLifecycle: { distinct: true, authenticated: true } }),
-    restartGateway: async () => ({ owned: true, sameProfile: true, oldExited: true, newProcessTreeCaptured: true, authenticated: true, generationBefore: 'g2', generationAfter: 'g3', authLifecycle: { distinct: true, authenticated: true } }),
+    disconnect: async () => ({ closed: true, transportClosed: true, generationBefore: 'g1', closeGeneration: 'g1', staleEventsIgnored: staleConnectionEvidence }),
+    reconnect: async () => {
+      if (duplicateDispatchAfterReconnect) {
+        const run = [...idempotentRuns.values()].find((entry) => entry.message.includes('EXP01-X0109'));
+        if (run) dispatchProvider(run, { emitEvents: false });
+      }
+      connectionGeneration = reusedGeneration ? 'g1' : 'g2';
+      return { authenticated: !reconnectUnauthenticated, generationBefore: 'g1', generationAfter: connectionGeneration, eventGeneration: connectionGeneration, authority: { role: 'operator', scopes: ['operator.read', 'operator.write'] }, staleEventsIgnored: staleConnectionEvidence, authLifecycle: { distinct: !reusedGeneration, authenticated: !reconnectUnauthenticated } };
+    },
+    restartGateway: async () => { connectionGeneration = 'g3'; return { owned: true, sameProfile: !differentProfile, oldExited: true, oldProcessTreeCaptured: !incompleteProcessTree, oldDescendantsExited: !incompleteProcessTree, newProcessTreeCaptured: !incompleteProcessTree, boundAddressVerified: !incompleteProcessTree, readinessVerified: !incompleteProcessTree, transportClosed: true, authenticated: true, generationBefore: 'g2', generationAfter: 'g3', eventGeneration: 'g3', authority: { role: 'operator', scopes: ['operator.read', 'operator.write'] }, staleEventsIgnored: staleConnectionEvidence, authLifecycle: { distinct: true, authenticated: true } }; },
+    connectionStateSnapshot: async () => ({ generation: connectionGeneration, authenticated: true, authority: { role: 'operator', scopes: ['operator.read', 'operator.write'] } }),
     adminRequest: request,
     authority: { role: 'operator', scopes: ['operator.read', 'operator.write'] },
     authorityIdentity: { deviceId: 'least-priv-device' },
@@ -214,6 +256,16 @@ function validAuthCases(overrides = {}) {
     'synthetic-pairing': async () => ({ paired: true, reconnected: true, helloObserved: true, identityDistinct: true, effectiveAuthority: { role: 'operator', scopes: ['operator.read', 'operator.write'] }, unauthorizedRpcCount: 0, providerRequestCount: 0, sideEffects: { rpcDispatched: false, providerDispatched: false } }),
     ...overrides,
   };
+}
+
+async function preparedX0109Fixture(options = {}) {
+  const fixture = syntheticAdapter(options);
+  const session = await runX0107SessionAndChat(fixture.adapter, {
+    sessionKey: options.sessionKey ?? `exp01-x0109-${++preparedFixtureCounter}`,
+    marker: options.seedMarker ?? 'EXP01-X0107-RECONNECT-PREREQUISITE',
+  });
+  fixture.setOwnedSession(session);
+  return { fixture, session };
 }
 
 test('Checkpoint B preserves public method names and physical request cap', () => {
@@ -441,13 +493,61 @@ test('X01-09 requires distinct generations, restart ownership and complete accou
   const recovery = await runX0109ReconnectAndRecovery(fixture.adapter, { sessionKey: session.sessionKey, marker: 'EXP01-X0109-RECONNECT' });
   assert.equal(recovery.status, 'PASS');
   assert.equal(recovery.noBlindResend, true);
-  assert.equal(recovery.recoveryOutcome, 'restored');
+  assert.equal(recovery.recoveryOutcome, 'restored-terminal');
   const incomplete = syntheticAdapter();
   incomplete.adapter.disconnect = async () => ({ closed: true });
   const incompleteSession = await runX0107SessionAndChat(incomplete.adapter, { sessionKey: 'exp01-missing-generation', marker: 'EXP01-X0107-GENERATION' });
   incomplete.setOwnedSession(incompleteSession);
   const failed = await runX0109ReconnectAndRecovery(incomplete.adapter, { sessionKey: incompleteSession.sessionKey });
   assert.equal(failed.status, 'FAIL');
+});
+
+test('X01-09 rejects stale, unauthenticated, reused and unconfirmed reconnect evidence', async () => {
+  for (const options of [
+    { staleConnectionEvidence: false },
+    { reusedGeneration: true },
+    { reconnectUnauthenticated: true },
+    { missingSubscriptionConfirmation: true },
+  ]) {
+    const { fixture, session } = await preparedX0109Fixture(options);
+    const outcome = await runX0109ReconnectAndRecovery(fixture.adapter, { sessionKey: session.sessionKey, marker: `EXP01-X0109-ADVERSARIAL-${Object.keys(options)[0]}` });
+    assert.equal(outcome.status, 'FAIL', JSON.stringify(options));
+  }
+});
+
+test('X01-09 rejects wrong recovery identity, profile/process evidence and terminal loss', async () => {
+  for (const options of [
+    { wrongRecoveryHistory: true, wrongRecoveryStatus: true },
+    { differentProfile: true },
+    { incompleteProcessTree: true },
+    { lostTerminal: true },
+    { duplicateDispatchAfterReconnect: true },
+    { delayedCleanupFailure: true },
+    { missingProviderAccounting: true },
+  ]) {
+    const { fixture, session } = await preparedX0109Fixture(options.missingProviderAccounting ? {} : options);
+    if (options.missingProviderAccounting) fixture.adapter.providerSnapshot = async () => ({ capExceeded: false });
+    const outcome = await runX0109ReconnectAndRecovery(fixture.adapter, { sessionKey: session.sessionKey, marker: `EXP01-X0109-ADVERSARIAL-${Object.keys(options)[0]}` });
+    assert.equal(outcome.status, 'FAIL', JSON.stringify(options));
+  }
+});
+
+test('X01-08 uses a sequential negative control when approved maxConcurrent is one', async () => {
+  const fixture = syntheticAdapter();
+  fixture.adapter.concurrencyLimit = 1;
+  const session = await runX0107SessionAndChat(fixture.adapter, { sessionKey: 'exp01-sequential-negative-control', marker: 'EXP01-X0107-SEQUENTIAL-NEGATIVE' });
+  fixture.setOwnedSession(session);
+  const outcome = await runX0108StatusAndCancellation(fixture.adapter, { sessionKey: session.sessionKey, marker: 'EXP01-CANCEL-SEQUENTIAL-NEGATIVE' });
+  assert.equal(outcome.status, 'PASS');
+  assert.equal(outcome.observations.find((entry) => entry.kind === 'delayed-chat-abort').negativeControlMode, 'sequential-after-target-cleanup');
+});
+
+test('X01-09 refuses to start after an unreconciled local wait', async () => {
+  const { fixture, session } = await preparedX0109Fixture();
+  fixture.adapter.requiresLifecycleReconciliation = true;
+  fixture.adapter.lifecycleReconciliation = { sourceCase: 'X01-08', status: 'timeout', terminalKnown: false };
+  const outcome = await runX0109ReconnectAndRecovery(fixture.adapter, { sessionKey: session.sessionKey });
+  assert.equal(outcome.status, 'BLOCKED');
 });
 
 test('summary enforces selected-case completeness and records the first stop', () => {

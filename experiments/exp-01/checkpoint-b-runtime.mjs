@@ -211,7 +211,11 @@ function createMockProvider() {
   let requestCount = 0;
   let firstRequest;
   let capExceeded = false;
+  // A correlation token is an evidence label, not a unique promise slot. Keep
+  // every owned delayed request in a set so a duplicate token cannot replace
+  // another request's cleanup handler.
   const delayedReleases = new Map();
+  const ownedDelayedRequests = new Set();
   const requestWaiters = new Set();
   const requests = [];
   const requestBarrier = new Promise((resolve) => { firstRequest = resolve; });
@@ -248,7 +252,43 @@ function createMockProvider() {
       expectedAssistantMarker: assistantMarkerForCorrelation(message),
       delayed: isDelayed,
       inFlight: isDelayed,
+      owned: true,
+      requestCompleted: req.complete === true,
+      requestConnectionState: 'open',
+      responseState: isDelayed ? 'pending' : 'not-started',
+      responseCompleted: false,
+      cleanupComplete: false,
+      cleanupStatus: 'owned',
     };
+    let resolveCompletion;
+    const completion = new Promise((resolve) => { resolveCompletion = resolve; });
+    entry.completion = completion;
+    req.once('aborted', () => {
+      entry.requestConnectionState = 'aborted';
+      entry.responseState = 'unknown';
+      entry.cleanupStatus = 'unknown';
+    });
+    req.once('close', () => {
+      entry.requestCompleted = req.complete === true;
+      if (!entry.responseCompleted && entry.requestConnectionState === 'open') {
+        entry.requestConnectionState = req.aborted === true ? 'aborted' : req.complete === true ? 'request-complete' : 'closed';
+      }
+    });
+    res.once('finish', () => {
+      entry.responseCompleted = true;
+      entry.responseState = 'completed';
+      entry.cleanupStatus = 'completed';
+      entry.cleanupComplete = true;
+      resolveCompletion();
+    });
+    res.once('close', () => {
+      if (!entry.responseCompleted) {
+        entry.responseState = 'unknown';
+        entry.cleanupStatus = 'unknown';
+        entry.cleanupComplete = true;
+        resolveCompletion();
+      }
+    });
     if (requests.length < maxRequests + 1) requests.push(entry);
     if (requestCount === 1) firstRequest(entry);
     for (const waiter of [...requestWaiters]) {
@@ -260,6 +300,10 @@ function createMockProvider() {
       waiter.resolve(entry);
     }
     if (requestCount > maxRequests) {
+      entry.responseState = 'rejected';
+      entry.cleanupStatus = 'completed';
+      entry.cleanupComplete = true;
+      resolveCompletion();
       res.writeHead(429, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: { message: 'request cap exceeded' } }));
       return;
@@ -275,8 +319,23 @@ function createMockProvider() {
       return;
     }
     if (isDelayed) {
-      await new Promise((resolve) => delayedReleases.set(entry.correlationToken, { entry, resolve }));
+      const pending = { entry, resolve: null, settled: false };
+      const tokenEntries = delayedReleases.get(entry.correlationToken) ?? new Set();
+      tokenEntries.add(pending);
+      delayedReleases.set(entry.correlationToken, tokenEntries);
+      ownedDelayedRequests.add(pending);
+      await new Promise((resolve) => {
+        pending.resolve = () => {
+          if (pending.settled) return;
+          pending.settled = true;
+          resolve();
+        };
+      });
+      tokenEntries.delete(pending);
+      if (tokenEntries.size === 0) delayedReleases.delete(entry.correlationToken);
+      ownedDelayedRequests.delete(pending);
       entry.inFlight = false;
+      entry.cleanupStatus = 'released';
     }
     if (res.destroyed) return;
     const now = Math.floor(Date.now() / 1000);
@@ -307,10 +366,38 @@ function createMockProvider() {
       });
     },
     releaseDelayed({ correlationToken } = {}) {
-      if (correlationToken) delayedReleases.get(correlationToken)?.resolve();
-      else for (const pending of delayedReleases.values()) pending.resolve();
-      if (correlationToken) delayedReleases.delete(correlationToken);
-      else delayedReleases.clear();
+      const pending = correlationToken
+        ? [...(delayedReleases.get(correlationToken) ?? [])]
+        : [...ownedDelayedRequests];
+      for (const owned of pending) owned.resolve?.();
+      const waitForCompletion = async () => {
+        const outcomes = await Promise.allSettled(pending.map((owned) => Promise.race([
+          owned.entry.completion,
+          new Promise((_, reject) => setTimeout(() => reject(new Error(`delayed mock response cleanup exceeded ${timeouts.runMs}ms`)), timeouts.runMs)),
+        ])));
+        const failure = outcomes.find((outcome) => outcome.status === 'rejected');
+        if (failure) throw failure.reason;
+        return { released: pending.length };
+      };
+      return waitForCompletion();
+    },
+    providerState() {
+      return {
+        activeCorrelationTokens: requests.filter((entry) => entry.inFlight === true).map((entry) => entry.correlationToken).filter(Boolean),
+        ownedCorrelationTokens: requests.filter((entry) => entry.owned === true && entry.cleanupComplete !== true).map((entry) => entry.correlationToken).filter(Boolean),
+        ownedDelayedRequestCount: ownedDelayedRequests.size,
+        requestStates: requests.map((entry) => ({
+          correlationToken: entry.correlationToken,
+          inFlight: entry.inFlight === true,
+          owned: entry.owned === true,
+          requestCompleted: entry.requestCompleted === true,
+          requestConnectionState: entry.requestConnectionState,
+          responseState: entry.responseState,
+          responseCompleted: entry.responseCompleted === true,
+          cleanupComplete: entry.cleanupComplete === true,
+          cleanupStatus: entry.cleanupStatus,
+        })),
+      };
     },
     requests,
     get requestCount() { return requestCount; },
@@ -571,6 +658,15 @@ function processIsAlive(pid) {
 
 function allProcessesExited(pids) {
   return pids.every((pid) => processIsAlive(pid) === false);
+}
+
+async function waitForProcessesExited(pids, ms = timeouts.shutdownMs) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (allProcessesExited(pids)) return true;
+    await sleep(Math.min(100, Math.max(1, deadline - Date.now())));
+  }
+  return allProcessesExited(pids);
 }
 
 function makeClient({ port, identity, token = gatewayToken, disableSharedToken = false, bootstrapToken, deviceToken, password, preferBootstrapToken = false, minProtocol = 4, maxProtocol = 4, scopes = ['operator.read', 'operator.write'], signerMode = 'valid', onHello, onDeviceSigning, onDeviceTokenStored, connectionAttemptId, onClose, onConnectError, onRequestTiming, onEvent }) {
@@ -1136,19 +1232,18 @@ async function createAdminOperationClient({ port, startupStartedAt, clients }) {
 }
 
 async function runConfiguredOperationCases({ operationCase, client, hello, events, mock, mockPort, gatewayPort, identity, connection, startSdkConnection, gateway, clients, startupStartedAt, requestTimings, updateOwnedProcessPids }) {
+  const activeClient = () => connection.currentClient ?? client;
   const adapter = createPublicOperationAdapter({
-    request: (method, params, options) => client.request(method, params, options),
+    request: (method, params, options) => activeClient().request(method, params, options),
     advertisedMethods: hello?.features?.methods ?? [],
     waitForEvent: (predicate, timeoutMs) => events.waitFor(predicate, timeoutMs),
     readEvents: () => events.readEvents(),
     waitForProviderRequest: (predicate, timeoutMs) => mock.waitForRequest(predicate, timeoutMs),
     releaseDelayedProvider: (options) => mock.releaseDelayed(options),
     providerSnapshot: async () => ({ requestCount: mock.requestCount, capExceeded: mock.capExceeded }),
-    providerStateSnapshot: async () => ({
-      activeCorrelationTokens: mock.requests.filter((entry) => entry.inFlight === true).map((entry) => entry.correlationToken).filter(Boolean),
-    }),
+    providerStateSnapshot: async () => mock.providerState(),
     mutationStateSnapshot: async () => {
-      const config = await client.request('config.get', {});
+      const config = await activeClient().request('config.get', {});
       const serialized = stableSerialize(config);
       if (Buffer.byteLength(serialized, 'utf8') > 128 * 1024) throw new Error('config.get mutation-state evidence exceeded the approved evidence cap');
       return {
@@ -1171,24 +1266,43 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
     adminAuthority: null,
     adminIdentity: null,
     ownedSessionProof: null,
+    concurrencyLimit: 1,
+    requiresLifecycleReconciliation: true,
+    connectionStateSnapshot: async () => {
+      const generation = connection.activeGeneration;
+      const authGeneration = generation ? connection.authGenerations.get(generation) : null;
+      return {
+        generation,
+        authenticated: authGeneration?.authenticated === true && connection.connectionClosed === false,
+        authority: { role: authGeneration?.role ?? null, scopes: authGeneration?.scopes ?? null },
+      };
+    },
     disconnect: async () => {
       const generationBefore = connection.activeGeneration;
-      await client.stopAndWait({ timeoutMs: 2_000 });
-      return { closed: true, generationBefore };
+      const disconnectingClient = activeClient();
+      await disconnectingClient.stopAndWait({ timeoutMs: 2_000 });
+      const closed = connection.closedGenerations?.has(generationBefore) === true && disconnectingClient.connected === false;
+      return { closed, transportClosed: disconnectingClient.connected === false, closeGeneration: connection.closedGenerations?.has(generationBefore) ? generationBefore : null, generationBefore, staleEventsIgnored: connection.staleEventsIgnored === true };
     },
     reconnect: async () => {
       const generationBefore = connection.activeGeneration;
-      startSdkConnection();
+      startSdkConnection({ fresh: true });
       const helloEvent = await events.waitFor((event) => event?.event === 'connection'
         && event?.payload?.generation
         && event.payload.generation !== generationBefore, timeouts.rpcMs);
-      return { authenticated: helloEvent.payload.authenticated === true, generationBefore, generationAfter: helloEvent.payload.generation, authLifecycle: { generationBefore, generationAfter: helloEvent.payload.generation, distinct: generationBefore !== helloEvent.payload.generation, authenticated: helloEvent.payload.authenticated === true, status: helloEvent.payload.authStatus ?? null } };
+      const authGeneration = connection.authGenerations.get(helloEvent.payload.generation);
+      return { authenticated: helloEvent.payload.authenticated === true, generationBefore, generationAfter: helloEvent.payload.generation, eventGeneration: helloEvent.payload.generation, authority: { role: authGeneration?.role ?? null, scopes: authGeneration?.scopes ?? null }, staleEventsIgnored: connection.staleEventsIgnored === true, authLifecycle: { generationBefore, generationAfter: helloEvent.payload.generation, distinct: generationBefore !== helloEvent.payload.generation, authenticated: helloEvent.payload.authenticated === true, status: helloEvent.payload.authStatus ?? null } };
     },
     restartGateway: async () => {
       const generationBefore = connection.activeGeneration;
       const oldPid = gateway.child.pid;
       const oldProfileKey = gateway.profileKey;
+      const oldTree = await captureProcessTree(oldPid);
+      const restartingClient = activeClient();
+      await restartingClient.stopAndWait({ timeoutMs: 2_000 });
+      const transportClosed = restartingClient.connected === false && connection.closedGenerations?.has(generationBefore) === true;
       const oldExit = await stopChild(gateway.child);
+      const oldDescendantsExited = oldTree.captured && await waitForProcessesExited(oldTree.pids, timeouts.shutdownMs);
       const replacement = spawnGateway(gatewayPort, mockPort);
       gateway.child = replacement.child;
       gateway.stdout = replacement.stdout;
@@ -1199,17 +1313,29 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
       const restartedTree = await captureProcessTree(gateway.child.pid);
       if (!restartedTree.captured) throw new Error('owned Gateway restart process tree could not be captured');
       updateOwnedProcessPids?.(restartedTree.pids);
-      startSdkConnection();
+      const replacementBoundAddress = await inspectGatewayBoundAddress(gateway.child.pid, gatewayPort);
+      startSdkConnection({ fresh: true });
       const helloEvent = await events.waitFor((event) => event?.event === 'connection'
         && event?.payload?.generation
         && event.payload.generation !== generationBefore, timeouts.rpcMs);
+      const replacementClient = activeClient();
+      const readiness = await withDeadline(replacementClient.request('health', { probe: false }), timeouts.rpcMs, 'owned Gateway restart readiness RPC');
+      const authGeneration = connection.authGenerations.get(helloEvent.payload.generation);
       return {
         owned: true,
         sameProfile: oldProfileKey === gateway.profileKey,
         oldExited: oldExit.exitCode !== null || oldExit.signal !== null,
+        oldProcessTreeCaptured: oldTree.captured,
+        oldDescendantsExited,
         oldPid,
         newPid: gateway.child.pid,
         newProcessTreeCaptured: restartedTree.captured,
+        boundAddressVerified: replacementBoundAddress.loopbackOnlyVerified === true,
+        readinessVerified: isHealthReadyResponse(readiness),
+        transportClosed,
+        eventGeneration: helloEvent.payload.generation,
+        staleEventsIgnored: connection.staleEventsIgnored === true,
+        authority: { role: authGeneration?.role ?? null, scopes: authGeneration?.scopes ?? null },
         authLifecycle: { generationBefore, generationAfter: helloEvent.payload.generation, distinct: generationBefore !== helloEvent.payload.generation, authenticated: helloEvent.payload.authenticated === true, status: helloEvent.payload.authStatus ?? null },
         authenticated: helloEvent.payload.authenticated === true,
         generationBefore,
@@ -1381,10 +1507,13 @@ async function main() {
     let startSdkConnection;
     const connection = {
       activeGeneration: null,
+      currentClient: null,
       authGenerations: new Map(),
       authLifecycles: new Map(),
+      closedGenerations: new Set(),
       connectionClosed: false,
       replaced: false,
+      staleEventsIgnored: true,
       openedAtMs: null,
       closedAtMs: null,
     };
@@ -1434,13 +1563,28 @@ async function main() {
         rejectAuth(new Error(`SDK authentication rejected: ${observed.code ?? observed.kind}`));
       }
     };
-    const client = makeClient({
-      port: gatewayPort,
-      identity,
-      connectionAttemptId: () => activeConnectionAttemptId,
-      onDeviceSigning: (event) => signingEvents.push(event),
-      onHello: (hello) => {
+    let client = null;
+    const createSdkClient = () => {
+      let sdkClient;
+      sdkClient = makeClient({
+        port: gatewayPort,
+        identity,
+        connectionAttemptId: () => activeConnectionAttemptId,
+        onDeviceSigning: (event) => signingEvents.push(event),
+        onHello: (hello) => {
         const helloGeneration = hello?.server?.connId ?? null;
+        if (connection.currentClient !== sdkClient) {
+          // A retired client may still deliver a close/event callback after a
+          // replacement has authenticated. Never attribute it to the current
+          // generation or let it revive subscriptions.
+          connection.staleEventsIgnored = true;
+          return;
+        }
+        if (!helloGeneration || connection.authGenerations.has(helloGeneration)) {
+          connection.staleEventsIgnored = false;
+          rejectAuth(new Error('SDK authenticated hello reused or omitted a connection generation'));
+          return;
+        }
         if (connection.activeGeneration !== null && helloGeneration !== connection.activeGeneration && result.observations.readyForAcceptance !== true) {
           connection.replaced = true;
           connection.connectionClosed = true;
@@ -1476,41 +1620,61 @@ async function main() {
         connection.connectionClosed = false;
         connection.closedAtMs = null;
         connection.openedAtMs = Date.now();
-        events.record({ event: 'connection', payload: { generation: helloGeneration, authenticated: connection.authGenerations.get(helloGeneration)?.authenticated === true, authStatus: generationSnapshot.status } });
-        const snapshot = auth.observeSdkHello(hello, { generation: connection.activeGeneration });
+        events.record({ event: 'connection', connectionGeneration: helloGeneration, payload: { generation: helloGeneration, authenticated: connection.authGenerations.get(helloGeneration)?.authenticated === true, authStatus: generationSnapshot.status } });
+        const snapshot = authSettled ? auth.snapshot() : auth.observeSdkHello(hello, { generation: connection.activeGeneration });
         result.observations.authentication = sanitizedAuthSnapshot(snapshot);
+        if (authSettled) return;
         if (snapshot.lastEventIgnored) return;
         if (snapshot.status === 'authenticated') resolveAuth(hello);
         else rejectAuth(new Error(`SDK hello did not satisfy protocol/auth scope requirements: ${snapshot.status}`));
-      },
-      onRequestTiming: (timing) => {
+        },
+        onRequestTiming: (timing) => {
+        if (connection.currentClient !== sdkClient) return;
         requestTimings.push({
           ...timing,
           generation: connection.activeGeneration,
           connectionClosed: connection.connectionClosed,
           closedAtMs: connection.closedAtMs,
         });
-      },
-      onEvent: (event) => events.record(event),
-      onClose: (_code, _reason, info) => {
+        },
+        onEvent: (event) => {
+        if (connection.currentClient !== sdkClient) {
+          connection.staleEventsIgnored = true;
+          return;
+        }
+        events.record({ ...event, connectionGeneration: connection.activeGeneration });
+        },
+        onClose: (_code, _reason, info) => {
+        if (connection.currentClient !== sdkClient) {
+          connection.staleEventsIgnored = true;
+          return;
+        }
         if (info?.phase === 'post-hello' && connection.activeGeneration !== null) {
           connection.connectionClosed = true;
           connection.closedAtMs = Date.now();
+          connection.closedGenerations.add(connection.activeGeneration);
           const snapshot = auth.observeConnectionClosed({ generation: connection.activeGeneration, reason: 'sdk-connection-closed' });
           result.observations.authentication = sanitizedAuthSnapshot(snapshot);
           if (snapshot.terminalFailure) rejectAuth(new Error(`SDK connection closed during authenticated attempt: ${snapshot.status}`));
         }
         if (info?.connectError) handleConnectError(info.connectError);
         else if (!authSettled && !pairingPromise) rejectAuth(new Error('SDK connection closed before authenticated hello'));
-      },
-      onConnectError: handleConnectError,
-    });
-    startSdkConnection = () => {
+        },
+        onConnectError: handleConnectError,
+      });
+      return sdkClient;
+    };
+    startSdkConnection = ({ fresh = false } = {}) => {
       if (cleanupStartedAt !== null) throw new Error('refusing SDK connection after cleanup');
       activeConnectionAttemptId = `sdk-attempt-${++connectionAttemptSequence}`;
-      client.start();
+      if (fresh || !connection.currentClient) {
+        client = createSdkClient();
+        connection.currentClient = client;
+        clients.push(client);
+      }
+      connection.currentClient.start();
+      return connection.currentClient;
     };
-    clients.push(client);
     startSdkConnection();
     const hello = await withRemainingDeadline(authPromise, startedAt, timeouts.startupMs, 'authenticated Gateway hello');
     result.observations.authenticationElapsedMs = Date.now() - startedAt - result.observations.tcpReadyMs;
@@ -1595,7 +1759,7 @@ async function main() {
     result.errors.push(sanitize(error?.stack ?? error?.message ?? error));
   } finally {
     cleanupStartedAt = Date.now();
-    try { mock.releaseDelayed(); } catch (error) {
+    try { await mock.releaseDelayed(); } catch (error) {
       result.errors.push(sanitize(`delayed mock cleanup: ${error?.message ?? error}`));
     }
     for (const client of clients) {
