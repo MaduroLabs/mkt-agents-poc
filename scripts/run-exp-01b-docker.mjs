@@ -414,6 +414,34 @@ async function probeOnly(runId, before, profileDigest) {
   }
 }
 
+export function validateCheckpointBContainerEvidence({ operationCase, expectedAttemptId = null, executionExitCode, structuredEvidence, cleanupComplete, outputTruncated }) {
+  const runtimeEvidence = structuredEvidence?.runtimeEvidence;
+  const runtimeStatus = runtimeEvidence?.status;
+  const expectedRuntimeExit = runtimeStatus === 'PASS' ? 0 : 78;
+  const runtimeExitMatches = Number.isInteger(runtimeEvidence?.exitCode)
+    && runtimeEvidence.exitCode === expectedRuntimeExit
+    && runtimeEvidence.exitCode === structuredEvidence?.runtimeExecution?.exitCode
+    && executionExitCode === structuredEvidence?.runtimeExecution?.exitCode;
+  const operationEvidenceComplete = operationCase === 'x01-04'
+    ? runtimeEvidence?.observations?.x0104Acceptance?.complete === true
+    : runtimeEvidence?.operationEvidence?.operationCase === operationCase
+      && runtimeEvidence?.operationEvidence?.summary?.complete === true
+      && runtimeEvidence?.observations?.runtimeSafety?.status === 'PASS'
+      && runtimeEvidence?.observations?.finalCleanup?.complete === true;
+  const validEvidence = outputTruncated === false
+    && cleanupComplete === true
+    && structuredEvidence?.schemaVersion === 1
+    && structuredEvidence?.mode === operationCase
+    && (expectedAttemptId === null || structuredEvidence?.attemptId === expectedAttemptId)
+    && structuredEvidence?.proofValid === true
+    && structuredEvidence?.probeExecution?.exitCode === 0
+    && runtimeExitMatches
+    && (operationCase === 'x01-04'
+      ? runtimeStatus === 'PASS' && operationEvidenceComplete && runtimeEvidence?.mock?.requestCount === 0
+      : operationEvidenceComplete && runtimeStatus === 'PASS');
+  return { validEvidence, runtimeExitMatches, operationEvidenceComplete };
+}
+
 async function x0104(runId, before, profileDigest, operationCase = 'x01-04') {
   const attemptId = `docker-${operationCase}-${randomUUID()}`;
   const name = `mkt-agents-exp01b-runtime-${runId}`;
@@ -439,28 +467,33 @@ async function x0104(runId, before, profileDigest, operationCase = 'x01-04') {
     const structuredEvidence = parseStructuredEvidence(execution.logs);
     const cleanup = await cleanupAndInventory(container);
     const after = await dockerSnapshot();
-    const validEvidence = execution.outputTruncated === false
-      && structuredEvidence?.schemaVersion === 1
-      && structuredEvidence.mode === operationCase
-      && structuredEvidence.attemptId === attemptId
-      && structuredEvidence.proofValid === true
-      && structuredEvidence.probeExecution?.exitCode === 0
-      && (operationCase === 'x01-04'
-        ? structuredEvidence.runtimeEvidence?.status === 'PASS'
-          && structuredEvidence.runtimeEvidence?.observations?.x0104Acceptance?.complete === true
-          && structuredEvidence.runtimeEvidence?.mock?.requestCount === 0
-        : structuredEvidence.runtimeEvidence?.operationEvidence?.operationCase === operationCase
-          && structuredEvidence.runtimeEvidence?.operationEvidence?.summary?.status === 'PASS');
+    const evidenceValidation = validateCheckpointBContainerEvidence({
+      operationCase,
+      expectedAttemptId: attemptId,
+      executionExitCode: execution.exitCode,
+      structuredEvidence,
+      cleanupComplete: cleanup.complete,
+      outputTruncated: execution.outputTruncated,
+    });
+    const runtimeEvidence = structuredEvidence?.runtimeEvidence;
+    const runtimeStatus = runtimeEvidence?.status;
+    const { validEvidence, runtimeExitMatches, operationEvidenceComplete } = evidenceValidation;
+    const accepted = execution.exitCode === 0
+      && !execution.timedOut
+      && validEvidence
+      && cleanup.complete;
     const result = {
       mode: operationCase,
-      status: execution.exitCode === 0 && !execution.timedOut && validEvidence && cleanup.complete ? 'PASS' : 'BLOCKED',
-      exitCode: execution.exitCode === 0 && !execution.timedOut && validEvidence && cleanup.complete ? 0 : 78,
+      status: accepted ? 'PASS' : runtimeStatus === 'FAIL' ? 'FAIL' : 'BLOCKED',
+      exitCode: accepted ? 0 : 78,
       image,
       imageIdentity,
       runtimeUser: DOCKER_RUNTIME_USER,
       execution: { exitCode: execution.exitCode, timedOut: execution.timedOut, outputTruncated: execution.outputTruncated, outputBytes: execution.outputBytes, stats: execution.stats, logsCapturedBytes: Buffer.byteLength(execution.logs, 'utf8') },
       structuredEvidence,
       validEvidence,
+      runtimeExitMatches,
+      operationEvidenceComplete,
       before,
       after,
       cleanup,

@@ -170,8 +170,12 @@ test('runtime binds health completion to SDK close/timing state and defers PASS 
   assert.match(runtimeSource, /observeConnectionClosed/iu);
   assert.match(runtimeSource, /client\.request\('health',[\s\S]*\{ signal \}/iu);
   assert.match(runtimeSource, /refusing SDK reconnect after terminal authentication state, deadline or cleanup/iu);
-  assert.match(runtimeSource, /result\.status = acceptance\.complete \? 'PASS' : 'BLOCKED'/iu);
-  assert.match(runtimeSource, /result\.exitCode = acceptance\.complete \? 0 : 78/iu);
+  assert.match(runtimeSource, /runtimeSafetyComplete/iu);
+  assert.match(runtimeSource, /result\.status = runtimeSafetyComplete/iu);
+  assert.match(runtimeSource, /result\.exitCode = result\.status === 'PASS' \? 0 : 78/iu);
+  assert.match(runtimeSource, /startupMockRequestCount/iu);
+  assert.match(runtimeSource, /mock\.releaseDelayed/iu);
+  assert.match(runtimeSource, /stopped-after-/iu);
   assert.match(runtimeSource, /inspectGatewayBoundAddress/iu);
   assert.match(runtimeSource, /ownedDescendantCleanup/iu);
   assert.doesNotMatch(runtimeSource, /readyForAcceptance\s*=\s*true;\s*return\s*;/iu);

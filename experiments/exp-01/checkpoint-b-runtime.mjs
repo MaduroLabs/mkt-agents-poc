@@ -64,9 +64,19 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function createEventCollector() {
   const events = [];
   const waiters = new Set();
+  let overflow = false;
   return {
     events,
     record(event) {
+      if (events.length >= 256) {
+        overflow = true;
+        for (const waiter of [...waiters]) {
+          waiters.delete(waiter);
+          clearTimeout(waiter.timer);
+          waiter.reject(new Error('public Gateway event evidence cap exceeded'));
+        }
+        return;
+      }
       events.push(event);
       for (const waiter of [...waiters]) {
         let matched = false;
@@ -78,6 +88,7 @@ function createEventCollector() {
       }
     },
     waitFor(predicate, timeoutMs) {
+      if (overflow) return Promise.reject(new Error('public Gateway event evidence cap exceeded'));
       const existing = events.find((event) => {
         try { return predicate(event); } catch { return false; }
       });
@@ -90,6 +101,9 @@ function createEventCollector() {
         }, timeoutMs);
         waiters.add(waiter);
       });
+    },
+    snapshot() {
+      return { count: events.length, overflow };
     },
   };
 }
@@ -179,28 +193,52 @@ function createDeviceIdentity() {
 function createMockProvider() {
   let requestCount = 0;
   let firstRequest;
-  let delayedRequest;
-  let releaseDelayed;
+  let capExceeded = false;
+  const delayedReleases = new Map();
+  const requestWaiters = new Set();
   const requests = [];
   const requestBarrier = new Promise((resolve) => { firstRequest = resolve; });
-  const delayedBarrier = new Promise((resolve) => { delayedRequest = resolve; });
   const server = http.createServer(async (req, res) => {
-    const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
-    const bodyText = Buffer.concat(chunks).toString('utf8');
+    const bodyChunks = [];
+    let bodyBytes = 0;
+    let capturedBytes = 0;
+    for await (const chunk of req) {
+      bodyBytes += chunk.length;
+      if (capturedBytes < 64 * 1024) {
+        const take = Math.min(chunk.length, 64 * 1024 - capturedBytes);
+        bodyChunks.push(chunk.subarray(0, take));
+        capturedBytes += take;
+      }
+    }
+    const bodyText = Buffer.concat(bodyChunks).toString('utf8');
+    const bodyTruncated = bodyBytes > capturedBytes;
     let body = null;
     try { body = JSON.parse(bodyText); } catch { /* recorded as malformed fixture data */ }
     requestCount += 1;
+    if (requestCount > maxRequests) capExceeded = true;
+    const message = typeof body?.messages?.at(-1)?.content === 'string' ? body.messages.at(-1).content : null;
     const entry = {
       count: requestCount,
       method: req.method,
       url: req.url,
       bodySha256: createHash('sha256').update(bodyText).digest('hex'),
+      bodyBytes,
+      bodyTruncated,
       stream: body?.stream === true,
-      messageMarker: typeof body?.messages?.at(-1)?.content === 'string' ? body.messages.at(-1).content.includes(marker) : false,
+      messageMarker: typeof message === 'string' ? message.includes(marker) : false,
+      correlationToken: typeof message === 'string' && message.length <= 240 ? message : null,
+      expectedAssistantMarker: marker,
     };
-    requests.push(entry);
+    if (requests.length < maxRequests + 1) requests.push(entry);
     if (requestCount === 1) firstRequest(entry);
+    for (const waiter of [...requestWaiters]) {
+      let matched = false;
+      try { matched = waiter.predicate(entry); } catch { /* not a match */ }
+      if (!matched) continue;
+      requestWaiters.delete(waiter);
+      clearTimeout(waiter.timer);
+      waiter.resolve(entry);
+    }
     if (requestCount > maxRequests) {
       res.writeHead(429, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: { message: 'request cap exceeded' } }));
@@ -218,8 +256,7 @@ function createMockProvider() {
     }
     const isDelayed = typeof body?.messages?.at(-1)?.content === 'string' && body.messages.at(-1).content.includes('EXP01-CANCEL');
     if (isDelayed) {
-      delayedRequest(entry);
-      await new Promise((resolve) => { releaseDelayed = resolve; });
+      await new Promise((resolve) => delayedReleases.set(entry.correlationToken, resolve));
     }
     if (res.destroyed) return;
     const now = Math.floor(Date.now() / 1000);
@@ -237,10 +274,26 @@ function createMockProvider() {
   return {
     server,
     requestBarrier,
-    delayedBarrier,
-    releaseDelayed: () => releaseDelayed?.(),
+    waitForRequest(predicate, timeoutMs) {
+      const existing = requests.find((entry) => predicate(entry));
+      if (existing) return Promise.resolve(existing);
+      return new Promise((resolve, reject) => {
+        const waiter = { predicate, resolve, reject, timer: setTimeout(() => {
+          requestWaiters.delete(waiter);
+          reject(new Error(`mock-provider request barrier exceeded ${timeoutMs}ms`));
+        }, timeoutMs) };
+        requestWaiters.add(waiter);
+      });
+    },
+    releaseDelayed({ correlationToken } = {}) {
+      if (correlationToken) delayedReleases.get(correlationToken)?.();
+      else for (const release of delayedReleases.values()) release();
+      if (correlationToken) delayedReleases.delete(correlationToken);
+      else delayedReleases.clear();
+    },
     requests,
     get requestCount() { return requestCount; },
+    get capExceeded() { return capExceeded; },
     async listen() {
       const port = await freePort();
       await new Promise((resolve, reject) => {
@@ -500,6 +553,7 @@ function allProcessesExited(pids) {
 
 function makeClient({ port, identity, token = gatewayToken, minProtocol = 4, maxProtocol = 4, scopes = ['operator.read', 'operator.write'], signerMode = 'valid', onHello, onDeviceSigning, connectionAttemptId, onClose, onConnectError, onRequestTiming, onEvent }) {
   let storedToken = null;
+  let replayPayload = null;
   return new GatewayClient({
     url: `ws://127.0.0.1:${port}`,
     token,
@@ -523,7 +577,11 @@ function makeClient({ port, identity, token = gatewayToken, minProtocol = 4, max
           payloadType: typeof payload,
           payloadNonEmpty: typeof payload === 'string' && payload.length > 0,
         });
-        const signedPayload = signerMode === 'invalid-signature' ? `${payload}:tampered` : payload;
+        const signedPayload = signerMode === 'invalid-signature'
+          ? `${payload}:tampered`
+          : signerMode === 'challenge-replay'
+            ? (replayPayload ??= payload)
+            : payload;
         return sign(null, Buffer.from(signedPayload), createPrivateKey(privateKeyPem)).toString('base64url');
       },
       publicKeyRawBase64UrlFromPem,
@@ -594,7 +652,7 @@ function connectErrorObservation(error) {
   };
 }
 
-export function evaluateX0104Acceptance({ observations = {}, gateway = {}, mock = {} } = {}) {
+export function evaluateX0104Acceptance({ observations = {}, gateway = {}, mock = {}, operationCase = null, startupMockRequestCount = null } = {}) {
   const hello = observations.hello;
   const clientIdentity = observations.clientIdentity;
   const scopes = normalizeScopeList(hello?.authScopes);
@@ -616,7 +674,9 @@ export function evaluateX0104Acceptance({ observations = {}, gateway = {}, mock 
     verifiedConnectionGeneration: observations.readiness?.sameConnection === true
       && observations.authentication?.readinessGeneration !== null,
     startupDeadlineCompliant: observations.startupWithinBudget === true,
-    zeroMockProviderRequests: mock.requestCount === 0,
+    zeroMockProviderRequests: operationCase
+      ? startupMockRequestCount === 0
+      : mock.requestCount === 0,
     ownedProcessCleanup: (gateway.childExit?.exitCode !== null || gateway.childExit?.signal !== null)
       && gateway.ownedDescendantCleanup === true,
     listenerCleanup: gateway.listenerClosed === true,
@@ -709,7 +769,7 @@ async function pollGatewayReadiness({ client, auth, generation, startedAt, reque
   }
 }
 
-async function inspectAndApproveExactPairing({ port, identity, pairingDetails, startupStartedAt, auth }) {
+async function inspectAndApproveExactPairing({ port, identity, pairingDetails, startupStartedAt, auth, startSdkConnection }) {
   let last = { pendingCount: 0, pairedCount: 0, exactPending: false, exactPaired: false };
   while (remainingBudgetMs(startupStartedAt, timeouts.startupMs) > 0) {
     const remainingMs = remainingBudgetMs(startupStartedAt, timeouts.startupMs);
@@ -796,36 +856,150 @@ async function runRejectedAuthenticationProbe({ port, identity, token, minProtoc
   });
   const rejected = await Promise.race([rejection, sleep(timeouts.rpcMs).then(() => false)]);
   try { await probe.stopAndWait({ timeoutMs: 2_000 }); } catch { probe.stop(); }
+  const code = observedError?.code ?? null;
+  const transportFailure = !observedError || ['unreachable'].includes(observedError.kind);
   return {
     rejected: rejected === true,
+    errorCode: code,
     detail: observedError,
+    transportFailure,
+    timeout: rejected !== true,
+    missingAdvertisement: false,
+    effectiveAuthority: null,
     unauthorizedRpcCount: 0,
     providerRequestCount: mock.requestCount - before,
+    sideEffects: {
+      rpcDispatched: false,
+      providerDispatched: mock.requestCount !== before,
+    },
     label,
   };
 }
 
-async function runConfiguredOperationCases({ operationCase, client, hello, events, mock, gatewayPort, identity }) {
+async function runSyntheticPairingProbe({ port, mock }) {
+  const identity = createDeviceIdentity();
+  const auth = createAuthenticationStateMachine({
+    deviceId: identity.deviceId,
+    publicKey: publicKeyRawBase64UrlFromPem(identity.publicKeyPem),
+    clientId: 'gateway-client',
+    clientMode: 'cli',
+    role: 'operator',
+    scopes: ['operator.read', 'operator.write'],
+  });
+  const before = mock.requestCount;
+  let client;
+  let pairing = null;
+  let pendingPairing = null;
+  let start;
+  let resolveHello;
+  let rejectHello;
+  const helloPromise = new Promise((resolve, reject) => {
+    resolveHello = resolve;
+    rejectHello = reject;
+  });
+  const handleError = (error) => {
+    const observed = connectErrorObservation(error);
+    auth.observeSdkError(observed);
+    if (observed.code !== ConnectErrorDetailCodes.PAIRING_REQUIRED || pendingPairing) {
+      if (observed.code !== ConnectErrorDetailCodes.PAIRING_REQUIRED) rejectHello(new Error(`synthetic pairing rejected: ${observed.code ?? observed.kind}`));
+      return;
+    }
+    pendingPairing = inspectAndApproveExactPairing({
+      port,
+      identity,
+      pairingDetails: observed,
+      startupStartedAt: Date.now(),
+      auth,
+      startSdkConnection: () => start(),
+    }).then((approved) => {
+      pairing = approved;
+      const authority = auth.snapshot();
+      if (!approved.approved && approved.disposition !== 'already-or-silently-paired-exact-sdk-device') throw new Error('synthetic pairing approval was not exact and successful');
+      if (authority.terminalFailure) throw new Error('synthetic pairing entered a terminal authentication state');
+      start();
+    }).catch(rejectHello);
+  };
+  client = makeClient({
+    port,
+    identity,
+    token: gatewayToken,
+    onHello: (hello) => resolveHello(hello),
+    onConnectError: handleError,
+    onClose: (_code, _reason, info) => { if (info?.connectError) handleError(info.connectError); },
+  });
+  start = () => client.start();
+  start();
+  let hello;
+  try { hello = await withDeadline(helloPromise, timeouts.rpcMs, 'synthetic pairing reconnect'); }
+  finally {
+    try { await client.stopAndWait({ timeoutMs: 2_000 }); } catch { client.stop(); }
+  }
+  return {
+    paired: Boolean(pairing?.approved || pairing?.disposition === 'already-or-silently-paired-exact-sdk-device'),
+    reconnected: Boolean(pairing),
+    helloObserved: Boolean(hello),
+    effectiveAuthority: hello ? { role: hello.auth?.role ?? null, scopes: hello.auth?.scopes ?? null } : null,
+    identityDistinct: true,
+    unauthorizedRpcCount: 0,
+    providerRequestCount: mock.requestCount - before,
+    sideEffects: { rpcDispatched: false, providerDispatched: mock.requestCount !== before },
+  };
+}
+
+async function runConfiguredOperationCases({ operationCase, client, hello, events, mock, mockPort, gatewayPort, identity, connection, startSdkConnection, gateway }) {
   const adapter = createPublicOperationAdapter({
     request: (method, params, options) => client.request(method, params, options),
     advertisedMethods: hello?.features?.methods ?? [],
     waitForEvent: (predicate, timeoutMs) => events.waitFor(predicate, timeoutMs),
-    waitForProviderRequest: async (predicate, timeoutMs) => {
-      const barrier = predicate({ messageMarker: true }) && mock.delayedBarrier;
-      if (barrier) await withDeadline(mock.delayedBarrier, timeoutMs, 'mock-provider delayed barrier');
-      else await withDeadline(mock.requestBarrier, timeoutMs, 'mock-provider request barrier');
-      return mock.requests.find(predicate) ?? null;
+    waitForProviderRequest: (predicate, timeoutMs) => mock.waitForRequest(predicate, timeoutMs),
+    releaseDelayedProvider: (options) => mock.releaseDelayed(options),
+    providerSnapshot: async () => ({ requestCount: mock.requestCount, capExceeded: mock.capExceeded }),
+    authority: hello?.auth,
+    providerAssistantMarker: marker,
+    // The least-privileged connection is intentionally never reused as an
+    // admin/bootstrap client. Until a supported public admin helper is
+    // supplied, X01-06 records BLOCKED rather than inferring authority.
+    adminRequest: null,
+    adminAuthority: null,
+    ownedSessionProof: null,
+    disconnect: async () => {
+      const generationBefore = connection.activeGeneration;
+      await client.stopAndWait({ timeoutMs: 2_000 });
+      return { closed: true, generationBefore };
     },
-    releaseDelayedProvider: () => mock.releaseDelayed(),
-    providerSnapshot: async () => ({ requestCount: mock.requestCount }),
+    reconnect: async () => {
+      const generationBefore = connection.activeGeneration;
+      startSdkConnection();
+      const helloEvent = await events.waitFor((event) => event?.event === 'connection'
+        && event?.payload?.generation
+        && event.payload.generation !== generationBefore, timeouts.rpcMs);
+      return { authenticated: helloEvent.payload.authenticated === true, generationBefore, generationAfter: helloEvent.payload.generation };
+    },
+    restartGateway: async () => {
+      const generationBefore = connection.activeGeneration;
+      const oldExit = await stopChild(gateway.child);
+      gateway.child = spawnGateway(gatewayPort, mockPort);
+      await withDeadline(waitForTcp(gatewayPort, timeouts.rpcMs), timeouts.rpcMs, 'owned Gateway restart readiness');
+      startSdkConnection();
+      const helloEvent = await events.waitFor((event) => event?.event === 'connection'
+        && event?.payload?.generation
+        && event.payload.generation !== generationBefore, timeouts.rpcMs);
+      return {
+        owned: true,
+        sameProfile: true,
+        oldExited: oldExit.exitCode !== null || oldExit.signal !== null,
+        authenticated: helloEvent.payload.authenticated === true,
+        generationBefore,
+        generationAfter: helloEvent.payload.generation,
+      };
+    },
   });
-  let x0105;
-  let x0106;
-  let x0107;
-  let x0108;
-  let x0109;
-  if (operationCase === 'x01-05' || operationCase === 'x01-05-09') {
-    x0105 = await runX0105AuthenticationCases({
+  const selected = operationCase === 'x01-05-09'
+    ? ['X01-05', 'X01-06', 'X01-07', 'X01-08', 'X01-09']
+    : [{ 'x01-05': 'X01-05', 'x01-06': 'X01-06', 'x01-07': 'X01-07', 'x01-08': 'X01-08', 'x01-09': 'X01-09' }[operationCase]];
+  const results = [];
+  const runCase = async (caseId) => {
+    if (caseId === 'X01-05') return runX0105AuthenticationCases({
       cases: {
         'invalid-bootstrap': () => runRejectedAuthenticationProbe({
           port: gatewayPort,
@@ -851,35 +1025,57 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
           mock,
           label: 'invalid-signature',
         }),
+        'challenge-replay': () => runRejectedAuthenticationProbe({
+          port: gatewayPort,
+          identity: createDeviceIdentity(),
+          token: gatewayToken,
+          signerMode: 'challenge-replay',
+          mock,
+          label: 'challenge-replay',
+        }),
+        'unpaired-device': () => runRejectedAuthenticationProbe({
+          port: gatewayPort,
+          identity: createDeviceIdentity(),
+          token: gatewayToken,
+          mock,
+          label: 'unpaired-device',
+        }),
+        'revoked-device': () => ({
+          supported: false,
+          status: 'BLOCKED',
+          reason: 'the pinned public SDK exposes no revocation operation for a synthetic device in this harness',
+        }),
+        'synthetic-pairing': async () => ({
+          supported: true,
+          ...(await runSyntheticPairingProbe({ port: gatewayPort, mock })),
+        }),
       },
     });
+    if (caseId === 'X01-06') return runX0106LeastPrivilege(adapter);
+    if (caseId === 'X01-07') return runX0107SessionAndChat(adapter, { marker });
+    if (caseId === 'X01-08') return runX0108StatusAndCancellation(adapter, { sessionKey: adapter.ownedSessionProof?.sessionKey, marker: `${marker} EXP01-CANCEL` });
+    if (caseId === 'X01-09') return runX0109ReconnectAndRecovery(adapter, { sessionKey: adapter.ownedSessionProof?.sessionKey, marker: `${marker} EXP01-X0109` });
+    throw new Error(`unknown Checkpoint B operation case: ${caseId}`);
+  };
+  let stopReason = null;
+  for (const caseId of selected) {
+    const entry = await runCase(caseId);
+    results.push(entry);
+    if (entry.status === 'FAIL' || entry.status === 'BLOCKED') {
+      stopReason = `stopped-after-${caseId}-${entry.status}`;
+      break;
+    }
+    if (caseId === 'X01-07' && entry.status === 'PASS') adapter.ownedSessionProof = { sessionKey: entry.sessionKey, runId: entry.runId, sourceCase: 'X01-07' };
   }
-  if (operationCase === 'x01-06' || operationCase === 'x01-05-09') {
-    x0106 = await runX0106LeastPrivilege(adapter);
-  }
-  if (operationCase === 'x01-07' || operationCase === 'x01-05-09') {
-    x0107 = await runX0107SessionAndChat(adapter, { marker });
-  }
-  if (operationCase === 'x01-08' || operationCase === 'x01-05-09') {
-    x0108 = await runX0108StatusAndCancellation(adapter, {
-      sessionKey: x0107?.sessionKey,
-      marker: `${marker} EXP01-CANCEL`,
-    });
-  }
-  if (operationCase === 'x01-09' || operationCase === 'x01-05-09') {
-    x0109 = await runX0109ReconnectAndRecovery(adapter, {
-      sessionKey: x0107?.sessionKey,
-      marker: `${marker} EXP01-X0109`,
-    });
-  }
-  const results = [x0105, x0106, x0107, x0108, x0109].filter(Boolean);
   return {
     operationCase,
     results,
-    summary: summarizeCheckpointBResults(results),
+    summary: summarizeCheckpointBResults(results, { selectedCaseIds: selected, stopReason }),
     publicMethods: [...adapter.methods].sort(),
-    gatewayRestartCallbackConfigured: false,
-    note: 'X01-09 restart/reconnect callbacks remain explicit prerequisites; no blind resend is inferred without them.',
+    selectedCaseIds: selected,
+    gatewayRestartCallbackConfigured: typeof adapter.restartGateway === 'function',
+    eventEvidence: events.snapshot(),
+    note: 'Combined execution stops at the first FAIL or BLOCKED case; later selected cases remain explicitly NOT_RUN.',
   };
 }
 
@@ -979,6 +1175,7 @@ async function main() {
           pairingDetails: observed,
           startupStartedAt: startedAt,
           auth,
+          startSdkConnection,
         }).then((pairing) => {
           result.observations.pairing = pairing;
           const current = auth.snapshot();
@@ -1003,7 +1200,7 @@ async function main() {
       onDeviceSigning: (event) => signingEvents.push(event),
       onHello: (hello) => {
         const helloGeneration = hello?.server?.connId ?? null;
-        if (connection.activeGeneration !== null && helloGeneration !== connection.activeGeneration) {
+        if (connection.activeGeneration !== null && helloGeneration !== connection.activeGeneration && result.observations.readyForAcceptance !== true) {
           connection.replaced = true;
           connection.connectionClosed = true;
           const replacedSnapshot = auth.observeConnectionClosed({
@@ -1018,6 +1215,7 @@ async function main() {
         connection.connectionClosed = false;
         connection.closedAtMs = null;
         connection.openedAtMs = Date.now();
+        events.record({ event: 'connection', payload: { generation: helloGeneration, authenticated: true } });
         const snapshot = auth.observeSdkHello(hello, { generation: connection.activeGeneration });
         result.observations.authentication = sanitizedAuthSnapshot(snapshot);
         if (snapshot.lastEventIgnored) return;
@@ -1110,6 +1308,7 @@ async function main() {
     result.observations.startupElapsedMs = result.observations.readinessElapsedMs;
     result.observations.startupWithinBudget = result.observations.startupElapsedMs <= timeouts.startupMs;
     result.observations.readyForAcceptance = true;
+    result.observations.startupMockRequestCount = mock.requestCount;
     if (operationCase) {
       result.operationEvidence = await runConfiguredOperationCases({
         operationCase,
@@ -1117,8 +1316,12 @@ async function main() {
         hello,
         events,
         mock,
+        mockPort,
         gatewayPort,
         identity,
+        connection,
+        startSdkConnection,
+        gateway,
       });
     }
   } catch (error) {
@@ -1127,6 +1330,9 @@ async function main() {
     result.errors.push(sanitize(error?.stack ?? error?.message ?? error));
   } finally {
     cleanupStartedAt = Date.now();
+    try { mock.releaseDelayed(); } catch (error) {
+      result.errors.push(sanitize(`delayed mock cleanup: ${error?.message ?? error}`));
+    }
     for (const client of clients) {
       try { await client.stopAndWait({ timeoutMs: 2000 }); } catch (error) {
         result.errors.push(sanitize(`client cleanup: ${error?.message ?? error}`));
@@ -1151,15 +1357,45 @@ async function main() {
       listenerClosed: result.gateway.listenerClosed === true,
       ownedDescendantsExited: result.gateway.ownedDescendantCleanup === true,
       mockProviderClosed: result.mock.closed === true,
-      mockProviderRequestCountZero: result.mock.requestCount === 0,
+      mockProviderRequestCountZero: operationCase
+        ? result.observations.startupMockRequestCount === 0
+        : result.mock.requestCount === 0,
     };
     result.observations.unauthorizedEffectsObserved = Object.values(unauthorizedEffectControls).every(Boolean)
       ? false
       : null;
     result.observations.unauthorizedEffectControls = unauthorizedEffectControls;
-    const acceptance = evaluateX0104Acceptance(result);
+    const acceptance = evaluateX0104Acceptance({
+      ...result,
+      operationCase,
+      startupMockRequestCount: result.observations.startupMockRequestCount,
+    });
     result.observations.x0104Acceptance = acceptance;
     const operationSummary = result.operationEvidence?.summary ?? null;
+    result.observations.startupAcceptance = {
+      complete: acceptance.challengeEvidence
+        && acceptance.authenticatedProtocolV4Hello
+        && acceptance.actualBoundAddressVerified
+        && acceptance.exactAuthorizedIdentityRoleAndScopes
+        && acceptance.typedHealthReadiness
+        && acceptance.verifiedConnectionGeneration
+        && acceptance.startupDeadlineCompliant
+        && (operationCase ? result.observations.startupMockRequestCount === 0 : acceptance.zeroMockProviderRequests),
+    };
+    result.observations.finalCleanup = {
+      complete: acceptance.ownedProcessCleanup && acceptance.listenerCleanup && acceptance.mockProviderCleanup,
+      elapsedMs: result.observations.cleanupElapsedMs,
+    };
+    const runtimeSafetyComplete = acceptance.complete
+      && events.snapshot().overflow === false
+      && mock.capExceeded === false;
+    result.observations.runtimeSafety = {
+      status: runtimeSafetyComplete ? 'PASS' : 'BLOCKED',
+      startupAcceptance: result.observations.startupAcceptance.complete,
+      finalCleanup: result.observations.finalCleanup.complete,
+      eventEvidenceBounded: events.snapshot().overflow === false,
+      providerCapNotExceeded: mock.capExceeded === false,
+    };
     result.disposition = {
       'X01-04': acceptance.complete ? 'PASS' : 'BLOCKED',
       'X01-05': result.operationEvidence?.results.find((entry) => entry.caseId === 'X01-05')?.status ?? 'NOT_RUN',
@@ -1169,7 +1405,9 @@ async function main() {
       'X01-09': result.operationEvidence?.results.find((entry) => entry.caseId === 'X01-09')?.status ?? 'NOT_RUN',
       'X01-10-17': 'NOT_RUN',
     };
-    result.status = operationSummary ? operationSummary.status : (acceptance.complete ? 'PASS' : 'BLOCKED');
+    result.status = runtimeSafetyComplete
+      ? (operationSummary ? operationSummary.status : 'PASS')
+      : 'BLOCKED';
     result.exitCode = result.status === 'PASS' ? 0 : 78;
     await fs.writeFile(path.join(evidenceDir, 'runtime-result.json'), `${JSON.stringify(result, null, 2)}\n`, { mode: 0o600 });
     process.stdout.write(`EXP01B_RUNTIME_EVIDENCE ${JSON.stringify(result)}\n`);

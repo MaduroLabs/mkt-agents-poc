@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
 /**
- * Public v4 Gateway operation contracts used by the unreleased Checkpoint B
- * cases. This module deliberately has no OpenClaw import or runtime side
- * effect; the runtime supplies GatewayClient.request and public callbacks.
+ * Public v4 Gateway operation contracts used by Checkpoint B.
+ *
+ * This module is runtime-neutral. The runtime supplies public
+ * GatewayClient request/event callbacks and bounded mock-provider
+ * observations. No OpenClaw module or private RPC is imported here.
  */
 
 export const CHECKPOINT_B_METHODS = Object.freeze({
@@ -28,9 +30,24 @@ export const CHECKPOINT_B_LIMITS = Object.freeze({
   rpcMs: 15_000,
   runMs: 60_000,
   maxMockRequests: 10,
+  maxCapturedEvents: 256,
+  maxCapturedEvidenceBytes: 128 * 1024,
 });
 
 const TERMINAL_CHAT_STATES = new Set(['final', 'aborted', 'error']);
+const SUCCESSFUL_AGENT_STATES = new Set(['done', 'completed', 'complete', 'final', 'aborted', 'error']);
+const AUTH_EXPECTED_CODES = Object.freeze({
+  'invalid-bootstrap': new Set(['AUTH_BOOTSTRAP_TOKEN_INVALID', 'AUTH_TOKEN_MISMATCH', 'AUTH_UNAUTHORIZED', 'AUTH_REQUIRED']),
+  'incompatible-protocol': new Set(['PROTOCOL_MISMATCH']),
+  'invalid-signature': new Set(['DEVICE_AUTH_SIGNATURE_INVALID', 'DEVICE_AUTH_INVALID', 'DEVICE_AUTH_PUBLIC_KEY_INVALID']),
+  'challenge-replay': new Set(['DEVICE_AUTH_NONCE_MISMATCH', 'DEVICE_AUTH_SIGNATURE_INVALID', 'DEVICE_AUTH_SIGNATURE_EXPIRED']),
+  'unpaired-device': new Set(['PAIRING_REQUIRED']),
+  'revoked-device': new Set(['DEVICE_AUTH_DEVICE_ID_MISMATCH', 'AUTH_DEVICE_TOKEN_MISMATCH', 'DEVICE_AUTH_INVALID']),
+});
+const DENIAL_CODES = Object.freeze({
+  forbidden: new Set(['FORBIDDEN']),
+  malformed: new Set(['INVALID_REQUEST']),
+});
 
 export class UnsupportedPublicMethodError extends Error {
   constructor(caseId, method) {
@@ -38,6 +55,14 @@ export class UnsupportedPublicMethodError extends Error {
     this.name = 'UnsupportedPublicMethodError';
     this.caseId = caseId;
     this.method = method;
+  }
+}
+
+export class ProviderEvidenceError extends Error {
+  constructor(message, details = {}) {
+    super(message);
+    this.name = 'ProviderEvidenceError';
+    Object.assign(this, details);
   }
 }
 
@@ -57,11 +82,20 @@ function readRunId(value) {
     ?? null;
 }
 
+function readSessionKey(value) {
+  const record = asRecord(value);
+  return readString(record?.sessionKey)
+    ?? readString(record?.key)
+    ?? readString(asRecord(record?.session)?.key)
+    ?? null;
+}
+
 function errorObservation(error) {
   const record = asRecord(error);
+  const details = asRecord(record?.details);
   return {
     name: readString(error?.name) ?? 'Error',
-    code: readString(record?.code) ?? readString(asRecord(record?.details)?.code),
+    code: readString(record?.code) ?? readString(details?.code),
     message: String(error?.message ?? error).slice(0, 240),
   };
 }
@@ -75,23 +109,140 @@ function normalizeMethods(value) {
   return new Set(methods.filter((method) => typeof method === 'string' && method.length > 0));
 }
 
-function requireMethod(methods, caseId, method, { optional = false } = {}) {
-  if (methods.has(method)) return true;
-  if (optional) return false;
-  throw new UnsupportedPublicMethodError(caseId, method);
+function requireMethod(methods, caseId, method) {
+  if (!methods.has(method)) throw new UnsupportedPublicMethodError(caseId, method);
 }
 
 function result(status, details = {}) {
   return { status, ...details };
 }
 
-function expectedDenial(caseId, method, observation) {
-  return result(observation?.rejected === true ? 'PASS' : 'FAIL', {
-    caseId,
-    method,
-    expected: 'request rejected and no unintended effect occurred',
-    observation,
+function withTimeout(promise, timeoutMs, label) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} exceeded ${timeoutMs}ms`)), timeoutMs);
   });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+function authoritySnapshot(value) {
+  const record = asRecord(value);
+  const scopes = Array.isArray(record?.scopes)
+    ? [...new Set(record.scopes.filter((scope) => typeof scope === 'string'))].sort()
+    : null;
+  return { role: readString(record?.role), scopes };
+}
+
+function isExpectedLeastPrivilegeAuthority(value) {
+  const authority = authoritySnapshot(value);
+  return authority.role === 'operator'
+    && Array.isArray(authority.scopes)
+    && authority.scopes.join(',') === 'operator.read,operator.write';
+}
+
+function hasNumericRequestCount(snapshot) {
+  return Number.isSafeInteger(snapshot?.requestCount) && snapshot.requestCount >= 0;
+}
+
+async function providerSnapshot(adapter, caseId) {
+  if (typeof adapter.providerSnapshot !== 'function') {
+    throw new ProviderEvidenceError(`${caseId}: provider accounting callback is not configured`);
+  }
+  const snapshot = await adapter.providerSnapshot();
+  if (!hasNumericRequestCount(snapshot)) throw new ProviderEvidenceError(`${caseId}: provider request counter is missing or invalid`);
+  if (snapshot.requestCount > adapter.maxMockRequests || snapshot.capExceeded === true) {
+    throw new ProviderEvidenceError(`${caseId}: approved physical mock-provider request cap exceeded`, { capExceeded: true });
+  }
+  return snapshot;
+}
+
+function providerDelta(before, after, caseId) {
+  if (!hasNumericRequestCount(before) || !hasNumericRequestCount(after)) throw new ProviderEvidenceError(`${caseId}: provider accounting is incomplete`);
+  const delta = after.requestCount - before.requestCount;
+  if (delta < 0) throw new ProviderEvidenceError(`${caseId}: provider counter moved backwards`);
+  return delta;
+}
+
+function validateProviderRecord(record, { caseId, correlationToken, assistantMarker } = {}) {
+  if (!record || record.method !== 'POST' || !String(record.url ?? '').endsWith('/chat/completions')) {
+    throw new ProviderEvidenceError(`${caseId}: barrier did not identify an actual mock-provider chat request`);
+  }
+  if (record.messageMarker !== true || record.correlationToken !== correlationToken) {
+    throw new ProviderEvidenceError(`${caseId}: provider request correlation did not match the active run`);
+  }
+  if (assistantMarker && record.expectedAssistantMarker !== assistantMarker) {
+    throw new ProviderEvidenceError(`${caseId}: provider record is not bound to the expected assistant marker`);
+  }
+  return record;
+}
+
+async function waitForProvider(adapter, caseId, predicate, correlationToken) {
+  if (typeof adapter.waitForProviderRequest !== 'function') throw new ProviderEvidenceError(`${caseId}: per-run provider barrier callback is not configured`);
+  const record = await withTimeout(
+    adapter.waitForProviderRequest(predicate, CHECKPOINT_B_LIMITS.runMs, { caseId, correlationToken }),
+    CHECKPOINT_B_LIMITS.runMs,
+    `${caseId} provider barrier`,
+  );
+  return validateProviderRecord(record, { caseId, correlationToken, assistantMarker: adapter.providerAssistantMarker });
+}
+
+function textFromContent(value) {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map((entry) => textFromContent(entry)).join('');
+  const record = asRecord(value);
+  if (!record) return '';
+  return textFromContent(record.text ?? record.content ?? record.deltaText ?? record.message ?? '');
+}
+
+function eventText(event) {
+  const payload = asRecord(event?.payload) ?? event;
+  return textFromContent(payload?.deltaText ?? payload?.message ?? payload?.content ?? '');
+}
+
+function assistantHistoryMatch(history, { runId, sessionKey, assistantMarker }) {
+  const record = asRecord(history);
+  const messages = Array.isArray(history)
+    ? history
+    : Array.isArray(record?.messages)
+      ? record.messages
+      : Array.isArray(record?.history)
+        ? record.history
+        : [];
+  return messages.find((message) => {
+    const item = asRecord(message);
+    const role = item?.role ?? asRecord(item?.message)?.role;
+    const text = textFromContent(item?.content ?? item?.message ?? item?.text);
+    const itemRunId = readRunId(item) ?? readRunId(item?.message);
+    const itemSessionKey = readSessionKey(item) ?? readSessionKey(item?.message);
+    return role === 'assistant'
+      && text.includes(assistantMarker)
+      && (!itemRunId || itemRunId === runId)
+      && (!itemSessionKey || itemSessionKey === sessionKey);
+  }) ?? null;
+}
+
+function summarizeEvent(event) {
+  const payload = asRecord(event?.payload);
+  return event ? {
+    event: readString(event.event),
+    state: readString(payload?.state),
+    runId: readString(payload?.runId),
+    sessionKey: readString(payload?.sessionKey),
+    textBytes: Buffer.byteLength(eventText(event), 'utf8'),
+  } : null;
+}
+
+function normalizeBarrierResult(value) {
+  const record = asRecord(value);
+  return {
+    closed: record?.closed === true,
+    authenticated: record?.authenticated === true,
+    generationBefore: readString(record?.generationBefore),
+    generationAfter: readString(record?.generationAfter) ?? readString(record?.generation),
+    sameProfile: record?.sameProfile === true,
+    owned: record?.owned === true,
+    oldExited: record?.oldExited === true,
+  };
 }
 
 async function request(adapter, caseId, method, params, options) {
@@ -99,19 +250,31 @@ async function request(adapter, caseId, method, params, options) {
   return adapter.request(method, params, options);
 }
 
-async function observeExpectedRejection(adapter, caseId, method, params) {
+async function observeExpectedRejection(adapter, caseId, method, params, expectedCodes) {
+  const before = await providerSnapshot(adapter, caseId);
   try {
     const payload = await request(adapter, caseId, method, params);
-    return { rejected: false, payload: payload === undefined ? null : '<payload-present>' };
+    const after = await providerSnapshot(adapter, caseId);
+    return { rejected: false, expectedCodes: [...expectedCodes], payload: payload === undefined ? null : '<payload-present>', providerDelta: providerDelta(before, after, caseId), effectFree: false };
   } catch (error) {
-    return { rejected: true, error: errorObservation(error) };
+    const after = await providerSnapshot(adapter, caseId);
+    const observed = errorObservation(error);
+    const delta = providerDelta(before, after, caseId);
+    return { rejected: true, error: observed, expectedCodes: [...expectedCodes], providerDelta: delta, effectFree: delta === 0, transportFailure: ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'TIMEOUT'].includes(observed.code) };
   }
 }
 
+function expectedDenial(caseId, method, observation, expectedCodes) {
+  const pass = observation?.rejected === true
+    && observation.transportFailure !== true
+    && expectedCodes.has(observation?.error?.code)
+    && observation.effectFree === true
+    && observation.providerDelta === 0;
+  return result(pass ? 'PASS' : 'FAIL', { caseId, method, expected: [...expectedCodes], observation });
+}
+
 function makeWaitForEvent(adapter, caseId) {
-  if (typeof adapter.waitForEvent !== 'function') {
-    throw new Error(`${caseId}: public Gateway event wait callback is not configured`);
-  }
+  if (typeof adapter.waitForEvent !== 'function') throw new ProviderEvidenceError(`${caseId}: public Gateway event wait callback is not configured`);
   return adapter.waitForEvent;
 }
 
@@ -122,26 +285,44 @@ export function createPublicOperationAdapter({
   waitForProviderRequest,
   releaseDelayedProvider,
   providerSnapshot,
+  disconnect,
   reconnect,
   restartGateway,
+  adminRequest,
+  authority,
+  adminAuthority,
+  ownedSessionProof = null,
+  providerAssistantMarker = null,
+  maxMockRequests = CHECKPOINT_B_LIMITS.maxMockRequests,
   now = () => Date.now(),
 } = {}) {
   if (typeof requestFn !== 'function') throw new TypeError('public Gateway request function is required');
   return {
-    request: requestFn,
+    request: (method, params, options) => withTimeout(
+      Promise.resolve().then(() => requestFn(method, params, options)),
+      options?.timeoutMs ?? CHECKPOINT_B_LIMITS.runMs,
+      `${method} public RPC`,
+    ),
     methods: normalizeMethods(advertisedMethods),
     waitForEvent,
     waitForProviderRequest,
     releaseDelayedProvider,
     providerSnapshot,
+    disconnect,
     reconnect,
     restartGateway,
+    adminRequest,
+    authority: authoritySnapshot(authority),
+    adminAuthority: authoritySnapshot(adminAuthority),
+    ownedSessionProof,
+    providerAssistantMarker: readString(providerAssistantMarker),
+    maxMockRequests,
     now,
   };
 }
 
 export async function runX0105AuthenticationCases({ cases = {} } = {}) {
-  const caseDefinitions = [
+  const definitions = [
     ['invalid-bootstrap', 'invalid bootstrap authentication'],
     ['incompatible-protocol', 'incompatible protocol range'],
     ['invalid-signature', 'invalid device signature'],
@@ -151,271 +332,248 @@ export async function runX0105AuthenticationCases({ cases = {} } = {}) {
     ['synthetic-pairing', 'supported synthetic device pairing'],
   ];
   const observations = [];
-  for (const [caseId, description] of caseDefinitions) {
+  for (const [caseId, description] of definitions) {
     const execute = cases[caseId];
     if (typeof execute !== 'function') {
-      observations.push(result('BLOCKED', {
-        caseId,
-        description,
-        reason: 'public SDK authentication callback/fixture was not supplied by the runtime adapter',
-      }));
+      observations.push(result('BLOCKED', { caseId, description, reason: 'supported public SDK authentication callback was not supplied' }));
       continue;
     }
     try {
       const observation = await execute();
-      const rejected = caseId === 'synthetic-pairing'
-        ? observation?.paired === true && observation?.reconnected === true
-        : observation?.rejected === true && observation?.unauthorizedRpcCount === 0 && observation?.providerRequestCount === 0;
-      observations.push(result(rejected ? 'PASS' : 'FAIL', {
-        caseId,
-        description,
-        observation,
-      }));
+      if (observation?.status === 'BLOCKED' || observation?.supported === false) {
+        observations.push(result('BLOCKED', { caseId, description, observation, reason: observation.reason ?? 'flow is not supported by the pinned public contract' }));
+        continue;
+      }
+      if (caseId === 'synthetic-pairing') {
+        const authority = authoritySnapshot(observation?.effectiveAuthority);
+        const pass = observation?.paired === true
+          && observation?.reconnected === true
+          && observation?.helloObserved === true
+          && authority.role === 'operator'
+          && authority.scopes?.join(',') === 'operator.read,operator.write'
+          && observation?.identityDistinct === true
+          && observation?.unauthorizedRpcCount === 0
+          && observation?.providerRequestCount === 0;
+        observations.push(result(pass ? 'PASS' : 'FAIL', { caseId, description, observation }));
+        continue;
+      }
+      const code = observation?.errorCode ?? observation?.detail?.code ?? observation?.detail?.errorCode;
+      const pass = observation?.rejected === true
+        && AUTH_EXPECTED_CODES[caseId]?.has(code)
+        && observation?.transportFailure !== true
+        && observation?.timeout !== true
+        && observation?.missingAdvertisement !== true
+        && observation?.unauthorizedRpcCount === 0
+        && observation?.providerRequestCount === 0
+        && observation?.effectiveAuthority == null
+        && observation?.sideEffects?.rpcDispatched === false
+        && observation?.sideEffects?.providerDispatched === false;
+      observations.push(result(pass ? 'PASS' : 'FAIL', { caseId, description, observation }));
     } catch (error) {
       observations.push(result('FAIL', { caseId, description, error: errorObservation(error) }));
     }
   }
   return {
     caseId: 'X01-05',
-    status: observations.every((item) => item.status === 'PASS') ? 'PASS' : observations.some((item) => item.status === 'FAIL') ? 'FAIL' : 'BLOCKED',
+    status: observations.some((entry) => entry.status === 'FAIL') ? 'FAIL' : observations.some((entry) => entry.status === 'BLOCKED') ? 'BLOCKED' : 'PASS',
     observations,
+    complete: observations.length === definitions.length,
   };
 }
 
 export async function runX0106LeastPrivilege(adapter) {
   const caseId = 'X01-06';
   try {
+    if (!isExpectedLeastPrivilegeAuthority(adapter.authority)) return result('BLOCKED', { caseId, reason: 'effective hello authority is not operator.read/operator.write', authority: adapter.authority });
+    if (!adapter.adminRequest || !adapter.adminAuthority?.role) return result('BLOCKED', { caseId, reason: 'separate bootstrap/admin identity helper was not supplied', authority: adapter.authority });
     const reads = {};
     reads.health = await request(adapter, caseId, CHECKPOINT_B_METHODS.health, { probe: false });
     reads.agentsList = await request(adapter, caseId, CHECKPOINT_B_METHODS.agentsList, {});
-    reads.sessionsList = await request(adapter, caseId, CHECKPOINT_B_METHODS.sessionsList, {
-      source: 'sessions-page',
-      rowMode: 'compact',
-      limit: 20,
-    });
-    if (adapter.methods.has(CHECKPOINT_B_METHODS.modelsList)) {
-      reads.modelsList = await request(adapter, caseId, CHECKPOINT_B_METHODS.modelsList, {});
-    }
-    const forbiddenMutation = expectedDenial(caseId, CHECKPOINT_B_METHODS.configPatch,
-      await observeExpectedRejection(adapter, caseId, CHECKPOINT_B_METHODS.configPatch, {}));
-    const malformed = expectedDenial(caseId, CHECKPOINT_B_METHODS.sessionsList,
-      await observeExpectedRejection(adapter, caseId, CHECKPOINT_B_METHODS.sessionsList, { limit: 0 }));
+    reads.sessionsList = await request(adapter, caseId, CHECKPOINT_B_METHODS.sessionsList, { source: 'sessions-page', rowMode: 'compact', limit: 20 });
+    if (adapter.methods.has(CHECKPOINT_B_METHODS.modelsList)) reads.modelsList = await request(adapter, caseId, CHECKPOINT_B_METHODS.modelsList, {});
+    if (!adapter.methods.has(CHECKPOINT_B_METHODS.configPatch)) return result('BLOCKED', { caseId, reason: 'forbidden mutation method was not advertised; denial cannot be claimed' });
+    const forbiddenMutation = expectedDenial(caseId, CHECKPOINT_B_METHODS.configPatch, await observeExpectedRejection(adapter, caseId, CHECKPOINT_B_METHODS.configPatch, {}, DENIAL_CODES.forbidden), DENIAL_CODES.forbidden);
+    const malformed = expectedDenial(caseId, CHECKPOINT_B_METHODS.sessionsList, await observeExpectedRejection(adapter, caseId, CHECKPOINT_B_METHODS.sessionsList, { limit: 0 }, DENIAL_CODES.malformed), DENIAL_CODES.malformed);
     return result(forbiddenMutation.status === 'PASS' && malformed.status === 'PASS' ? 'PASS' : 'FAIL', {
       caseId,
       advertisedMethods: [...adapter.methods].sort(),
       reads: Object.fromEntries(Object.keys(reads).map((key) => [key, 'response-present'])),
       forbiddenMutation,
       malformedParameters: malformed,
-      scopeProof: 'the supplied client connection is the least-privileged operator.read/operator.write connection',
+      effectiveAuthority: adapter.authority,
+      separateAdminIdentity: adapter.adminAuthority,
+      scopeProof: 'authority was read from authenticated hello; denial was exercised through least-privileged client',
     });
   } catch (error) {
-    return result(error instanceof UnsupportedPublicMethodError ? 'BLOCKED' : 'FAIL', {
-      caseId,
-      error: errorObservation(error),
-      advertisedMethods: [...adapter.methods].sort(),
-    });
+    return result(error instanceof UnsupportedPublicMethodError ? 'BLOCKED' : 'FAIL', { caseId, error: errorObservation(error), advertisedMethods: [...adapter.methods].sort() });
   }
 }
 
-export async function runX0107SessionAndChat(adapter, {
-  sessionKey = `exp01-x0107-${randomUUID()}`,
-  marker = `EXP01-X0107-${randomUUID()}`,
-} = {}) {
+export async function runX0107SessionAndChat(adapter, { sessionKey = `exp01-x0107-${randomUUID()}`, marker = `EXP01-X0107-${randomUUID()}` } = {}) {
   const caseId = 'X01-07';
   const idempotencyKey = `exp01-x0107-idem-${randomUUID()}`;
   const createParams = { key: sessionKey, idempotencyKey: `exp01-x0107-create-${randomUUID()}` };
-  const sendParams = {
-    sessionKey,
-    message: marker,
-    idempotencyKey,
-  };
+  const sendParams = { sessionKey, message: marker, idempotencyKey };
   try {
-    const before = typeof adapter.providerSnapshot === 'function' ? await adapter.providerSnapshot() : null;
+    const before = await providerSnapshot(adapter, caseId);
     const created = await request(adapter, caseId, CHECKPOINT_B_METHODS.sessionsCreate, createParams);
-    const resolvedSessionKey = readString(asRecord(created)?.key)
-      ?? readString(asRecord(created)?.sessionKey)
-      ?? sessionKey;
+    const resolvedSessionKey = readSessionKey(created) ?? sessionKey;
     sendParams.sessionKey = resolvedSessionKey;
     const accepted = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatSend, sendParams);
+    const runId = readRunId(accepted);
+    if (!runId) throw new ProviderEvidenceError(`${caseId}: chat acceptance did not return a run identity`);
+    const afterAccepted = await providerSnapshot(adapter, caseId);
+    await waitForProvider(adapter, caseId, (record) => record?.correlationToken === marker, marker);
     const duplicate = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatSend, sendParams);
-    const runId = readRunId(accepted) ?? readRunId(duplicate);
+    const duplicateRunId = readRunId(duplicate);
+    const afterDuplicate = await providerSnapshot(adapter, caseId);
+    if (!duplicateRunId || duplicateRunId !== runId) throw new ProviderEvidenceError(`${caseId}: duplicate idempotency response did not replay original run identity`);
+    const acceptedDelta = providerDelta(before, afterAccepted, caseId);
+    const duplicateDelta = providerDelta(afterAccepted, afterDuplicate, caseId);
     const waitForEvent = makeWaitForEvent(adapter, caseId);
-    const terminal = await waitForEvent((event) => event?.event === 'chat'
-      && event?.payload?.runId === runId
-      && TERMINAL_CHAT_STATES.has(event?.payload?.state), CHECKPOINT_B_LIMITS.runMs);
-    const history = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatHistory, {
-      sessionKey: resolvedSessionKey,
-      limit: 50,
-    });
-    const after = typeof adapter.providerSnapshot === 'function' ? await adapter.providerSnapshot() : null;
-    const historyText = JSON.stringify(history);
-    const terminalText = JSON.stringify(terminal);
-    const correlated = Boolean(runId && terminal?.payload?.runId === runId);
-    const streamMarkerObserved = terminalText.includes(marker) || historyText.includes(marker);
-    const providerDelta = before && after && Number.isSafeInteger(before.requestCount) && Number.isSafeInteger(after.requestCount)
-      ? after.requestCount - before.requestCount
-      : null;
-    return result(correlated && streamMarkerObserved && (providerDelta === null || providerDelta >= 1) ? 'PASS' : 'FAIL', {
+    const delta = await waitForEvent((event) => event?.event === 'chat' && event?.payload?.runId === runId && event?.payload?.sessionKey === resolvedSessionKey && event?.payload?.state === 'delta', CHECKPOINT_B_LIMITS.runMs);
+    const terminal = await waitForEvent((event) => event?.event === 'chat' && event?.payload?.runId === runId && event?.payload?.sessionKey === resolvedSessionKey && TERMINAL_CHAT_STATES.has(event?.payload?.state), CHECKPOINT_B_LIMITS.runMs);
+    const history = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatHistory, { sessionKey: resolvedSessionKey, limit: 50 });
+    const assistantMarker = adapter.providerAssistantMarker;
+    const assistant = assistantHistoryMatch(history, { runId, sessionKey: resolvedSessionKey, assistantMarker });
+    const assistantGenerated = Boolean(assistantMarker && eventText(delta).includes(assistantMarker) && eventText(terminal).includes(assistantMarker));
+    const historyAssistant = Boolean(assistant && textFromContent(assistant.content ?? assistant.message ?? assistant.text).includes(assistantMarker));
+    const finalAfterHistory = await providerSnapshot(adapter, caseId);
+    const historyDelta = providerDelta(afterDuplicate, finalAfterHistory, caseId);
+    const pass = acceptedDelta === 1 && duplicateDelta === 0 && historyDelta === 0 && terminal?.payload?.state === 'final' && assistantGenerated && historyAssistant;
+    return result(pass ? 'PASS' : 'FAIL', {
       caseId,
       sessionKey: resolvedSessionKey,
       idempotencyKey,
       createResponse: 'response-present',
       acceptedResponse: 'response-present',
       duplicateResponse: 'response-present',
-      runId: runId ?? null,
-      terminal: terminal ? { event: terminal.event, state: terminal.payload?.state, runId: terminal.payload?.runId } : null,
-      history: history ? 'response-present' : null,
-      streamMarkerObserved,
-      providerRequestDelta: providerDelta,
+      runId,
+      duplicateRunId,
+      delta: summarizeEvent(delta),
+      terminal: summarizeEvent(terminal),
+      history: assistant ? 'assistant-history-match' : 'assistant-history-missing',
+      assistantGenerated,
+      historyAssistant,
+      providerRequestDelta: acceptedDelta + duplicateDelta + historyDelta,
+      providerRequestDeltaBeforeDuplicate: acceptedDelta,
+      providerRequestDeltaForDuplicate: duplicateDelta,
+      providerRequestDeltaForHistory: historyDelta,
       idempotencyReplayAttempted: true,
+      exactIdempotencyReplay: duplicateRunId === runId && duplicateDelta === 0,
       noCannedTranscript: true,
     });
   } catch (error) {
-    return result(error instanceof UnsupportedPublicMethodError ? 'BLOCKED' : 'FAIL', {
-      caseId,
-      error: errorObservation(error),
-      noCannedTranscript: true,
-    });
+    return result(error instanceof UnsupportedPublicMethodError ? 'BLOCKED' : 'FAIL', { caseId, error: errorObservation(error), noCannedTranscript: true });
   }
 }
 
-export async function runX0108StatusAndCancellation(adapter, {
-  sessionKey,
-  marker = `EXP01-CANCEL-${randomUUID()}`,
-} = {}) {
+export async function runX0108StatusAndCancellation(adapter, { sessionKey, marker = `EXP01-CANCEL-${randomUUID()}` } = {}) {
   const caseId = 'X01-08';
-  if (!sessionKey) return result('BLOCKED', { caseId, reason: 'X01-07 did not provide an owned session key' });
+  if (!sessionKey || adapter.ownedSessionProof?.sessionKey !== sessionKey) return result('BLOCKED', { caseId, reason: 'standalone execution lacks independently proven owned session from X01-07' });
   const observations = [];
   try {
-    if (adapter.methods.has(CHECKPOINT_B_METHODS.agent)) {
-      const accepted = await request(adapter, caseId, CHECKPOINT_B_METHODS.agent, {
-        message: `EXP01-X0108-AGENT-${marker}`,
-        sessionKey,
-        idempotencyKey: `exp01-x0108-agent-${randomUUID()}`,
-      });
+    if (adapter.methods.has(CHECKPOINT_B_METHODS.agent) && adapter.methods.has(CHECKPOINT_B_METHODS.agentWait)) {
+      const accepted = await request(adapter, caseId, CHECKPOINT_B_METHODS.agent, { message: `EXP01-X0108-AGENT-${marker}`, sessionKey, idempotencyKey: `exp01-x0108-agent-${randomUUID()}` });
       const runId = readRunId(accepted);
-      if (runId && adapter.methods.has(CHECKPOINT_B_METHODS.agentWait)) {
-        const waited = await request(adapter, caseId, CHECKPOINT_B_METHODS.agentWait, { runId, timeoutMs: CHECKPOINT_B_LIMITS.runMs });
-        observations.push({ kind: 'agent.wait', runId, response: waited ? 'response-present' : null });
-      } else {
-        observations.push({ kind: 'agent/agent.wait', runId, status: runId ? 'BLOCKED' : 'FAIL' });
-      }
+      if (!runId) throw new ProviderEvidenceError(`${caseId}: agent acceptance did not return runId`);
+      const waited = await request(adapter, caseId, CHECKPOINT_B_METHODS.agentWait, { runId, timeoutMs: CHECKPOINT_B_LIMITS.runMs });
+      const waitedRunId = readRunId(waited) ?? runId;
+      const waitStatus = asRecord(waited)?.status;
+      observations.push({ kind: 'agent.wait', runId, waitedRunId, status: waitStatus ?? null, accepted: waitedRunId === runId && SUCCESSFUL_AGENT_STATES.has(waitStatus) });
     } else {
-      observations.push({ kind: 'agent', status: 'BLOCKED', reason: 'agent is not advertised' });
+      observations.push({ kind: 'agent/agent.wait', status: 'BLOCKED', reason: 'agent and agent.wait are not both advertised by authenticated hello' });
     }
-    const abortMethod = adapter.methods.has(CHECKPOINT_B_METHODS.chatAbort)
-      ? CHECKPOINT_B_METHODS.chatAbort
-      : adapter.methods.has(CHECKPOINT_B_METHODS.sessionsAbort)
-        ? CHECKPOINT_B_METHODS.sessionsAbort
-        : null;
-    if (!abortMethod || typeof adapter.waitForProviderRequest !== 'function' || typeof adapter.releaseDelayedProvider !== 'function') {
-      observations.push({ kind: 'delayed-chat-abort', status: 'BLOCKED', reason: 'advertised abort method or deterministic provider barrier is unavailable' });
+    const abortMethod = adapter.methods.has(CHECKPOINT_B_METHODS.sessionsAbort) ? CHECKPOINT_B_METHODS.sessionsAbort : adapter.methods.has(CHECKPOINT_B_METHODS.chatAbort) ? CHECKPOINT_B_METHODS.chatAbort : null;
+    if (!abortMethod || !adapter.methods.has(CHECKPOINT_B_METHODS.chatSend) || typeof adapter.releaseDelayedProvider !== 'function') {
+      observations.push({ kind: 'delayed-chat-abort', status: 'BLOCKED', reason: 'public abort method, chat.send or delayed-provider release callback is unavailable' });
     } else {
-      const accepted = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatSend, {
-        sessionKey,
-        message: marker,
-        idempotencyKey: `exp01-x0108-chat-${randomUUID()}`,
-      });
+      const before = await providerSnapshot(adapter, caseId);
+      const accepted = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatSend, { sessionKey, message: marker, idempotencyKey: `exp01-x0108-chat-${randomUUID()}` });
       const runId = readRunId(accepted);
-      await adapter.waitForProviderRequest((requestRecord) => requestRecord?.messageMarker === true, CHECKPOINT_B_LIMITS.runMs);
-      const abortParams = abortMethod === CHECKPOINT_B_METHODS.chatAbort
-        ? { sessionKey, ...(runId ? { runId } : {}), userInitiated: true }
-        : { key: sessionKey, ...(runId ? { runId } : {}), userInitiated: true };
-      const aborted = await request(adapter, caseId, abortMethod, abortParams);
-      adapter.releaseDelayedProvider();
-      const terminal = await makeWaitForEvent(adapter, caseId)((event) => event?.event === 'chat'
-        && (!runId || event?.payload?.runId === runId)
-        && TERMINAL_CHAT_STATES.has(event?.payload?.state), CHECKPOINT_B_LIMITS.runMs);
-      observations.push({
-        kind: 'delayed-chat-abort',
-        method: abortMethod,
-        runId: runId ?? null,
-        abortResponse: aborted ? 'response-present' : null,
-        terminalState: terminal?.payload?.state ?? null,
-        localBarrierReleased: true,
-      });
+      if (!runId) throw new ProviderEvidenceError(`${caseId}: delayed chat acceptance did not return runId`);
+      await waitForProvider(adapter, caseId, (record) => record?.correlationToken === marker, marker);
+      const abortParams = abortMethod === CHECKPOINT_B_METHODS.chatAbort ? { sessionKey, runId, userInitiated: true } : { key: sessionKey, runId, userInitiated: true };
+      const abortResponse = await request(adapter, caseId, abortMethod, abortParams);
+      adapter.releaseDelayedProvider({ correlationToken: marker });
+      const terminal = await makeWaitForEvent(adapter, caseId)((event) => event?.event === 'chat' && event?.payload?.runId === runId && event?.payload?.sessionKey === sessionKey && TERMINAL_CHAT_STATES.has(event?.payload?.state), CHECKPOINT_B_LIMITS.runMs);
+      const after = await providerSnapshot(adapter, caseId);
+      const delta = providerDelta(before, after, caseId);
+      const scopeValidated = abortMethod === CHECKPOINT_B_METHODS.sessionsAbort ? abortParams.key === sessionKey && abortParams.runId === runId : abortParams.sessionKey === sessionKey && abortParams.runId === runId;
+      observations.push({ kind: 'delayed-chat-abort', method: abortMethod, runId, abortResponse: abortResponse ? 'response-present' : null, terminal: summarizeEvent(terminal), terminalState: terminal?.payload?.state ?? null, providerRequestDelta: delta, perRunBarrier: true, sessionAbortScopeValidated: scopeValidated, accepted: terminal?.payload?.state === 'aborted' && scopeValidated && delta === 1 });
     }
-    const hasFailure = observations.some((item) => item.status === 'FAIL');
+    const hasFailure = observations.some((item) => item.status === 'FAIL' || item.accepted === false);
     const hasBlocked = observations.some((item) => item.status === 'BLOCKED');
-    return result(hasFailure ? 'FAIL' : hasBlocked ? 'BLOCKED' : 'PASS', { caseId, observations });
+    return result(hasFailure ? 'FAIL' : hasBlocked ? 'BLOCKED' : 'PASS', { caseId, observations, remoteCancellationRequired: true });
   } catch (error) {
-    return result(error instanceof UnsupportedPublicMethodError ? 'BLOCKED' : 'FAIL', { caseId, observations, error: errorObservation(error) });
+    return result(error instanceof UnsupportedPublicMethodError ? 'BLOCKED' : 'FAIL', { caseId, observations, error: errorObservation(error), remoteCancellationRequired: true });
   }
 }
 
 export async function runX0109ReconnectAndRecovery(adapter, { sessionKey, marker = `EXP01-X0109-${randomUUID()}` } = {}) {
   const caseId = 'X01-09';
-  if (!sessionKey) return result('BLOCKED', { caseId, reason: 'no owned session key was supplied' });
-  if (typeof adapter.reconnect !== 'function' || typeof adapter.restartGateway !== 'function') {
-    return result('BLOCKED', { caseId, reason: 'owned Gateway reconnect/restart callbacks are not configured' });
-  }
+  if (!sessionKey || adapter.ownedSessionProof?.sessionKey !== sessionKey) return result('BLOCKED', { caseId, reason: 'no independently proven owned session was supplied' });
+  if (typeof adapter.disconnect !== 'function' || typeof adapter.reconnect !== 'function' || typeof adapter.restartGateway !== 'function') return result('BLOCKED', { caseId, reason: 'owned disconnect/reconnect/restart callbacks are not configured' });
   try {
-    const accepted = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatSend, {
-      sessionKey,
-      message: marker,
-      idempotencyKey: `exp01-x0109-chat-${randomUUID()}`,
-    });
+    const before = await providerSnapshot(adapter, caseId);
+    const accepted = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatSend, { sessionKey, message: marker, idempotencyKey: `exp01-x0109-chat-${randomUUID()}` });
     const runId = readRunId(accepted);
-    const before = typeof adapter.providerSnapshot === 'function' ? await adapter.providerSnapshot() : null;
-    if (typeof adapter.waitForProviderRequest === 'function') {
-      await adapter.waitForProviderRequest((requestRecord) => requestRecord?.messageMarker === true, CHECKPOINT_B_LIMITS.runMs);
-    }
-    const reconnected = await adapter.reconnect();
-    const subscriptionMethod = adapter.methods.has(CHECKPOINT_B_METHODS.sessionsMessagesSubscribe)
-      ? CHECKPOINT_B_METHODS.sessionsMessagesSubscribe
-      : adapter.methods.has(CHECKPOINT_B_METHODS.sessionsSubscribe)
-        ? CHECKPOINT_B_METHODS.sessionsSubscribe
-        : null;
+    if (!runId) throw new ProviderEvidenceError(`${caseId}: recovery run did not return runId`);
+    await waitForProvider(adapter, caseId, (record) => record?.correlationToken === marker, marker);
+    const afterRun = await providerSnapshot(adapter, caseId);
+    const closed = normalizeBarrierResult(await adapter.disconnect());
+    if (!closed.closed || !closed.generationBefore) throw new ProviderEvidenceError(`${caseId}: controlled disconnect did not report closed owned connection generation`);
+    const reconnected = normalizeBarrierResult(await adapter.reconnect());
+    if (!reconnected.authenticated || !reconnected.generationAfter || reconnected.generationAfter === closed.generationBefore) throw new ProviderEvidenceError(`${caseId}: reconnect did not establish distinct authenticated generation`);
+    const subscriptionMethod = adapter.methods.has(CHECKPOINT_B_METHODS.sessionsMessagesSubscribe) ? CHECKPOINT_B_METHODS.sessionsMessagesSubscribe : adapter.methods.has(CHECKPOINT_B_METHODS.sessionsSubscribe) ? CHECKPOINT_B_METHODS.sessionsSubscribe : null;
     if (!subscriptionMethod) throw new UnsupportedPublicMethodError(caseId, 'sessions.messages.subscribe|sessions.subscribe');
-    const subscriptionParams = subscriptionMethod === CHECKPOINT_B_METHODS.sessionsMessagesSubscribe
-      ? { key: sessionKey, subscriptionId: `exp01-x0109-sub-${randomUUID()}`, initialHistory: { limit: 50 } }
-      : { source: 'sessions-page', includeMessageBodies: true, limit: 20 };
+    const subscriptionParams = subscriptionMethod === CHECKPOINT_B_METHODS.sessionsMessagesSubscribe ? { key: sessionKey, subscriptionId: `exp01-x0109-sub-${randomUUID()}`, initialHistory: { limit: 50 } } : { source: 'sessions-page', includeMessageBodies: true, limit: 20 };
     const subscribed = await request(adapter, caseId, subscriptionMethod, subscriptionParams);
     const history = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatHistory, { sessionKey, limit: 50 });
     const sessionStatus = await request(adapter, caseId, CHECKPOINT_B_METHODS.sessionsList, { source: 'sessions-page', rowMode: 'compact', limit: 20 });
-    if (typeof adapter.releaseDelayedProvider === 'function') adapter.releaseDelayedProvider();
-    const afterReconnect = typeof adapter.providerSnapshot === 'function' ? await adapter.providerSnapshot() : null;
-    const restarted = await adapter.restartGateway();
+    const restoredBeforeRestart = Boolean(assistantHistoryMatch(history, { runId, sessionKey, assistantMarker: adapter.providerAssistantMarker })) || JSON.stringify(sessionStatus).includes(sessionKey);
+    const afterReconnect = await providerSnapshot(adapter, caseId);
+    const restarted = normalizeBarrierResult(await adapter.restartGateway());
+    if (!restarted.owned || !restarted.sameProfile || !restarted.oldExited || !restarted.authenticated || !restarted.generationBefore || !restarted.generationAfter || restarted.generationBefore === restarted.generationAfter) throw new ProviderEvidenceError(`${caseId}: owned Gateway restart proof is incomplete or reused a connection generation`);
     const restartedHistory = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatHistory, { sessionKey, limit: 50 });
     const restartedStatus = await request(adapter, caseId, CHECKPOINT_B_METHODS.sessionsList, { source: 'sessions-page', rowMode: 'compact', limit: 20 });
-    const afterRestart = typeof adapter.providerSnapshot === 'function' ? await adapter.providerSnapshot() : null;
-    const beforeCount = before?.requestCount;
-    const afterCount = afterRestart?.requestCount;
-    const noBlindResend = Number.isSafeInteger(beforeCount) && Number.isSafeInteger(afterCount)
-      ? afterCount === beforeCount
-      : null;
-    return result(noBlindResend === false ? 'FAIL' : 'PASS', {
-      caseId,
-      runId: runId ?? null,
-      subscriptionMethod,
-      subscription: subscribed ? 'response-present' : null,
-      history: history ? 'response-present' : null,
-      statusResponse: sessionStatus ? 'response-present' : null,
-      reconnectGenerationObserved: reconnected?.generation ?? null,
-      restartGenerationObserved: restarted?.generation ?? null,
-      restartedHistory: restartedHistory ? 'response-present' : null,
-      restartedStatus: restartedStatus ? 'response-present' : null,
-      providerRequestCountBefore: beforeCount ?? null,
-      providerRequestCountAfterReconnect: afterReconnect?.requestCount ?? null,
-      providerRequestCountAfterRestart: afterCount ?? null,
-      noBlindResend,
-      noCannedTranscript: true,
-    });
+    const restoredAfterRestart = Boolean(assistantHistoryMatch(restartedHistory, { runId, sessionKey, assistantMarker: adapter.providerAssistantMarker })) || JSON.stringify(restartedStatus).includes(sessionKey);
+    if (typeof adapter.releaseDelayedProvider === 'function') adapter.releaseDelayedProvider({ correlationToken: marker });
+    const afterRestart = await providerSnapshot(adapter, caseId);
+    const runDelta = providerDelta(before, afterRun, caseId);
+    const reconnectDelta = providerDelta(afterRun, afterReconnect, caseId);
+    const restartDelta = providerDelta(afterReconnect, afterRestart, caseId);
+    const noBlindResend = runDelta === 1 && reconnectDelta === 0 && restartDelta === 0;
+    const outcome = restoredAfterRestart ? 'restored' : restoredBeforeRestart ? 'restored-before-restart-unknown-after-restart' : 'unknown';
+    return result(noBlindResend && outcome !== 'unknown' ? 'PASS' : 'FAIL', { caseId, runId, subscriptionMethod, subscription: subscribed ? 'response-present' : null, history: restoredBeforeRestart ? 'correlated-or-session-match' : 'unknown', statusResponse: sessionStatus ? 'response-present' : null, reconnectGenerationObserved: reconnected.generationAfter, restartGenerationObserved: restarted.generationAfter, restartedHistory: restoredAfterRestart ? 'correlated-or-session-match' : 'unknown', restartedStatus: restartedStatus ? 'response-present' : null, providerRequestCountBefore: before.requestCount, providerRequestCountAfterRun: afterRun.requestCount, providerRequestCountAfterReconnect: afterReconnect.requestCount, providerRequestCountAfterRestart: afterRestart.requestCount, noBlindResend, recoveryOutcome: outcome, noCannedTranscript: true });
   } catch (error) {
     return result(error instanceof UnsupportedPublicMethodError ? 'BLOCKED' : 'FAIL', { caseId, error: errorObservation(error) });
   }
 }
 
-export function summarizeCheckpointBResults(results) {
+export function summarizeCheckpointBResults(results, { selectedCaseIds = null, stopReason = null } = {}) {
   const entries = Array.isArray(results) ? results : [];
-  return {
-    status: entries.some((entry) => entry?.status === 'FAIL')
-      ? 'FAIL'
-      : entries.some((entry) => entry?.status === 'BLOCKED')
-        ? 'BLOCKED'
-        : entries.length > 0 && entries.every((entry) => entry?.status === 'PASS')
+  const selected = selectedCaseIds ?? entries.map((entry) => entry?.caseId).filter(Boolean);
+  const byCase = new Map(entries.filter((entry) => entry?.caseId).map((entry) => [entry.caseId, entry]));
+  const missing = selected.filter((caseId) => !byCase.has(caseId));
+  const incomplete = missing.length > 0 || entries.some((entry) => selected.includes(entry?.caseId) && !['PASS', 'FAIL', 'BLOCKED'].includes(entry?.status));
+  const firstNonPass = selected.map((caseId) => byCase.get(caseId)).find((entry) => entry?.status !== 'PASS') ?? null;
+  const status = entries.some((entry) => selected.includes(entry?.caseId) && entry?.status === 'FAIL')
+    ? 'FAIL'
+    : entries.some((entry) => selected.includes(entry?.caseId) && entry?.status === 'BLOCKED')
+      ? 'BLOCKED'
+      : incomplete
+        ? 'NOT_RUN'
+        : selected.length > 0 && selected.every((caseId) => byCase.get(caseId)?.status === 'PASS')
           ? 'PASS'
-          : 'NOT_RUN',
+          : 'NOT_RUN';
+  return {
+    status,
     cases: Object.fromEntries(entries.filter((entry) => entry?.caseId).map((entry) => [entry.caseId, entry.status])),
+    selectedCaseIds: selected,
+    complete: !incomplete,
+    missingCaseIds: missing,
+    stopReason,
+    firstNonPass: firstNonPass ? { caseId: firstNonPass.caseId, status: firstNonPass.status } : null,
   };
 }

@@ -18,6 +18,7 @@ import {
   MANDATORY_DOCKER_PROBES,
 } from '../experiments/exp-01/isolation-contracts.mjs';
 import { createBoundedCapture } from '../docker/exp-01b/bounded-output.mjs';
+import { validateCheckpointBContainerEvidence } from '../scripts/run-exp-01b-docker.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '..');
 const runnerSource = readFileSync(path.join(repoRoot, 'scripts', 'run-exp-01b-docker.mjs'), 'utf8');
@@ -138,4 +139,30 @@ test('runtime output capture stays bounded while retaining truncation evidence',
   assert.equal(snapshot.totalBytes, 10);
   assert.equal(snapshot.truncated, true);
   assert.ok(Buffer.byteLength(snapshot.value, 'utf8') <= 8);
+});
+
+test('container evidence rejects exit/status mismatches and incomplete operation acceptance', () => {
+  const base = {
+    schemaVersion: 1,
+    mode: 'x01-07',
+    attemptId: 'attempt-1',
+    proofValid: true,
+    probeExecution: { exitCode: 0 },
+    runtimeExecution: { exitCode: 0 },
+    runtimeEvidence: {
+      status: 'PASS',
+      exitCode: 0,
+      operationEvidence: { operationCase: 'x01-07', summary: { complete: true } },
+      observations: { runtimeSafety: { status: 'PASS' }, finalCleanup: { complete: true } },
+    },
+  };
+  assert.deepEqual(validateCheckpointBContainerEvidence({
+    operationCase: 'x01-07', expectedAttemptId: 'attempt-1', executionExitCode: 0, structuredEvidence: base, cleanupComplete: true, outputTruncated: false,
+  }), { validEvidence: true, runtimeExitMatches: true, operationEvidenceComplete: true });
+  assert.equal(validateCheckpointBContainerEvidence({
+    operationCase: 'x01-07', expectedAttemptId: 'attempt-1', executionExitCode: 0, structuredEvidence: { ...base, runtimeExecution: { exitCode: 78 }, runtimeEvidence: { ...base.runtimeEvidence, status: 'BLOCKED', exitCode: 78 } }, cleanupComplete: true, outputTruncated: false,
+  }).validEvidence, false);
+  assert.equal(validateCheckpointBContainerEvidence({
+    operationCase: 'x01-07', expectedAttemptId: 'attempt-1', executionExitCode: 0, structuredEvidence: { ...base, runtimeEvidence: { ...base.runtimeEvidence, operationEvidence: { operationCase: 'x01-07', summary: { complete: false } } } }, cleanupComplete: true, outputTruncated: false,
+  }).validEvidence, false);
 });

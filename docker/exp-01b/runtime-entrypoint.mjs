@@ -94,7 +94,10 @@ async function run() {
         .map((line) => line.slice('EXP01B_RUNTIME_EVIDENCE '.length))
         .join('\n'),
     );
-    status = runtimeExecution.exitCode === 0 && runtimeEvidence?.status === 'PASS' ? 'PASS' : 'BLOCKED';
+    const runtimeStatus = runtimeEvidence?.status;
+    const runtimeExitMatches = runtimeEvidence?.exitCode === runtimeExecution.exitCode
+      && (runtimeStatus === 'PASS' ? runtimeExecution.exitCode === 0 : runtimeExecution.exitCode === 78);
+    status = runtimeExitMatches ? runtimeStatus : 'BLOCKED';
   } else {
     error = 'fresh in-container Docker isolation proof was incomplete or mismatched';
   }
