@@ -179,6 +179,14 @@ function sanitize(value) {
     .replaceAll(/(token|password|deviceToken|signature|privateKeyPem)\s*([:=])\s*["']?[^,"'}\s]+/giu, '$1$2<redacted>');
 }
 
+function stableSerialize(value) {
+  if (Array.isArray(value)) return `[${value.map((entry) => stableSerialize(entry)).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableSerialize(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
 function publicKeyRawBase64UrlFromPem(publicKeyPem) {
   const der = createPublicKey(publicKeyPem).export({ type: 'spki', format: 'der' });
   return der.subarray(-32).toString('base64url');
@@ -561,13 +569,17 @@ function allProcessesExited(pids) {
   return pids.every((pid) => processIsAlive(pid) === false);
 }
 
-function makeClient({ port, identity, token = gatewayToken, minProtocol = 4, maxProtocol = 4, scopes = ['operator.read', 'operator.write'], signerMode = 'valid', onHello, onDeviceSigning, connectionAttemptId, onClose, onConnectError, onRequestTiming, onEvent }) {
+function makeClient({ port, identity, token = gatewayToken, disableSharedToken = false, bootstrapToken, deviceToken, password, preferBootstrapToken = false, minProtocol = 4, maxProtocol = 4, scopes = ['operator.read', 'operator.write'], signerMode = 'valid', onHello, onDeviceSigning, onDeviceTokenStored, connectionAttemptId, onClose, onConnectError, onRequestTiming, onEvent }) {
   let storedToken = null;
   let replayPayload = null;
   let replaySignature = null;
   return new GatewayClient({
     url: `ws://127.0.0.1:${port}`,
-    token,
+    token: disableSharedToken ? undefined : token,
+    bootstrapToken,
+    deviceToken,
+    password,
+    preferBootstrapToken,
     clientName: 'gateway-client',
     clientVersion: 'exp-01-checkpoint-b',
     platform: runtimePlatform(),
@@ -609,7 +621,10 @@ function makeClient({ port, identity, token = gatewayToken, minProtocol = 4, max
       },
       publicKeyRawBase64UrlFromPem,
       loadDeviceAuthToken() { return storedToken ? { token: storedToken.token, scopes: storedToken.scopes } : null; },
-      storeDeviceAuthToken({ token: nextToken, scopes }) { storedToken = { token: nextToken, scopes }; },
+      storeDeviceAuthToken({ token: nextToken, scopes }) {
+        storedToken = { token: nextToken, scopes };
+        onDeviceTokenStored?.({ token: nextToken, scopes });
+      },
       clearDeviceAuthToken() { storedToken = null; },
       logDebug() {},
       logError() {},
@@ -852,7 +867,7 @@ async function stopChild(child) {
   return { exitCode: exited.code, signal: exited.signal };
 }
 
-async function runRejectedAuthenticationProbe({ port, identity, token, minProtocol = 4, maxProtocol = 4, signerMode = 'valid', mock, label }) {
+async function runRejectedAuthenticationProbe({ port, identity, token, disableSharedToken = false, bootstrapToken, deviceToken, password, preferBootstrapToken = false, minProtocol = 4, maxProtocol = 4, signerMode = 'valid', mock, label }) {
   const before = mock.requestCount;
   let observedError = null;
   const signingEvents = [];
@@ -863,6 +878,11 @@ async function runRejectedAuthenticationProbe({ port, identity, token, minProtoc
       port,
       identity,
       token,
+      disableSharedToken,
+      bootstrapToken,
+      deviceToken,
+      password,
+      preferBootstrapToken,
       minProtocol,
       maxProtocol,
       signerMode,
@@ -884,7 +904,7 @@ async function runRejectedAuthenticationProbe({ port, identity, token, minProtoc
   const rejected = await Promise.race([rejection, sleep(timeouts.rpcMs).then(() => false)]);
   try { await probe.stopAndWait({ timeoutMs: 2_000 }); } catch { probe.stop(); }
   const code = observedError?.code ?? null;
-  const transportFailure = !observedError || ['unreachable'].includes(observedError.kind);
+  const transportFailure = !observedError || ['unreachable', 'transport-failure'].includes(observedError.kind);
   return {
     rejected: rejected === true,
     errorCode: code,
@@ -906,7 +926,7 @@ async function runRejectedAuthenticationProbe({ port, identity, token, minProtoc
   };
 }
 
-async function runSyntheticPairingProbe({ port, mock }) {
+async function runSyntheticPairingProbe({ port, mock, onDeviceTokenStored, includeCredentials = false }) {
   const identity = createDeviceIdentity();
   const auth = createAuthenticationStateMachine({
     deviceId: identity.deviceId,
@@ -918,6 +938,7 @@ async function runSyntheticPairingProbe({ port, mock }) {
   });
   const before = mock.requestCount;
   let client;
+  let issuedDeviceToken = null;
   let pairing = null;
   let pendingPairing = null;
   let start;
@@ -953,6 +974,10 @@ async function runSyntheticPairingProbe({ port, mock }) {
     port,
     identity,
     token: gatewayToken,
+    onDeviceTokenStored: (record) => {
+      issuedDeviceToken = record?.token ?? null;
+      onDeviceTokenStored?.(record);
+    },
     onHello: (hello) => resolveHello(hello),
     onConnectError: handleError,
     onClose: (_code, _reason, info) => { if (info?.connectError) handleError(info.connectError); },
@@ -964,7 +989,7 @@ async function runSyntheticPairingProbe({ port, mock }) {
   finally {
     try { await client.stopAndWait({ timeoutMs: 2_000 }); } catch { client.stop(); }
   }
-  return {
+  const result = {
     paired: Boolean(pairing?.approved || pairing?.disposition === 'already-or-silently-paired-exact-sdk-device'),
     reconnected: Boolean(pairing),
     helloObserved: Boolean(hello),
@@ -973,6 +998,62 @@ async function runSyntheticPairingProbe({ port, mock }) {
     unauthorizedRpcCount: 0,
     providerRequestCount: mock.requestCount - before,
     sideEffects: { rpcDispatched: false, providerDispatched: mock.requestCount !== before },
+  };
+  if (includeCredentials) {
+    result.identity = identity;
+    result.deviceToken = issuedDeviceToken;
+  }
+  return result;
+}
+
+async function runRevokedDeviceProbe({ port, mock, adminClient }) {
+  if (!adminClient) {
+    return {
+      supported: false,
+      status: 'BLOCKED',
+      reason: 'separate authenticated operator.admin SDK client was not available for public device.token.revoke',
+    };
+  }
+  const pairing = await runSyntheticPairingProbe({ port, mock, includeCredentials: true });
+  if (!pairing.identity?.deviceId || !pairing.deviceToken) {
+    return {
+      supported: false,
+      status: 'BLOCKED',
+      reason: 'the public SDK did not expose the issued paired device token needed to verify revocation',
+      paired: pairing.paired,
+      reconnected: pairing.reconnected,
+    };
+  }
+  const revoked = await adminClient.request('device.token.revoke', {
+    deviceId: pairing.identity.deviceId,
+    role: 'operator',
+  });
+  const revocationAccepted = revoked?.deviceId === pairing.identity.deviceId
+    && revoked?.role === 'operator'
+    && Number.isSafeInteger(revoked?.revokedAtMs);
+  if (!revocationAccepted) {
+    return {
+      supported: true,
+      revocationAccepted: false,
+      revokedResponse: revoked === undefined ? null : '<response-present>',
+      revokedDeviceTokenCaptured: true,
+      reconnectedWithRevokedToken: false,
+    };
+  }
+  const rejected = await runRejectedAuthenticationProbe({
+    port,
+    identity: pairing.identity,
+    disableSharedToken: true,
+    deviceToken: pairing.deviceToken,
+    mock,
+    label: 'revoked-device',
+  });
+  return {
+    ...rejected,
+    revocationAccepted: true,
+    revokedDeviceTokenCaptured: true,
+    reconnectedWithRevokedToken: rejected.rejected === true,
+    revokedResponse: '<accepted-public-rpc-response>',
   };
 }
 
@@ -1040,6 +1121,16 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
     waitForProviderRequest: (predicate, timeoutMs) => mock.waitForRequest(predicate, timeoutMs),
     releaseDelayedProvider: (options) => mock.releaseDelayed(options),
     providerSnapshot: async () => ({ requestCount: mock.requestCount, capExceeded: mock.capExceeded }),
+    mutationStateSnapshot: async () => {
+      const config = await client.request('config.get', {});
+      const serialized = stableSerialize(config);
+      if (Buffer.byteLength(serialized, 'utf8') > 128 * 1024) throw new Error('config.get mutation-state evidence exceeded the approved evidence cap');
+      return {
+        complete: true,
+        source: 'config.get',
+        digest: createHash('sha256').update(serialized).digest('hex'),
+      };
+    },
     authority: hello?.auth,
     authorityIdentity: { deviceId: identity.deviceId, clientName: 'gateway-client' },
     providerAssistantMarker: marker,
@@ -1104,9 +1195,11 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
     ? ['X01-05', 'X01-06', 'X01-07', 'X01-08', 'X01-09']
     : [{ 'x01-05': 'X01-05', 'x01-06': 'X01-06', 'x01-07': 'X01-07', 'x01-08': 'X01-08', 'x01-09': 'X01-09' }[operationCase]];
   const results = [];
-  if (selected.includes('X01-06')) {
+  let adminClient = null;
+  if (selected.includes('X01-05') || selected.includes('X01-06')) {
     try {
       const admin = await createAdminOperationClient({ port: gatewayPort, startupStartedAt, clients });
+      adminClient = admin.client;
       adapter.adminRequest = (method, params, options) => admin.client.request(method, params, options);
       adapter.adminAuthority = {
         role: admin.hello?.auth?.role ?? null,
@@ -1124,7 +1217,9 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
         'invalid-bootstrap': () => runRejectedAuthenticationProbe({
           port: gatewayPort,
           identity: createDeviceIdentity(),
-          token: 'exp01-invalid-bootstrap',
+          disableSharedToken: true,
+          bootstrapToken: 'exp01-invalid-bootstrap',
+          preferBootstrapToken: true,
           mock,
           label: 'invalid-bootstrap',
         }),
@@ -1160,11 +1255,7 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
           mock,
           label: 'unpaired-device',
         }),
-        'revoked-device': () => ({
-          supported: false,
-          status: 'BLOCKED',
-          reason: 'the pinned public SDK exposes no revocation operation for a synthetic device in this harness',
-        }),
+        'revoked-device': () => runRevokedDeviceProbe({ port: gatewayPort, mock, adminClient }),
         'synthetic-pairing': async () => ({
           supported: true,
           ...(await runSyntheticPairingProbe({ port: gatewayPort, mock })),

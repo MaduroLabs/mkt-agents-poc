@@ -16,7 +16,11 @@ export const CHECKPOINT_B_METHODS = Object.freeze({
   sessionsMessagesSubscribe: 'sessions.messages.subscribe',
   sessionsMessagesUnsubscribe: 'sessions.messages.unsubscribe',
   modelsList: 'models.list',
+  configGet: 'config.get',
   configPatch: 'config.patch',
+  devicePairList: 'device.pair.list',
+  devicePairApprove: 'device.pair.approve',
+  deviceTokenRevoke: 'device.token.revoke',
   sessionsCreate: 'sessions.create',
   chatSend: 'chat.send',
   chatHistory: 'chat.history',
@@ -37,12 +41,12 @@ export const CHECKPOINT_B_LIMITS = Object.freeze({
 const TERMINAL_CHAT_STATES = new Set(['final', 'aborted', 'error']);
 const SUCCESSFUL_AGENT_STATES = new Set(['done', 'completed', 'complete', 'final', 'aborted', 'error']);
 const AUTH_EXPECTED_CODES = Object.freeze({
-  'invalid-bootstrap': new Set(['AUTH_BOOTSTRAP_TOKEN_INVALID', 'AUTH_TOKEN_MISMATCH', 'AUTH_UNAUTHORIZED', 'AUTH_REQUIRED']),
+  'invalid-bootstrap': new Set(['AUTH_BOOTSTRAP_TOKEN_INVALID']),
   'incompatible-protocol': new Set(['PROTOCOL_MISMATCH']),
-  'invalid-signature': new Set(['DEVICE_AUTH_SIGNATURE_INVALID', 'DEVICE_AUTH_INVALID', 'DEVICE_AUTH_PUBLIC_KEY_INVALID']),
-  'challenge-replay': new Set(['DEVICE_AUTH_NONCE_MISMATCH', 'DEVICE_AUTH_SIGNATURE_INVALID', 'DEVICE_AUTH_SIGNATURE_EXPIRED']),
+  'invalid-signature': new Set(['DEVICE_AUTH_SIGNATURE_INVALID']),
+  'challenge-replay': new Set(['DEVICE_AUTH_NONCE_MISMATCH']),
   'unpaired-device': new Set(['PAIRING_REQUIRED']),
-  'revoked-device': new Set(['DEVICE_AUTH_DEVICE_ID_MISMATCH', 'AUTH_DEVICE_TOKEN_MISMATCH', 'DEVICE_AUTH_INVALID']),
+  'revoked-device': new Set(['AUTH_DEVICE_TOKEN_MISMATCH']),
 });
 const DENIAL_CODES = Object.freeze({
   forbidden: new Set(['FORBIDDEN']),
@@ -261,21 +265,36 @@ async function request(adapter, caseId, method, params, options) {
 
 async function observeExpectedRejection(adapter, caseId, method, params, expectedCodes) {
   const before = await providerSnapshot(adapter, caseId);
+  const stateBefore = await mutationStateSnapshot(adapter, caseId);
   const auditBefore = typeof adapter.rpcAuditSnapshot === 'function' ? await adapter.rpcAuditSnapshot() : null;
   try {
     const payload = await request(adapter, caseId, method, params);
-    const after = await providerSnapshot(adapter, caseId);
     const auditAfter = typeof adapter.rpcAuditSnapshot === 'function' ? await adapter.rpcAuditSnapshot() : null;
-    return { rejected: false, expectedCodes: [...expectedCodes], payload: payload === undefined ? null : '<payload-present>', providerDelta: providerDelta(before, after, caseId), effectFree: false, rpcAudit: auditAfter ?? auditBefore };
+    const after = await providerSnapshot(adapter, caseId);
+    const stateAfter = await mutationStateSnapshot(adapter, caseId);
+    return { rejected: false, expectedCodes: [...expectedCodes], payload: payload === undefined ? null : '<payload-present>', providerDelta: providerDelta(before, after, caseId), stateChanged: stateBefore.digest !== stateAfter.digest, effectFree: false, rpcAudit: auditAfter ?? auditBefore };
   } catch (error) {
-    const after = await providerSnapshot(adapter, caseId);
     const auditAfter = typeof adapter.rpcAuditSnapshot === 'function' ? await adapter.rpcAuditSnapshot() : null;
+    const after = await providerSnapshot(adapter, caseId);
+    const stateAfter = await mutationStateSnapshot(adapter, caseId);
     const observed = errorObservation(error);
     const delta = providerDelta(before, after, caseId);
     const lastRpc = asRecord(auditAfter?.last);
     const rpcAudit = lastRpc?.method === method && lastRpc?.ok === false;
-    return { rejected: true, error: observed, expectedCodes: [...expectedCodes], providerDelta: delta, effectFree: delta === 0 && rpcAudit, rpcAudit, transportFailure: ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'TIMEOUT'].includes(observed.code) };
+    const stateChanged = stateBefore.digest !== stateAfter.digest;
+    return { rejected: true, error: observed, expectedCodes: [...expectedCodes], providerDelta: delta, stateChanged, effectFree: delta === 0 && rpcAudit && stateChanged === false, rpcAudit, transportFailure: ['ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'TIMEOUT'].includes(observed.code) };
   }
+}
+
+async function mutationStateSnapshot(adapter, caseId) {
+  if (typeof adapter.mutationStateSnapshot !== 'function') {
+    throw new ProviderEvidenceError(`${caseId}: independent mutation-state snapshot callback is not configured`);
+  }
+  const snapshot = asRecord(await adapter.mutationStateSnapshot());
+  if (snapshot?.complete !== true || !readString(snapshot.digest)) {
+    throw new ProviderEvidenceError(`${caseId}: independent mutation-state snapshot is incomplete`);
+  }
+  return { digest: snapshot.digest, source: readString(snapshot.source) ?? 'unspecified' };
 }
 
 function expectedDenial(caseId, method, observation, expectedCodes) {
@@ -300,6 +319,7 @@ export function createPublicOperationAdapter({
   waitForProviderRequest,
   releaseDelayedProvider,
   providerSnapshot,
+  mutationStateSnapshot: mutationStateSnapshotFn,
   disconnect,
   reconnect,
   restartGateway,
@@ -326,6 +346,7 @@ export function createPublicOperationAdapter({
     waitForProviderRequest,
     releaseDelayedProvider,
     providerSnapshot,
+    mutationStateSnapshot: mutationStateSnapshotFn,
     disconnect,
     reconnect,
     restartGateway,
@@ -391,7 +412,8 @@ export async function runX0105AuthenticationCases({ cases = {} } = {}) {
         && observation?.providerRequestCount === 0
         && observation?.effectiveAuthority == null
         && observation?.sideEffects?.rpcDispatched === false
-        && observation?.sideEffects?.providerDispatched === false;
+        && observation?.sideEffects?.providerDispatched === false
+        && (caseId !== 'revoked-device' || (observation?.revocationAccepted === true && observation?.revokedDeviceTokenCaptured === true && observation?.reconnectedWithRevokedToken === true));
       observations.push(result(pass ? 'PASS' : 'FAIL', { caseId, description, observation }));
     } catch (error) {
       observations.push(result('FAIL', { caseId, description, error: errorObservation(error) }));
@@ -418,6 +440,7 @@ export async function runX0106LeastPrivilege(adapter) {
     reads.sessionsList = await request(adapter, caseId, CHECKPOINT_B_METHODS.sessionsList, { source: 'sessions-page', rowMode: 'compact', limit: 20 });
     if (adapter.methods.has(CHECKPOINT_B_METHODS.modelsList)) reads.modelsList = await request(adapter, caseId, CHECKPOINT_B_METHODS.modelsList, {});
     if (!adapter.methods.has(CHECKPOINT_B_METHODS.configPatch)) return result('BLOCKED', { caseId, reason: 'forbidden mutation method was not advertised; denial cannot be claimed' });
+    if (!adapter.methods.has(CHECKPOINT_B_METHODS.configGet) || typeof adapter.mutationStateSnapshot !== 'function') return result('BLOCKED', { caseId, reason: 'independent public config.get mutation-state evidence is unavailable' });
     const forbiddenMutation = expectedDenial(caseId, CHECKPOINT_B_METHODS.configPatch, await observeExpectedRejection(adapter, caseId, CHECKPOINT_B_METHODS.configPatch, {}, DENIAL_CODES.forbidden), DENIAL_CODES.forbidden);
     const malformed = expectedDenial(caseId, CHECKPOINT_B_METHODS.sessionsList, await observeExpectedRejection(adapter, caseId, CHECKPOINT_B_METHODS.sessionsList, { limit: 0 }, DENIAL_CODES.malformed), DENIAL_CODES.malformed);
     return result(forbiddenMutation.status === 'PASS' && malformed.status === 'PASS' ? 'PASS' : 'FAIL', {

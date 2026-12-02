@@ -31,10 +31,12 @@ function syntheticAdapter({ includeOptional = true, malformedCode = 'INVALID_REQ
   let sessionKey = null;
   let runCounter = 0;
   let lastRpc = null;
+  let mutationStateVersion = 1;
   const methods = [
     CHECKPOINT_B_METHODS.health,
     CHECKPOINT_B_METHODS.agentsList,
     CHECKPOINT_B_METHODS.sessionsList,
+    CHECKPOINT_B_METHODS.configGet,
     CHECKPOINT_B_METHODS.configPatch,
     CHECKPOINT_B_METHODS.sessionsCreate,
     CHECKPOINT_B_METHODS.chatSend,
@@ -83,6 +85,7 @@ function syntheticAdapter({ includeOptional = true, malformedCode = 'INVALID_REQ
     if (method === CHECKPOINT_B_METHODS.sessionsMessagesSubscribe) return { key: params.key, subscriptionId: params.subscriptionId };
     if (method === CHECKPOINT_B_METHODS.health) return { ok: true };
     if (method === CHECKPOINT_B_METHODS.agentsList) return { agents: [] };
+    if (method === CHECKPOINT_B_METHODS.configGet) return { config: { syntheticVersion: mutationStateVersion } };
     if (method === CHECKPOINT_B_METHODS.sessionsList) {
       const runs = [...idempotentRuns.values()].filter((entry) => entry.sessionKey === sessionKey);
       return { sessions: sessionKey ? [{ key: sessionKey, runIds: runs.map((entry) => entry.runId) }] : [] };
@@ -111,6 +114,7 @@ function syntheticAdapter({ includeOptional = true, malformedCode = 'INVALID_REQ
     },
     releaseDelayedProvider: () => {},
     providerSnapshot: async () => ({ requestCount, capExceeded: requestCount > CHECKPOINT_B_LIMITS.maxMockRequests }),
+    mutationStateSnapshot: async () => ({ complete: true, source: 'config.get', digest: String(mutationStateVersion) }),
     rpcAuditSnapshot: async () => ({ last: lastRpc }),
     disconnect: async () => ({ closed: true, generationBefore: 'g1' }),
     reconnect: async () => ({ authenticated: true, generationBefore: 'g1', generationAfter: 'g2', authLifecycle: { distinct: true, authenticated: true } }),
@@ -133,8 +137,8 @@ function validAuthCases(overrides = {}) {
     'invalid-signature': async () => negative('DEVICE_AUTH_SIGNATURE_INVALID'),
     'challenge-replay': async () => negative('DEVICE_AUTH_NONCE_MISMATCH', { challengeCount: 2, distinctChallengeCount: 2, replayAttempted: true }),
     'unpaired-device': async () => negative('PAIRING_REQUIRED'),
-    'revoked-device': async () => negative('DEVICE_AUTH_DEVICE_ID_MISMATCH'),
-    'synthetic-pairing': async () => ({ paired: true, reconnected: true, helloObserved: true, identityDistinct: true, effectiveAuthority: { role: 'operator', scopes: ['operator.read', 'operator.write'] }, unauthorizedRpcCount: 0, providerRequestCount: 0 }),
+    'revoked-device': async () => negative('AUTH_DEVICE_TOKEN_MISMATCH', { revocationAccepted: true, revokedDeviceTokenCaptured: true, reconnectedWithRevokedToken: true }),
+    'synthetic-pairing': async () => ({ paired: true, reconnected: true, helloObserved: true, identityDistinct: true, effectiveAuthority: { role: 'operator', scopes: ['operator.read', 'operator.write'] }, unauthorizedRpcCount: 0, providerRequestCount: 0, sideEffects: { rpcDispatched: false, providerDispatched: false } }),
     ...overrides,
   };
 }
@@ -160,6 +164,17 @@ test('X01-05 requires exact public error classification and side-effect evidence
   assert.equal(outcome.observations.find((entry) => entry.caseId === 'challenge-replay').status, 'FAIL');
 });
 
+test('X01-05 accepts only the pinned auth classifications and verified revocation path', async () => {
+  const outcome = await runX0105AuthenticationCases({ cases: validAuthCases() });
+  assert.equal(outcome.status, 'PASS');
+  assert.equal(outcome.observations.find((entry) => entry.caseId === 'invalid-bootstrap').observation.errorCode, 'AUTH_BOOTSTRAP_TOKEN_INVALID');
+  assert.equal(outcome.observations.find((entry) => entry.caseId === 'revoked-device').observation.errorCode, 'AUTH_DEVICE_TOKEN_MISMATCH');
+  const widened = await runX0105AuthenticationCases({ cases: validAuthCases({
+    'invalid-bootstrap': async () => ({ rejected: true, errorCode: 'AUTH_TOKEN_MISMATCH', unauthorizedRpcCount: 0, providerRequestCount: 0, effectiveAuthority: null, sideEffects: { rpcDispatched: false, providerDispatched: false } }),
+  }) });
+  assert.equal(widened.observations.find((entry) => entry.caseId === 'invalid-bootstrap').status, 'FAIL');
+});
+
 test('X01-06 requires effective authority, a separate admin identity and exact denials', async () => {
   const { adapter } = syntheticAdapter();
   const outcome = await runX0106LeastPrivilege(adapter);
@@ -172,6 +187,15 @@ test('X01-06 requires effective authority, a separate admin identity and exact d
   noRpcAudit.adapter.rpcAuditSnapshot = undefined;
   const unaudited = await runX0106LeastPrivilege(noRpcAudit.adapter);
   assert.equal(unaudited.status, 'FAIL');
+  const missingState = syntheticAdapter();
+  missingState.adapter.mutationStateSnapshot = undefined;
+  const noStateEvidence = await runX0106LeastPrivilege(missingState.adapter);
+  assert.equal(noStateEvidence.status, 'BLOCKED');
+  const changingState = syntheticAdapter();
+  let stateRead = 0;
+  changingState.adapter.mutationStateSnapshot = async () => ({ complete: true, source: 'config.get', digest: String(++stateRead) });
+  const stateChanged = await runX0106LeastPrivilege(changingState.adapter);
+  assert.equal(stateChanged.status, 'FAIL');
   const nonAdmin = syntheticAdapter();
   nonAdmin.adapter.adminAuthority = { role: 'operator', scopes: ['operator.read', 'operator.write'] };
   const missingAdminScope = await runX0106LeastPrivilege(nonAdmin.adapter);

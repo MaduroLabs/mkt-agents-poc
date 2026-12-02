@@ -9,21 +9,22 @@ Resolves RV-EXP01-20 through RV-EXP01-30 for the Checkpoint B runtime-operation 
 - Separates startup acceptance, operation acceptance, and mandatory final cleanup; runtime-safety failures cannot be overridden by an operation summary.
 - Enforces selected-case completeness and stops combined X01-05–09 execution at the first FAIL or BLOCKED case.
 - Binds host/container exit codes to complete structured evidence.
-- Adds exact public authentication error classification, effective-authority checks, side-effect checks, explicit unsupported BLOCKED results, challenge replay, unpaired-device, revoked-device limitation, and supported synthetic-pairing adapter paths.
+- Adds exact pinned public authentication error classification, genuine two-challenge replay evidence, unpaired-device rejection, public synthetic pairing, and public `device.token.revoke` verification with the resulting `AUTH_DEVICE_TOKEN_MISMATCH` reconnect rejection.
 - Requires actual `sessions.create`/`chat.send` run identity, physical mock-provider correlation, assistant delta/final events, assistant history correlation, exact duplicate idempotency replay, and mandatory provider accounting.
 - Requires public `agent`/`agent.wait` status, remote aborted terminal evidence, owned-session prerequisites, and session abort scope.
 - Adds controlled disconnect/reconnect generations, subscription/history/status reconciliation, owned same-profile restart proof, and no-blind-resend accounting.
 - Adds per-run provider barriers, stale-barrier rejection, the physical request cap, bounded bodies/events/evidence, bounded deadlines, and delayed-provider cleanup.
 - Fixes finalization scope so evidence and cleanup remain valid after success, early startup failure, timeout, and operation failure; adds an executable finalization-control-flow regression suite.
-- Requires challenge replay to use distinct challenge payloads, records actual SDK signing/RPC dispatch observations, and keeps unsupported synthetic revocation explicitly BLOCKED.
-- Binds assistant markers to the causal provider request, requires audited denial evidence beyond provider-request absence, and validates the separate admin helper's effective `operator.admin` authority.
+- Requires challenge replay to use distinct challenge payloads, records actual SDK signing/RPC dispatch observations, and keeps a revocation attempt BLOCKED only when its independently authenticated admin prerequisite or issued device token is unavailable.
+- Binds assistant markers to the causal provider request, requires audited denial evidence plus an independent public `config.get` state digest beyond provider-request absence, and validates the separate admin helper's effective `operator.admin` authority.
 - Corrects restart wrapper replacement and owned process-tree capture, records distinct authentication lifecycle state per connection generation, and rejects unsupported X01-08/X01-09 standalone selectors before runtime startup.
 - Prevents a selected operation with missing or unclassified operation evidence from finalizing as PASS, and exposes that completeness in runtime-safety evidence.
+- Records the exact public authentication, pairing, token, protocol, scope, and error-code contracts from OpenClaw commit `6ea542fd97e2876aa4c871ccc494ed5419a03c5c` in `evidence/EXP-01/review/X01-05-06-upstream-contracts.md`.
 
 ### Verification
 
 - Node v24.22.3 x86-64 syntax checks: PASS.
-- Focused Checkpoint B operation tests: 10/10 PASS.
+- Focused Checkpoint B operation tests: 11/11 PASS.
 - Finalization control-flow regression tests: 5/5 PASS.
 - Docker boundary/evidence tests: 6/6 PASS.
 - `check:knowledge`: PASS; approved P0 and all eight knowledge hashes unchanged.
