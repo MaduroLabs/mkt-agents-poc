@@ -34,7 +34,7 @@ Resolves RV-EXP01-20 through RV-EXP01-30 for the Checkpoint B runtime-operation 
 
 ### Runtime limitations
 
-- X01-05 and X01-06 are the next runtime-validation targets; they remain NOT_RUN on Ubuntu. X01-07–09 remain NOT_RUN and are not claimed ready solely from synthetic fixtures.
+- X01-05–17 remain NOT_RUN on Ubuntu. X01-07 is contract/harness-prepared only and is not claimed runtime-ready or complete solely from synthetic fixtures; X01-05/06 remain the next authorized runtime-validation targets.
 - The qualified ARM64 Docker image remains the primary runtime-validation environment and must be requalified before execution.
 - Hard Budget Validation Gate remains OPEN.
 - No external providers, real credentials, model downloads, Core modifications, merge, or Checkpoint C work were performed.
