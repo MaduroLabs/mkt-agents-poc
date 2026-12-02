@@ -111,6 +111,9 @@ function createEventCollector() {
     snapshot() {
       return { count: events.length, overflow };
     },
+    readEvents() {
+      return events.slice();
+    },
   };
 }
 
@@ -1137,9 +1140,13 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
     request: (method, params, options) => client.request(method, params, options),
     advertisedMethods: hello?.features?.methods ?? [],
     waitForEvent: (predicate, timeoutMs) => events.waitFor(predicate, timeoutMs),
+    readEvents: () => events.readEvents(),
     waitForProviderRequest: (predicate, timeoutMs) => mock.waitForRequest(predicate, timeoutMs),
     releaseDelayedProvider: (options) => mock.releaseDelayed(options),
     providerSnapshot: async () => ({ requestCount: mock.requestCount, capExceeded: mock.capExceeded }),
+    providerStateSnapshot: async () => ({
+      activeCorrelationTokens: mock.requests.filter((entry) => entry.inFlight === true).map((entry) => entry.correlationToken).filter(Boolean),
+    }),
     mutationStateSnapshot: async () => {
       const config = await client.request('config.get', {});
       const serialized = stableSerialize(config);
@@ -1295,7 +1302,7 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
       stopReason = `stopped-after-${caseId}-${entry.status}`;
       break;
     }
-    if (caseId === 'X01-07' && entry.status === 'PASS') adapter.ownedSessionProof = { sessionKey: entry.sessionKey, runId: entry.runId, sourceCase: 'X01-07' };
+    if (caseId === 'X01-07' && entry.status === 'PASS') adapter.ownedSessionProof = { sessionKey: entry.sessionKey, sessionId: entry.sessionId, runId: entry.runId, sourceCase: 'X01-07' };
   }
   return {
     operationCase,

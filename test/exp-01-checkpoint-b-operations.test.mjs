@@ -35,6 +35,10 @@ function syntheticAdapter({
   terminalState = 'final',
   historyMode = 'assistant',
   inconsistentAssistant = false,
+  agentWaitStatus = 'ok',
+  omitAbortEvent = false,
+  abortEventWrongSession = false,
+  replaceDelta = false,
 } = {}) {
   const events = [];
   const providerRequests = [];
@@ -62,10 +66,13 @@ function syntheticAdapter({
   const publishRunEvents = (run) => {
     if (run.message.includes('EXP01-CANCEL') && !finalForCancel) return;
     const eventSessionKey = wrongSessionKey ? `${run.sessionKey}-wrong` : run.sessionKey;
-    events.push({ event: 'chat', payload: { runId: run.runId, sessionKey: eventSessionKey, state: 'delta', deltaText: `${run.assistantMarker}-PART-1` } });
+    const firstPart = `${run.assistantMarker}-PART-1`;
+    const fullText = `${run.assistantMarker}-PART-1-PART-2`;
+    events.push({ event: 'chat', payload: { runId: run.runId, sessionKey: eventSessionKey, seq: ++run.eventSeq, state: 'delta', deltaText: firstPart } });
+    events.push({ event: 'chat', payload: { runId: run.runId, sessionKey: eventSessionKey, seq: ++run.eventSeq, state: 'delta', deltaText: replaceDelta ? fullText : '-PART-2', ...(replaceDelta ? { replace: true } : {}) } });
     if (terminalState !== 'unknown') {
-      const terminalText = inconsistentAssistant ? `${run.assistantMarker}-STREAMED-DIFFERENT` : `${run.assistantMarker}-PART-1-PART-2`;
-      events.push({ event: 'chat', payload: { runId: run.runId, sessionKey: eventSessionKey, state: terminalState, message: { role: 'assistant', content: terminalText } } });
+      const terminalText = inconsistentAssistant ? `${run.assistantMarker}-STREAMED-DIFFERENT` : fullText;
+      events.push({ event: 'chat', payload: { runId: run.runId, sessionKey: eventSessionKey, seq: ++run.eventSeq, state: terminalState, message: { role: 'assistant', content: terminalText } } });
     }
   };
   const dispatchProvider = (run, { emitEvents = true } = {}) => {
@@ -94,7 +101,7 @@ function syntheticAdapter({
     if (method === CHECKPOINT_B_METHODS.sessionsList && params.limit === 0) throw Object.assign(new Error('synthetic malformed parameters'), { code: malformedCode });
     if (method === CHECKPOINT_B_METHODS.sessionsCreate) {
       sessionKey = params.key;
-      return { key: sessionKey, sessionId: `session-${sessionKey}` };
+      return { ok: true, key: sessionKey, sessionId: `session-${sessionKey}` };
     }
     if (method === CHECKPOINT_B_METHODS.chatSend) {
       let run = idempotentRuns.get(params.idempotencyKey);
@@ -105,6 +112,7 @@ function syntheticAdapter({
           sessionId: `session-${params.sessionKey}`,
           message: params.message,
           assistantMarker: assistantMarkerForMessage(params.message),
+          eventSeq: 0,
         };
         idempotentRuns.set(params.idempotencyKey, run);
         dispatchProvider(run);
@@ -114,11 +122,14 @@ function syntheticAdapter({
       return { runId: wrongRunId ? `${run.runId}-wrong` : run.runId, sessionKey: run.sessionKey };
     }
     if (method === CHECKPOINT_B_METHODS.agent) return { runId: `agent-${++runCounter}`, sessionKey: params.sessionKey };
-    if (method === CHECKPOINT_B_METHODS.agentWait) return { runId: params.runId, status: 'done' };
+    if (method === CHECKPOINT_B_METHODS.agentWait) return { runId: params.runId, status: agentWaitStatus };
     if (method === CHECKPOINT_B_METHODS.chatAbort || method === CHECKPOINT_B_METHODS.sessionsAbort) {
       const runId = params.runId;
-      events.push({ event: 'chat', payload: { runId, sessionKey: params.sessionKey ?? params.key, state: 'aborted' } });
-      return { ok: true, runId };
+      const targetKey = params.sessionKey ?? params.key;
+      const run = [...idempotentRuns.values()].find((entry) => entry.runId === runId);
+      if (!omitAbortEvent) events.push({ event: 'chat', payload: { runId, sessionKey: abortEventWrongSession ? `${targetKey}-wrong` : targetKey, seq: run ? ++run.eventSeq : 0, state: 'aborted' } });
+      if (method === CHECKPOINT_B_METHODS.chatAbort) return { ok: true, aborted: true, runIds: [runId] };
+      return { ok: true, abortedRunId: runId, status: 'aborted' };
     }
     if (method === CHECKPOINT_B_METHODS.chatHistory) {
       const run = [...idempotentRuns.values()].find((entry) => entry.sessionKey === params.sessionKey);
@@ -157,6 +168,7 @@ function syntheticAdapter({
     request,
     advertisedMethods: methods,
     waitForEvent: eventWaiter(events),
+    readEvents: () => events.slice(),
     waitForProviderRequest: async (predicate, timeoutMs = CHECKPOINT_B_LIMITS.runMs) => {
       const startedAt = Date.now();
       while (Date.now() - startedAt <= timeoutMs) {
@@ -166,7 +178,12 @@ function syntheticAdapter({
       }
       throw new Error('synthetic provider barrier was not satisfied');
     },
-    releaseDelayedProvider: () => {},
+    releaseDelayedProvider: ({ correlationToken } = {}) => {
+      for (const record of providerRequests) {
+        if (!correlationToken || record.correlationToken === correlationToken) record.inFlight = false;
+      }
+    },
+    providerStateSnapshot: async () => ({ activeCorrelationTokens: providerRequests.filter((record) => record.inFlight === true).map((record) => record.correlationToken) }),
     providerSnapshot: async () => missingProviderAccounting
       ? { capExceeded: requestCount > CHECKPOINT_B_LIMITS.maxMockRequests }
       : { requestCount, capExceeded: requestCount > CHECKPOINT_B_LIMITS.maxMockRequests },
@@ -182,7 +199,7 @@ function syntheticAdapter({
     adminIdentity: { deviceId: 'admin-device' },
     providerAssistantMarker: assistantMarker,
   });
-  return { adapter, events, providerRequests, setOwnedSession(session) { adapter.ownedSessionProof = { sessionKey: session.sessionKey, runId: session.runId, sourceCase: 'X01-07' }; } };
+  return { adapter, events, providerRequests, setOwnedSession(session) { adapter.ownedSessionProof = { sessionKey: session.sessionKey, sessionId: session.sessionId, runId: session.runId, sourceCase: 'X01-07' }; } };
 }
 
 function validAuthCases(overrides = {}) {
@@ -299,6 +316,22 @@ test('X01-07 waits for causal provider dispatch before accounting', async () => 
   assert.equal(outcome.providerRequestDeltaBeforeDuplicate, 1);
 });
 
+test('X01-07 reconstructs ordered assistant deltas with replace semantics and validates sessions.create success', async () => {
+  const replaced = await runX0107SessionAndChat(syntheticAdapter({ replaceDelta: true }).adapter, { sessionKey: 'exp01-replace-delta', marker: 'EXP01-X0107-REPLACE' });
+  assert.equal(replaced.status, 'PASS');
+  assert.equal(replaced.streamReconstruction.deltas[1].replace, true);
+  assert.equal(replaced.terminalStreamConsistent, true);
+
+  const invalidCreate = syntheticAdapter();
+  const originalRequest = invalidCreate.adapter.request;
+  invalidCreate.adapter.request = async (method, params, options) => {
+    const response = await originalRequest(method, params, options);
+    return method === CHECKPOINT_B_METHODS.sessionsCreate ? { ...response, ok: false } : response;
+  };
+  const rejected = await runX0107SessionAndChat(invalidCreate.adapter, { sessionKey: 'exp01-invalid-create', marker: 'EXP01-X0107-INVALID-CREATE' });
+  assert.equal(rejected.status, 'FAIL');
+});
+
 test('X01-07 rejects duplicate physical dispatch and identity mismatches', async () => {
   const duplicate = await runX0107SessionAndChat(syntheticAdapter({ duplicateDispatch: true }).adapter, { sessionKey: 'exp01-duplicate-dispatch', marker: 'EXP01-X0107-DUPLICATE' });
   assert.equal(duplicate.status, 'FAIL');
@@ -352,6 +385,53 @@ test('X01-08 requires remote aborted terminal evidence and an owned-session prer
   falseFinal.setOwnedSession(falseSession);
   const falseOutcome = await runX0108StatusAndCancellation(falseFinal.adapter, { sessionKey: falseSession.sessionKey, marker: 'EXP01-CANCEL-FINAL' });
   assert.equal(falseOutcome.status, 'FAIL');
+  assert.equal(falseOutcome.observations.at(-1).normalCompletionRace, true);
+});
+
+test('X01-08 records local agent.wait timeout without treating it as remote cancellation', async () => {
+  const fixture = syntheticAdapter({ agentWaitStatus: 'timeout' });
+  const session = await runX0107SessionAndChat(fixture.adapter, { sessionKey: 'exp01-local-wait-timeout', marker: 'EXP01-X0107-LOCAL-WAIT' });
+  fixture.setOwnedSession(session);
+  const outcome = await runX0108StatusAndCancellation(fixture.adapter, { sessionKey: session.sessionKey, marker: 'EXP01-CANCEL-LOCAL-WAIT' });
+  assert.equal(outcome.status, 'PASS');
+  const wait = outcome.observations.find((entry) => entry.kind === 'agent-lifecycle');
+  assert.equal(wait.localWaitOutcome, 'local-wait-timeout');
+  assert.equal(wait.remoteCancellationProven, false);
+  assert.equal(outcome.observations.find((entry) => entry.kind === 'delayed-chat-abort').remoteCancellationProven, true);
+});
+
+test('X01-08 rejects an acknowledged abort without a correlated aborted terminal', async () => {
+  const fixture = syntheticAdapter({ omitAbortEvent: true });
+  const session = await runX0107SessionAndChat(fixture.adapter, { sessionKey: 'exp01-abort-no-terminal', marker: 'EXP01-X0107-NO-ABORT-EVENT' });
+  fixture.setOwnedSession(session);
+  const outcome = await runX0108StatusAndCancellation(fixture.adapter, { sessionKey: session.sessionKey, marker: 'EXP01-CANCEL-NO-TERMINAL' });
+  assert.equal(outcome.status, 'FAIL');
+  assert.equal(outcome.error.name, 'Error');
+});
+
+test('X01-08 rejects incorrect session scope and stale provider barriers', async () => {
+  const wrongScope = syntheticAdapter({ abortEventWrongSession: true });
+  const wrongSession = await runX0107SessionAndChat(wrongScope.adapter, { sessionKey: 'exp01-wrong-abort-scope', marker: 'EXP01-X0107-WRONG-ABORT-SCOPE' });
+  wrongScope.setOwnedSession(wrongSession);
+  const wrongOutcome = await runX0108StatusAndCancellation(wrongScope.adapter, { sessionKey: wrongSession.sessionKey, marker: 'EXP01-CANCEL-WRONG-SCOPE' });
+  assert.equal(wrongOutcome.status, 'FAIL');
+
+  const stale = syntheticAdapter();
+  const staleSession = await runX0107SessionAndChat(stale.adapter, { sessionKey: 'exp01-stale-barrier', marker: 'EXP01-X0107-STALE-BARRIER' });
+  stale.setOwnedSession(staleSession);
+  const staleRecord = stale.providerRequests[0];
+  stale.adapter.waitForProviderRequest = async () => staleRecord;
+  const staleOutcome = await runX0108StatusAndCancellation(stale.adapter, { sessionKey: staleSession.sessionKey, marker: 'EXP01-CANCEL-STALE-BARRIER' });
+  assert.equal(staleOutcome.status, 'FAIL');
+});
+
+test('X01-08 remains explicitly BLOCKED when agent lifecycle methods are not advertised', async () => {
+  const fixture = syntheticAdapter({ includeOptional: false });
+  const session = await runX0107SessionAndChat(fixture.adapter, { sessionKey: 'exp01-unsupported-agent-lifecycle', marker: 'EXP01-X0107-UNSUPPORTED-AGENT' });
+  fixture.setOwnedSession(session);
+  const outcome = await runX0108StatusAndCancellation(fixture.adapter, { sessionKey: session.sessionKey, marker: 'EXP01-CANCEL-UNSUPPORTED-AGENT' });
+  assert.equal(outcome.status, 'BLOCKED');
+  assert.equal(outcome.observations[0].status, 'BLOCKED');
 });
 
 test('X01-09 requires distinct generations, restart ownership and complete accounting', async () => {
