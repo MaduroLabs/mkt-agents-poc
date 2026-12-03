@@ -40,6 +40,7 @@ Resolves RV-EXP01-20 through RV-EXP01-51 for the Checkpoint B runtime-operation 
 - Dependency-free X01-06 control-flow smoke: PASS, including the least-privileged `sessions.create` response/state proof and base-hash-guarded denial path. The full Checkpoint B operation test file is BLOCKED at module load because `@openclaw/gateway-client` is not installed; no alternative dependency was installed.
 - Finalization and knowledge baseline tests under Node v24.22.3: 2/2 PASS.
 - Docker boundary/evidence tests under Node v24.22.3: 8/9 PASS, with the existing structured-evidence child-output test failing because its spawned child produced empty stdout; no Docker runtime or Docker resource was started or modified.
+- Dependency-free Docker lifecycle contract test: 1/1 non-runtime test PASS; the lifecycle smoke and Docker transport E2E were not run because Docker execution is not authorized on this machine.
 - `check:knowledge`: PASS; approved P0 and all eight knowledge hashes unchanged.
 - `git diff --check`: PASS.
 - Runtime-dependent public SDK/import and harness safety suites: BLOCKED because pinned OpenClaw dependencies are not installed on this Ubuntu machine. pnpm 12.16.1 remains unavailable through the restricted registry path, and no installation bypass was attempted.
