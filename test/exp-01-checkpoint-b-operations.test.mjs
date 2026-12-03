@@ -66,6 +66,7 @@ function syntheticAdapter({
   let connectionEventCursor = 0;
   let lastRpc = null;
   let mutationStateVersion = 1;
+  const requestLog = [];
   const methods = [
     CHECKPOINT_B_METHODS.health,
     CHECKPOINT_B_METHODS.agentsList,
@@ -122,6 +123,7 @@ function syntheticAdapter({
     return record;
   };
   const requestImpl = async (method, params) => {
+    requestLog.push({ method, params });
     if (method === CHECKPOINT_B_METHODS.configPatch) throw Object.assign(new Error('synthetic expected denial'), { code: 'FORBIDDEN' });
     if (method === CHECKPOINT_B_METHODS.sessionsList && params.limit === 0) throw Object.assign(new Error('synthetic malformed parameters'), { code: malformedCode });
     if (method === CHECKPOINT_B_METHODS.sessionsCreate) {
@@ -171,7 +173,7 @@ function syntheticAdapter({
       return { sessionKey: responseSessionKey, sessionId: `session-${responseSessionKey}`, messages };
     }
     if (method === CHECKPOINT_B_METHODS.sessionsMessagesSubscribe) return { key: missingSubscriptionConfirmation ? `${params.key}-wrong` : params.key, subscriptionId: params.subscriptionId };
-    if (method === CHECKPOINT_B_METHODS.health) return { ok: true };
+    if (method === CHECKPOINT_B_METHODS.health) return { ok: true, coreReady: true, ts: 1, durationMs: 1, channels: {}, channelOrder: [], channelLabels: {}, heartbeatSeconds: 0, agents: [], sessions: { path: '/synthetic/session-store', count: 0, recent: [] } };
     if (method === CHECKPOINT_B_METHODS.agentsList) return { agents: [] };
     if (method === CHECKPOINT_B_METHODS.configGet) return { config: { syntheticVersion: mutationStateVersion } };
     if (method === CHECKPOINT_B_METHODS.sessionsList) {
@@ -249,7 +251,7 @@ function syntheticAdapter({
     adminIdentity: { deviceId: 'admin-device' },
     providerAssistantMarker: assistantMarker,
   });
-  return { adapter, events, providerRequests, setOwnedSession(session) { adapter.ownedSessionProof = { sessionKey: session.sessionKey, sessionId: session.sessionId, runId: session.runId, sourceCase: 'X01-07' }; } };
+  return { adapter, events, providerRequests, requestLog, setOwnedSession(session) { adapter.ownedSessionProof = { sessionKey: session.sessionKey, sessionId: session.sessionId, runId: session.runId, sourceCase: 'X01-07' }; } };
 }
 
 function validAuthCases(overrides = {}) {
@@ -264,7 +266,7 @@ function validAuthCases(overrides = {}) {
       distinctNonceCount: 2,
       nonceEvidenceComplete: true,
       sameSyntheticIdentity: true,
-      firstHandshake: { challengeNonceDigest: 'nonce-1' },
+      firstHandshake: { authenticatedHello: true, challengeNonceDigest: 'nonce-1' },
       secondHandshake: { challengeNonceDigest: 'nonce-2' },
       handshakeAttemptCount: 2,
       distinctHandshakeAttemptCount: 2,
@@ -376,7 +378,7 @@ test('X01-05 challenge replay requires two distinct handshakes and stale-signatu
       distinctNonceCount: 2,
       nonceEvidenceComplete: true,
       sameSyntheticIdentity: true,
-      firstHandshake: { challengeNonceDigest: 'nonce-1' },
+      firstHandshake: { authenticatedHello: true, challengeNonceDigest: 'nonce-1' },
       secondHandshake: { challengeNonceDigest: 'nonce-2' },
       distinctHandshakeAttemptCount: 2,
       replayAttempted: true,
@@ -397,7 +399,7 @@ test('X01-05 challenge replay requires two distinct handshakes and stale-signatu
       distinctNonceCount: 1,
       nonceEvidenceComplete: false,
       sameSyntheticIdentity: true,
-      firstHandshake: { challengeNonceDigest: 'nonce-1' },
+      firstHandshake: { authenticatedHello: true, challengeNonceDigest: 'nonce-1' },
       secondHandshake: {},
       distinctHandshakeAttemptCount: 1,
       replayAttempted: false,
@@ -419,7 +421,7 @@ test('X01-05 challenge replay requires two distinct handshakes and stale-signatu
       distinctNonceCount: 2,
       nonceEvidenceComplete: true,
       sameSyntheticIdentity: true,
-      firstHandshake: { challengeNonceDigest: 'nonce-1' },
+      firstHandshake: { authenticatedHello: true, challengeNonceDigest: 'nonce-1' },
       secondHandshake: { challengeNonceDigest: 'nonce-2' },
       distinctHandshakeAttemptCount: 2,
       replayAttempted: true,
@@ -520,6 +522,16 @@ test('X01-05 challenge replay rejects same-nonce or missing-nonce evidence', asy
   assert.equal(missingNonce.observations.find((entry) => entry.caseId === 'challenge-replay').status, 'FAIL');
 });
 
+test('X01-05 challenge replay rejects a failed initial handshake', async () => {
+  const outcome = await runX0105AuthenticationCases({ cases: validAuthCases({
+    'challenge-replay': async () => ({
+      ...await validAuthCases()['challenge-replay'](),
+      firstHandshake: { authenticatedHello: false, challengeNonceDigest: 'nonce-1' },
+    }),
+  }) });
+  assert.equal(outcome.observations.find((entry) => entry.caseId === 'challenge-replay').status, 'FAIL');
+});
+
 test('X01-05 records unexpected authenticated hellos instead of assuming absent authority', async () => {
   const cases = validAuthCases();
   const baseline = await cases['invalid-bootstrap']();
@@ -544,11 +556,14 @@ test('X01-05 accepts only the pinned auth classifications and verified revocatio
 });
 
 test('X01-06 requires effective authority, a separate admin identity and exact denials', async () => {
-  const { adapter } = syntheticAdapter();
+  const fixture = syntheticAdapter();
+  const { adapter } = fixture;
   const outcome = await runX0106LeastPrivilege(adapter);
   assert.equal(outcome.status, 'PASS');
   assert.equal(outcome.forbiddenMutation.status, 'PASS');
   assert.equal(outcome.malformedParameters.status, 'PASS');
+  const forbiddenMutationCall = fixture.requestLog.find((entry) => entry.method === CHECKPOINT_B_METHODS.configPatch);
+  assert.deepEqual(forbiddenMutationCall.params, { raw: '{"gateway":{"bind":"loopback"}}', response: 'summary' });
   const wrongCode = await runX0106LeastPrivilege(syntheticAdapter({ malformedCode: 'FORBIDDEN' }).adapter);
   assert.equal(wrongCode.status, 'FAIL');
   const noRpcAudit = syntheticAdapter();
@@ -568,6 +583,17 @@ test('X01-06 requires effective authority, a separate admin identity and exact d
   nonAdmin.adapter.adminAuthority = { role: 'operator', scopes: ['operator.read', 'operator.write'] };
   const missingAdminScope = await runX0106LeastPrivilege(nonAdmin.adapter);
   assert.equal(missingAdminScope.status, 'BLOCKED');
+});
+
+test('X01-06 rejects truthy but contract-invalid positive controls', async () => {
+  const fixture = syntheticAdapter();
+  const originalRequest = fixture.adapter.request;
+  fixture.adapter.request = async (method, params, options) => {
+    const response = await originalRequest(method, params, options);
+    return method === CHECKPOINT_B_METHODS.health ? { ok: true } : response;
+  };
+  const outcome = await runX0106LeastPrivilege(fixture.adapter);
+  assert.equal(outcome.status, 'FAIL');
 });
 
 test('X01-07 requires provider correlation, assistant deltas/final and assistant history', async () => {

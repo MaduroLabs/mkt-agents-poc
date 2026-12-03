@@ -107,16 +107,19 @@ The audit resolves the concrete integration findings as follows:
   mutation and malformed parameters are rejected with exact classifications,
   and rejected calls have no independently observed state/provider effect.
 - Harness implementation: `runX0106LeastPrivilege` in
-  `experiments/exp-01/checkpoint-b-operations.mjs:593-624`; the runtime keeps
+  `experiments/exp-01/checkpoint-b-operations.mjs:649-675`; the runtime keeps
   `adminRequest`, `adminAuthority` and `adminIdentity` separate from the
-  ordinary client and records effective hello authority.
+  ordinary client, records effective hello authority, validates contract-shaped
+  positive controls for both identities, and sends a schema-valid
+  loopback-preserving `config.patch` request for the forbidden mutation probe.
 - Pinned contract: `evidence/EXP-01/review/X01-05-06-upstream-contracts.md`.
   The contract record distinguishes authorization rejection from parameter
   validation and requires effective `operator.admin`, not a claimed helper
   identity.
 - Deterministic coverage: exact `FORBIDDEN` and `INVALID_REQUEST` checks,
-  missing admin scope, missing RPC audit, changing mutation digest and
-  provider-request false-positive tests.
+  missing admin scope, missing RPC audit, changing mutation digest,
+  contract-invalid positive responses, schema-valid forbidden mutation
+  parameters, and provider-request false-positive tests.
 - Limitations: no actual Gateway RPC or state mutation was executed in this
   audit; static zero-provider evidence alone is never accepted as proof of an
   unauthorized-effect denial.
@@ -124,7 +127,9 @@ The audit resolves the concrete integration findings as follows:
   effective authorities, public method advertisement, exact rejection payloads,
   independent before/after state digest and provider accounting, followed by
   ownership cleanup.
-- Static preparation disposition: `PASS` for fail-closed acceptance logic.
+- Static preparation disposition: `PASS` for fail-closed acceptance logic after
+  the RV-EXP01-49 replay predicate and X01-06 positive-control/payload
+  corrections.
 - Official runtime disposition: `NOT_RUN`.
 
 ### X01-07 — session/run execution, streaming, history and idempotency

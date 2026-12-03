@@ -2,7 +2,7 @@
 
 ## Summary
 
-Resolves RV-EXP01-20 through RV-EXP01-37 for the Checkpoint B runtime-operation harness on `poc/exp-01`. Accepted X01-04 startup/readiness/challenge/isolation behavior remains preserved. No Gateway, Docker, provider, model inference, or Checkpoint C execution was performed on Ubuntu.
+Resolves RV-EXP01-20 through RV-EXP01-49 for the Checkpoint B runtime-operation harness on `poc/exp-01`. Accepted X01-04 startup/readiness/challenge/isolation behavior remains preserved. No Gateway, Docker, provider, model inference, or Checkpoint C execution was performed on Ubuntu.
 
 ### Harness corrections
 
@@ -29,6 +29,8 @@ Resolves RV-EXP01-20 through RV-EXP01-37 for the Checkpoint B runtime-operation 
 - Records the pinned X01-08 agent, agent.wait, chat.abort, sessions.abort, event sequencing, controller ownership, and provider-cancellation limitations in `evidence/EXP-01/review/X01-08-upstream-contracts.md`.
 - Records the pinned X01-09 GatewayClient lifecycle, connection-generation, event-gap, subscription, history/status, restart, persistence, and idempotency limitations in `evidence/EXP-01/review/X01-09-upstream-contracts.md`.
 - Adds the consolidated X01-04–09 matrix and integration audit in `evidence/EXP-01/review/checkpoint-b-contract-audit.md`, explicitly separating static preparation from official runtime disposition.
+- Requires challenge-replay acceptance to include `firstHandshake.authenticatedHello === true`; adds a regression proving that two nonce records alone cannot turn a failed first handshake into PASS.
+- Validates X01-06 health, agent, session and optional model positive controls against their public response shapes for both the least-privileged and separate admin identities. The forbidden `config.patch` probe now uses the pinned schema's non-empty `raw` payload instead of `{}`, while independent RPC-audit, config-digest and provider-counter checks remain mandatory.
 
 ### Verification
 
@@ -42,7 +44,7 @@ Resolves RV-EXP01-20 through RV-EXP01-37 for the Checkpoint B runtime-operation 
 
 ### Runtime limitations
 
-- X01-05–17 remain NOT_RUN on Ubuntu. X01-07 and X01-08 are contract/harness-prepared only and are not claimed runtime-ready or complete solely from synthetic fixtures; X01-05/06 remain the next authorized runtime-validation targets.
+- X01-05 remains officially BLOCKED solely by the accepted unpaired-device limitation; it was not repeated in this preparation. X01-06 remains NOT_RUN and is prepared only for a separately released bounded runtime attempt. X01-07–17 remain NOT_RUN.
 - The qualified ARM64 Docker image remains the primary runtime-validation environment and must be requalified before execution.
 - Hard Budget Validation Gate remains OPEN.
 - No external providers, real credentials, model downloads, Core modifications, merge, or Checkpoint C work were performed.

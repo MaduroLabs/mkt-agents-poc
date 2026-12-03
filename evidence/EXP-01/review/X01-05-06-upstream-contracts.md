@@ -68,6 +68,12 @@ X01-05 and X01-06 harness preparation. No Gateway execution is claimed here.
   applies effective authenticated role/scopes and returns `FORBIDDEN`/missing-scope errors before
   dispatch. Parameter validation remains a separate handler contract and is expected to return
   `INVALID_REQUEST`.
-- X01-06 now requires both the RPC audit showing the denied method did not dispatch and an
-  independent public `config.get` snapshot with an unchanged sanitized digest. A zero provider
-  count alone is not accepted as proof of no mutation.
+- [`packages/gateway-protocol/src/schema/config.ts#L31-L47`](https://github.com/openclaw/openclaw/blob/6ea542fd97e2876aa4c871ccc494ed5419a03c5c/packages/gateway-protocol/src/schema/config.ts#L31-L47)
+  defines `config.patch` as a closed public payload with a non-empty `raw` string, optional
+  `baseHash`, restart delivery fields, bounded `replacePaths`, and optional `response: "summary"`.
+  The X01-06 forbidden mutation probe therefore uses a schema-valid, loopback-preserving raw
+  patch; `{}` is not an acceptable request shape for an authorization-denial observation.
+- X01-06 requires contract-valid positive responses for both authenticated identities, plus the
+  RPC audit showing the denied method did not dispatch and an independent public `config.get`
+  snapshot with an unchanged sanitized digest. A zero provider count or a merely truthy response
+  alone is not accepted as proof of reachability or no mutation.

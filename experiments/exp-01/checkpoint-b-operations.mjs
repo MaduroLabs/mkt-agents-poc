@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isHealthReadyResponse } from './auth-state-machine.mjs';
 
 /**
  * Public v4 Gateway operation contracts used by Checkpoint B.
@@ -55,6 +56,14 @@ const AUTH_EXPECTED_CODES = Object.freeze({
 const DENIAL_CODES = Object.freeze({
   forbidden: new Set(['FORBIDDEN']),
   malformed: new Set(['INVALID_REQUEST']),
+});
+
+// ConfigPatchParamsSchema requires a non-empty raw config patch. This is a
+// schema-valid, loopback-preserving patch used only to prove that the
+// least-privileged client is denied before an admin mutation can dispatch.
+const X0106_VALID_FORBIDDEN_CONFIG_PATCH = Object.freeze({
+  raw: '{"gateway":{"bind":"loopback"}}',
+  response: 'summary',
 });
 
 export class UnsupportedPublicMethodError extends Error {
@@ -178,6 +187,16 @@ function isEffectiveAdminAuthority(value) {
   return authority.role === 'operator'
     && Array.isArray(authority.scopes)
     && authority.scopes.includes('operator.admin');
+}
+
+function isPositiveReadResponse(method, response) {
+  const record = asRecord(response);
+  if (!record || record.ok === false) return false;
+  if (method === CHECKPOINT_B_METHODS.health) return isHealthReadyResponse(response);
+  if (method === CHECKPOINT_B_METHODS.agentsList) return Array.isArray(record.agents);
+  if (method === CHECKPOINT_B_METHODS.sessionsList) return Array.isArray(record.sessions);
+  if (method === CHECKPOINT_B_METHODS.modelsList) return Array.isArray(record.models);
+  return true;
 }
 
 function hasNumericRequestCount(snapshot) {
@@ -630,26 +649,28 @@ export async function runX0106LeastPrivilege(adapter) {
     if (!isExpectedLeastPrivilegeAuthority(adapter.authority)) return result('BLOCKED', { caseId, reason: 'effective hello authority is not operator.read/operator.write', authority: adapter.authority });
     if (!adapter.adminRequest || !isEffectiveAdminAuthority(adapter.adminAuthority) || adapter.identityDistinct !== true) return result('BLOCKED', { caseId, reason: adapter.adminSetupError ?? 'separate effective operator.admin identity helper was not supplied or was not distinct', authority: adapter.authority, adminAuthority: adapter.adminAuthority });
     const adminProbe = await adapter.adminRequest(CHECKPOINT_B_METHODS.health, { probe: false });
-    if (!adminProbe) return result('FAIL', { caseId, reason: 'admin helper did not return an observable public health response', adminAuthority: adapter.adminAuthority });
+    if (!isPositiveReadResponse(CHECKPOINT_B_METHODS.health, adminProbe)) return result('FAIL', { caseId, reason: 'admin helper did not return a contract-valid public health response', adminAuthority: adapter.adminAuthority });
     const reads = {};
     reads.health = await request(adapter, caseId, CHECKPOINT_B_METHODS.health, { probe: false });
     reads.agentsList = await request(adapter, caseId, CHECKPOINT_B_METHODS.agentsList, {});
     reads.sessionsList = await request(adapter, caseId, CHECKPOINT_B_METHODS.sessionsList, { source: 'sessions-page', rowMode: 'compact', limit: 20 });
     if (adapter.methods.has(CHECKPOINT_B_METHODS.modelsList)) reads.modelsList = await request(adapter, caseId, CHECKPOINT_B_METHODS.modelsList, {});
+    const invalidRead = Object.entries(reads).find(([method, response]) => !isPositiveReadResponse(CHECKPOINT_B_METHODS[method], response));
+    if (invalidRead) return result('FAIL', { caseId, reason: `least-privileged positive control returned an invalid ${invalidRead[0]} response`, positiveControls: Object.fromEntries(Object.keys(reads).map((key) => [key, isPositiveReadResponse(CHECKPOINT_B_METHODS[key], reads[key])])) });
     if (!adapter.methods.has(CHECKPOINT_B_METHODS.configPatch)) return result('BLOCKED', { caseId, reason: 'forbidden mutation method was not advertised; denial cannot be claimed' });
     if (!adapter.methods.has(CHECKPOINT_B_METHODS.configGet) || typeof adapter.mutationStateSnapshot !== 'function') return result('BLOCKED', { caseId, reason: 'independent public config.get mutation-state evidence is unavailable' });
-    const forbiddenMutation = expectedDenial(caseId, CHECKPOINT_B_METHODS.configPatch, await observeExpectedRejection(adapter, caseId, CHECKPOINT_B_METHODS.configPatch, {}, DENIAL_CODES.forbidden), DENIAL_CODES.forbidden);
+    const forbiddenMutation = expectedDenial(caseId, CHECKPOINT_B_METHODS.configPatch, await observeExpectedRejection(adapter, caseId, CHECKPOINT_B_METHODS.configPatch, X0106_VALID_FORBIDDEN_CONFIG_PATCH, DENIAL_CODES.forbidden), DENIAL_CODES.forbidden);
     const malformed = expectedDenial(caseId, CHECKPOINT_B_METHODS.sessionsList, await observeExpectedRejection(adapter, caseId, CHECKPOINT_B_METHODS.sessionsList, { limit: 0 }, DENIAL_CODES.malformed), DENIAL_CODES.malformed);
     return result(forbiddenMutation.status === 'PASS' && malformed.status === 'PASS' ? 'PASS' : 'FAIL', {
       caseId,
       advertisedMethods: [...adapter.methods].sort(),
-      reads: Object.fromEntries(Object.keys(reads).map((key) => [key, 'response-present'])),
+      reads: Object.fromEntries(Object.keys(reads).map((key) => [key, 'contract-valid'])),
       forbiddenMutation,
       malformedParameters: malformed,
       effectiveAuthority: adapter.authority,
       separateAdminIdentity: adapter.adminAuthority,
       identityDistinct: adapter.identityDistinct,
-      adminProbe: 'response-present',
+      adminProbe: 'contract-valid',
       scopeProof: 'authority was read from authenticated hello; denial was exercised through least-privileged client',
     });
   } catch (error) {
