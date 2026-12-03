@@ -700,6 +700,7 @@ function makeClient({ port, identity, token = gatewayToken, disableSharedToken =
       signDevicePayload(privateKeyPem, payload) {
         const payloadText = String(payload);
         const payloadDigest = createHash('sha256').update(payloadText).digest('hex');
+        const nonceDigest = challengeNonceDigest(payloadText);
         const validSignature = sign(null, Buffer.from(payloadText), createPrivateKey(privateKeyPem)).toString('base64url');
         const replaySignatureUsed = signerMode === 'challenge-replay'
           && (staleSignature !== null || replaySignature !== null && payloadText !== replayPayload);
@@ -709,9 +710,10 @@ function makeClient({ port, identity, token = gatewayToken, disableSharedToken =
           payloadType: typeof payload,
           payloadNonEmpty: typeof payload === 'string' && payload.length > 0,
           payloadDigest,
+          nonceDigest,
           replaySignatureUsed,
         });
-        onDeviceSignature?.(validSignature, { payloadDigest });
+        onDeviceSignature?.(validSignature, { payloadDigest, nonceDigest });
         if (signerMode === 'invalid-signature') {
           return sign(null, Buffer.from(`${payloadText}:tampered`), createPrivateKey(privateKeyPem)).toString('base64url');
         }
@@ -742,6 +744,48 @@ function makeClient({ port, identity, token = gatewayToken, disableSharedToken =
     onRequestTiming,
     onEvent,
   });
+}
+
+/**
+ * The pinned public client signs the v3 pipe-delimited device-auth payload.
+ * Field 9 (index 8) is the server challenge nonce. Keep only a digest in
+ * evidence; the nonce and signature remain process-local.
+ */
+function challengeNonceDigest(payloadText) {
+  if (typeof payloadText !== 'string') return null;
+  const fields = payloadText.split('|');
+  const version = fields[0];
+  if (version !== 'v2' && version !== 'v3') return null;
+  const nonce = fields[8];
+  return typeof nonce === 'string' && nonce.length > 0
+    ? createHash('sha256').update(nonce).digest('hex')
+    : null;
+}
+
+function connectionGenerationFromHello(hello) {
+  const generation = hello?.server?.connId ?? hello?.connId ?? null;
+  return typeof generation === 'string' && generation.length > 0 ? generation : null;
+}
+
+function authorityFromHello(hello) {
+  return {
+    role: typeof hello?.auth?.role === 'string' ? hello.auth.role : null,
+    scopes: Array.isArray(hello?.auth?.scopes) ? hello.auth.scopes.slice() : null,
+  };
+}
+
+function exactAuthority(authority, expectedRole = 'operator', expectedScopes = ['operator.read', 'operator.write']) {
+  const scopes = normalizeScopeList(authority?.scopes);
+  return authority?.role === expectedRole
+    && scopes !== null
+    && scopes.length === expectedScopes.length
+    && expectedScopes.every((scope) => scopes.includes(scope));
+}
+
+function digestIdentifier(value) {
+  return typeof value === 'string' && value.length > 0
+    ? createHash('sha256').update(value).digest('hex')
+    : null;
 }
 
 export function classifyGatewayRequestTiming(timing) {
@@ -1072,8 +1116,12 @@ async function runChallengeReplayProbe({ port, mock }) {
     : await runAttempt({ label: 'challenge-replay-second', replaySignature: staleSignature.value });
   const allSigningEvents = [...first.signingEvents, ...second.signingEvents];
   const distinctPayloads = new Set(allSigningEvents.map((event) => event.payloadDigest).filter(Boolean));
+  const nonceDigests = allSigningEvents.map((event) => event.nonceDigest).filter(Boolean);
+  const distinctNonces = new Set(nonceDigests);
   const distinctAttempts = new Set(allSigningEvents.map((event) => event.attemptId).filter(Boolean));
   const replayAttempted = second.signingEvents.some((event) => event.replaySignatureUsed === true);
+  const sameSyntheticIdentity = allSigningEvents.length > 0
+    && allSigningEvents.every((event) => event.deviceId === identity.deviceId);
   const handshakeAudit = [...first.handshakeAudit, ...second.handshakeAudit];
   const applicationRpcAudit = [...first.applicationRpcAudit, ...second.applicationRpcAudit];
   const unauthorizedRpcCount = applicationRpcAudit.filter((entry) => entry.dispatch === 'confirmed-by-response').length;
@@ -1088,7 +1136,12 @@ async function runChallengeReplayProbe({ port, mock }) {
     unexpectedAuthenticatedHello: second.authenticatedHello,
     effectiveAuthority: second.authority,
     challengeCount: allSigningEvents.length,
-    distinctChallengeCount: distinctPayloads.size,
+    distinctPayloadCount: distinctPayloads.size,
+    distinctChallengeCount: distinctNonces.size,
+    distinctNonceCount: distinctNonces.size,
+    nonceEvidenceComplete: nonceDigests.length === allSigningEvents.length && nonceDigests.length >= 2,
+    sameSyntheticIdentity,
+    identityDigest: digestIdentifier(identity.deviceId),
     handshakeAttemptCount: allSigningEvents.length,
     distinctHandshakeAttemptCount: distinctAttempts.size,
     replayAttempted,
@@ -1096,12 +1149,14 @@ async function runChallengeReplayProbe({ port, mock }) {
       outcome: first.outcome,
       authenticatedHello: first.authenticatedHello,
       challengePayloadDigest: first.signingEvents[0]?.payloadDigest ?? null,
+      challengeNonceDigest: first.signingEvents[0]?.nonceDigest ?? null,
       signingObserved: first.signingEvents.length > 0,
     },
     secondHandshake: {
       outcome: second.outcome,
       authenticatedHello: second.authenticatedHello,
       challengePayloadDigest: second.signingEvents[0]?.payloadDigest ?? null,
+      challengeNonceDigest: second.signingEvents[0]?.nonceDigest ?? null,
       signingObserved: second.signingEvents.length > 0,
     },
     handshakeRequestCount: handshakeAudit.length,
@@ -1213,19 +1268,26 @@ async function runRejectedAuthenticationProbe({ port, identity, token, disableSh
 
 async function runSyntheticPairingProbe({ port, mock, onDeviceTokenStored, includeCredentials = false }) {
   const identity = createDeviceIdentity();
-  const auth = createAuthenticationStateMachine({
+  const expected = {
     deviceId: identity.deviceId,
     publicKey: publicKeyRawBase64UrlFromPem(identity.publicKeyPem),
     clientId: 'gateway-client',
     clientMode: 'cli',
     role: 'operator',
     scopes: ['operator.read', 'operator.write'],
-  });
+  };
+  const auth = createAuthenticationStateMachine(expected);
   const before = mock.requestCount;
   let client;
   let issuedDeviceToken = null;
   let pairing = null;
   let pendingPairing = null;
+  let initialHello = null;
+  let initialError = null;
+  let initialClosed = false;
+  let initialCloseInfo = null;
+  const initialHandshakeAudit = [];
+  const initialApplicationRpcAudit = [];
   let start;
   let resolveHello;
   let rejectHello;
@@ -1236,8 +1298,12 @@ async function runSyntheticPairingProbe({ port, mock, onDeviceTokenStored, inclu
   const handleError = (error) => {
     const observed = connectErrorObservation(error);
     auth.observeSdkError(observed);
+    if (initialHello) return;
     if (observed.code !== ConnectErrorDetailCodes.PAIRING_REQUIRED || pendingPairing) {
-      if (observed.code !== ConnectErrorDetailCodes.PAIRING_REQUIRED) rejectHello(new Error(`synthetic pairing rejected: ${observed.code ?? observed.kind}`));
+      if (observed.code !== ConnectErrorDetailCodes.PAIRING_REQUIRED) {
+        initialError = observed;
+        rejectHello(new Error(`synthetic pairing rejected: ${observed.code ?? observed.kind}`));
+      }
       return;
     }
     pendingPairing = inspectAndApproveExactPairing({
@@ -1264,43 +1330,236 @@ async function runSyntheticPairingProbe({ port, mock, onDeviceTokenStored, inclu
       issuedDeviceToken = record?.token ?? null;
       onDeviceTokenStored?.(record);
     },
-    onHello: (hello) => resolveHello(hello),
+    onHello: (hello) => {
+      initialHello = hello;
+      resolveHello(hello);
+    },
     onConnectError: handleError,
-    onClose: (_code, _reason, info) => { if (info?.connectError) handleError(info.connectError); },
+    onRequestTiming: (timing) => {
+      const record = classifyGatewayRequestTiming(timing);
+      if (record.handshake) initialHandshakeAudit.push(record);
+      else initialApplicationRpcAudit.push(record);
+    },
+    onClose: (code, reason, info) => {
+      initialClosed = true;
+      initialCloseInfo = { code: Number.isSafeInteger(code) ? code : null, reason: typeof reason === 'string' ? reason : null, connectError: Boolean(info?.connectError) };
+      if (info?.connectError) handleError(info.connectError);
+    },
   });
   start = () => client.start();
   start();
   let hello;
-  try { hello = await withDeadline(helloPromise, timeouts.rpcMs, 'synthetic pairing reconnect'); }
+  try {
+    hello = await withDeadline(helloPromise, timeouts.rpcMs, 'synthetic pairing initial authentication');
+  } catch (error) {
+    initialError ??= { kind: 'harness-error', code: null, message: String(error?.message ?? error).slice(0, 240) };
+  }
   finally {
     try { await client.stopAndWait({ timeoutMs: 2_000 }); } catch { client.stop(); }
   }
-  const silentlyPaired = Boolean(hello && !pairing);
+
+  const baseResult = {
+    supported: true,
+    initialHelloObserved: Boolean(hello),
+    initialConnectionClosed: initialClosed,
+    initialCloseInfo,
+    initialConnectionGeneration: digestIdentifier(connectionGenerationFromHello(hello)),
+    initialEffectiveAuthority: authorityFromHello(hello),
+    initialHandshakeRequestCount: initialHandshakeAudit.length,
+    initialApplicationRpcCount: initialApplicationRpcAudit.length,
+    initialApplicationRpcUnknownCount: initialApplicationRpcAudit.filter((entry) => entry.dispatch === 'unknown').length,
+    initialApplicationRpcAudit,
+    issuedDeviceTokenCaptured: typeof issuedDeviceToken === 'string' && issuedDeviceToken.length > 0,
+    pairingObserved: Boolean(pairing),
+    pairingApproval: pairing ? {
+      disposition: pairing.disposition,
+      approved: pairing.approved === true,
+      requestId: pairing.requestId ?? null,
+    } : null,
+  };
+  if (!hello || initialError || !initialClosed || !issuedDeviceToken) {
+    const result = {
+      ...baseResult,
+      status: 'BLOCKED',
+      reason: !hello
+        ? `shared-credential authentication did not complete: ${initialError?.code ?? initialError?.kind ?? 'unknown'}`
+        : !initialClosed
+          ? 'initial SDK connection closure was not observed through the public onClose callback'
+          : 'the public SDK did not issue a device token through hostDeps.storeDeviceAuthToken',
+      paired: false,
+      reconnected: false,
+      helloObserved: Boolean(hello),
+      tokenOnlyAuthenticated: false,
+      pairedIdentityVerified: false,
+      connectionGenerationDistinct: false,
+      identityDistinct: false,
+      effectiveAuthority: authorityFromHello(hello),
+      applicationRpcCount: initialApplicationRpcAudit.length,
+      applicationRpcUnknownCount: initialApplicationRpcAudit.filter((entry) => entry.dispatch === 'unknown').length,
+      applicationRpcAudit: initialApplicationRpcAudit,
+      unauthorizedRpcCount: initialApplicationRpcAudit.filter((entry) => entry.dispatch === 'confirmed-by-response').length,
+      providerRequestCount: mock.requestCount - before,
+      sideEffects: {
+        rpcDispatched: initialApplicationRpcAudit.some((entry) => entry.dispatch === 'confirmed-by-response'),
+        rpcDispatchUncertain: initialApplicationRpcAudit.some((entry) => entry.dispatch === 'unknown'),
+        providerDispatched: mock.requestCount !== before,
+      },
+    };
+    if (includeCredentials) {
+      Object.defineProperties(result, {
+        identity: { value: identity, enumerable: false },
+        deviceToken: { value: issuedDeviceToken, enumerable: false },
+      });
+    }
+    return result;
+  }
+
+  let listing;
+  let listingSnapshot;
+  try {
+    listing = await cliJson(['devices', 'list'], port, timeouts.rpcMs);
+    const listingVerifier = createAuthenticationStateMachine(expected);
+    listingSnapshot = listingVerifier.observeDeviceListing(listing);
+  } catch (error) {
+    const result = {
+      ...baseResult,
+      status: 'BLOCKED',
+      reason: `independent paired-device listing verification failed: ${String(error?.message ?? error).slice(0, 240)}`,
+      paired: false,
+      reconnected: false,
+      helloObserved: Boolean(hello),
+      tokenOnlyAuthenticated: false,
+      pairedIdentityVerified: false,
+      connectionGenerationDistinct: false,
+      identityDistinct: false,
+      effectiveAuthority: authorityFromHello(hello),
+      applicationRpcCount: initialApplicationRpcAudit.length,
+      applicationRpcUnknownCount: initialApplicationRpcAudit.filter((entry) => entry.dispatch === 'unknown').length,
+      applicationRpcAudit: initialApplicationRpcAudit,
+      unauthorizedRpcCount: initialApplicationRpcAudit.filter((entry) => entry.dispatch === 'confirmed-by-response').length,
+      providerRequestCount: mock.requestCount - before,
+      sideEffects: {
+        rpcDispatched: initialApplicationRpcAudit.some((entry) => entry.dispatch === 'confirmed-by-response'),
+        rpcDispatchUncertain: initialApplicationRpcAudit.some((entry) => entry.dispatch === 'unknown'),
+        providerDispatched: mock.requestCount !== before,
+      },
+    };
+    if (includeCredentials) {
+      Object.defineProperties(result, {
+        identity: { value: identity, enumerable: false },
+        deviceToken: { value: issuedDeviceToken, enumerable: false },
+      });
+    }
+    return result;
+  }
+  const pairedIdentityVerified = listingSnapshot?.status === 'silent-paired-observed'
+    && listingSnapshot?.pairing?.exactDevice === true;
+  const pairingTransition = pairedIdentityVerified
+    ? {
+      disposition: pairing?.approved === true ? 'explicit native pairing approval observed' : 'native silent pairing observed',
+      approved: pairing?.approved === true,
+      exact: true,
+      evidence: 'fresh public devices.list observation matched the intended synthetic identity, client and authority',
+      deviceIdentityDigest: digestIdentifier(identity.deviceId),
+    }
+    : null;
+
+  let tokenOnlyHello = null;
+  let tokenOnlyError = null;
+  let tokenOnlyClosed = false;
+  let tokenOnlyCloseInfo = null;
+  const tokenOnlyHandshakeAudit = [];
+  const tokenOnlyApplicationRpcAudit = [];
+  let tokenClient;
+  const tokenHelloPromise = new Promise((resolve, reject) => {
+    tokenClient = makeClient({
+      port,
+      identity,
+      token: undefined,
+      disableSharedToken: true,
+      deviceToken: issuedDeviceToken,
+      onHello: (nextHello) => {
+        tokenOnlyHello = nextHello;
+        resolve(nextHello);
+      },
+      onConnectError: (error) => {
+        tokenOnlyError = connectErrorObservation(error);
+        reject(error);
+      },
+      onRequestTiming: (timing) => {
+        const record = classifyGatewayRequestTiming(timing);
+        if (record.handshake) tokenOnlyHandshakeAudit.push(record);
+        else tokenOnlyApplicationRpcAudit.push(record);
+      },
+      onClose: (code, reason, info) => {
+        tokenOnlyClosed = true;
+        tokenOnlyCloseInfo = { code: Number.isSafeInteger(code) ? code : null, reason: typeof reason === 'string' ? reason : null, connectError: Boolean(info?.connectError) };
+        if (info?.connectError && !tokenOnlyError) {
+          tokenOnlyError = connectErrorObservation(info.connectError);
+          reject(info.connectError);
+        }
+      },
+    });
+    tokenClient.start();
+  });
+  try {
+    await withDeadline(tokenHelloPromise, timeouts.rpcMs, 'token-only paired-device reconnect');
+  } catch (error) {
+    tokenOnlyError ??= connectErrorObservation(error);
+  } finally {
+    try { await tokenClient.stopAndWait({ timeoutMs: 2_000 }); } catch { tokenClient.stop(); }
+  }
+  const tokenOnlyAuthority = authorityFromHello(tokenOnlyHello);
+  const initialGeneration = connectionGenerationFromHello(hello);
+  const tokenOnlyGeneration = connectionGenerationFromHello(tokenOnlyHello);
+  const connectionGenerationDistinct = Boolean(initialGeneration && tokenOnlyGeneration && initialGeneration !== tokenOnlyGeneration);
+  const tokenOnlyAuthenticated = Boolean(tokenOnlyHello)
+    && exactAuthority(tokenOnlyAuthority)
+    && connectionGenerationDistinct
+    && tokenOnlyClosed;
+  const allApplicationRpcAudit = [...initialApplicationRpcAudit, ...tokenOnlyApplicationRpcAudit];
+  const unauthorizedRpcCount = allApplicationRpcAudit.filter((entry) => entry.dispatch === 'confirmed-by-response').length;
+  const applicationRpcUnknownCount = allApplicationRpcAudit.filter((entry) => entry.dispatch === 'unknown').length;
   const result = {
-    paired: Boolean(pairing?.approved || pairing?.disposition === 'already-or-silently-paired-exact-sdk-device' || silentlyPaired),
-    reconnected: Boolean(pairing || silentlyPaired),
-    helloObserved: Boolean(hello),
-    effectiveAuthority: hello ? { role: hello.auth?.role ?? null, scopes: hello.auth?.scopes ?? null } : null,
-    pairingTransition: pairing
-      ? { disposition: pairing.disposition, approved: pairing.approved, exact: pairing.last?.exactPending === true || pairing.last?.exactPaired === true, authority: 'authorized native pairing flow' }
-      : silentlyPaired ? { disposition: 'authorized native silent pairing observed', approved: false, exact: true, authority: 'native silent pairing policy' } : null,
+    paired: pairedIdentityVerified && tokenOnlyAuthenticated,
+    reconnected: tokenOnlyAuthenticated,
+    helloObserved: Boolean(tokenOnlyHello),
+    initialHelloObserved: Boolean(hello),
+    tokenOnlyAuthenticated,
+    initialConnectionClosed: initialClosed,
+    tokenOnlyConnectionClosed: tokenOnlyClosed,
+    connectionGenerationDistinct,
+    pairedIdentityVerified,
+    issuedDeviceTokenCaptured: true,
+    sharedCredentialFallbackDisabled: true,
+    effectiveAuthority: tokenOnlyAuthority,
+    initialEffectiveAuthority: authorityFromHello(hello),
+    tokenOnlyError: tokenOnlyError ? { code: tokenOnlyError.code, kind: tokenOnlyError.kind } : null,
+    pairingTransition,
     deviceIdentity: '<synthetic-device-identity>',
-    identityDistinct: true,
-    applicationRpcCount: 0,
-    applicationRpcUnknownCount: 0,
-    applicationRpcAudit: [],
-    unauthorizedRpcCount: 0,
+    identityDigest: digestIdentifier(identity.deviceId),
+    identityDistinct: pairedIdentityVerified && connectionGenerationDistinct,
+    applicationRpcCount: allApplicationRpcAudit.length,
+    applicationRpcUnknownCount,
+    applicationRpcAudit: allApplicationRpcAudit,
+    unauthorizedRpcCount,
     providerRequestCount: mock.requestCount - before,
-    sideEffects: { rpcDispatched: false, rpcDispatchUncertain: false, providerDispatched: mock.requestCount !== before },
+    sideEffects: {
+      rpcDispatched: unauthorizedRpcCount > 0,
+      rpcDispatchUncertain: applicationRpcUnknownCount > 0,
+      providerDispatched: mock.requestCount !== before,
+    },
   };
   if (includeCredentials) {
-    result.identity = identity;
-    result.deviceToken = issuedDeviceToken;
+    Object.defineProperties(result, {
+      identity: { value: identity, enumerable: false },
+      deviceToken: { value: issuedDeviceToken, enumerable: false },
+    });
   }
   return result;
 }
 
-async function runRevokedDeviceProbe({ port, mock, adminClient, adminRequestAudit = [] }) {
+async function runRevokedDeviceProbe({ port, mock, adminClient, adminAuthorityVerified = false, adminRequestAudit = [] }) {
   if (!adminClient) {
     return {
       supported: false,
@@ -1308,14 +1567,36 @@ async function runRevokedDeviceProbe({ port, mock, adminClient, adminRequestAudi
       reason: 'separate authenticated operator.admin SDK client was not available for public device.token.revoke',
     };
   }
-  const pairing = await runSyntheticPairingProbe({ port, mock, includeCredentials: true });
-  if (!pairing.identity?.deviceId || !pairing.deviceToken) {
+  if (adminAuthorityVerified !== true) {
     return {
       supported: false,
       status: 'BLOCKED',
-      reason: 'the public SDK did not expose the issued paired device token needed to verify revocation',
+      reason: 'the separate admin SDK client did not expose the expected effective operator.admin authority',
+      adminAuthorityVerified: false,
+    };
+  }
+  const pairing = await runSyntheticPairingProbe({ port, mock, includeCredentials: true });
+  if (pairing.status === 'BLOCKED') {
+    return {
+      supported: false,
+      status: 'BLOCKED',
+      reason: pairing.reason ?? 'paired-device lifecycle did not complete',
+      paired: pairing.paired === true,
+      reconnected: pairing.reconnected === true,
+      tokenOnlyPositiveControl: pairing.tokenOnlyAuthenticated === true,
+      pairingIdentityVerified: pairing.pairedIdentityVerified === true,
+      adminAuthorityVerified: true,
+    };
+  }
+  if (!pairing.identity?.deviceId || !pairing.deviceToken || pairing.tokenOnlyAuthenticated !== true || pairing.pairedIdentityVerified !== true) {
+    return {
+      supported: false,
+      status: 'BLOCKED',
+      reason: 'the token-only positive control and independently verified paired identity were not established before revocation',
       paired: pairing.paired,
       reconnected: pairing.reconnected,
+      tokenOnlyPositiveControl: pairing.tokenOnlyAuthenticated === true,
+      pairingIdentityVerified: pairing.pairedIdentityVerified === true,
     };
   }
   const revoked = await adminClient.request('device.token.revoke', {
@@ -1331,6 +1612,9 @@ async function runRevokedDeviceProbe({ port, mock, adminClient, adminRequestAudi
       revocationAccepted: false,
       revokedResponse: revoked === undefined ? null : '<response-present>',
       revokedDeviceTokenCaptured: true,
+      tokenOnlyPositiveControl: true,
+      adminAuthorityVerified: true,
+      revokedTokenReconnectAttempted: false,
       reconnectedWithRevokedToken: false,
       authorizedAdminRpcAudit: adminRequestAudit,
     };
@@ -1348,7 +1632,11 @@ async function runRevokedDeviceProbe({ port, mock, adminClient, adminRequestAudi
     authorizedAdminRpcAudit: adminRequestAudit,
     revocationAccepted: true,
     revokedDeviceTokenCaptured: true,
-    reconnectedWithRevokedToken: rejected.rejected === true,
+    tokenOnlyPositiveControl: true,
+    adminAuthorityVerified: true,
+    revokedTokenReconnectAttempted: true,
+    revokedTokenAuthenticated: rejected.authenticatedHelloObserved === true,
+    reconnectedWithRevokedToken: rejected.rejected === true && rejected.authenticatedHelloObserved !== true,
     revokedResponse: '<accepted-public-rpc-response>',
   };
 }
@@ -1401,13 +1689,8 @@ async function createAdminOperationClient({ port, startupStartedAt, clients }) {
       resolveHello(hello);
     },
     onRequestTiming: (timing) => requestAudit.push({
-      phase: 'authorized-admin-application-rpc',
-      handshake: false,
-      method: typeof timing?.method === 'string' ? timing.method : '<malformed-method>',
-      requestId: '<request-id>',
-      dispatch: timing?.errorCode === 'CLIENT_TIMEOUT' || timing?.errorCode === 'CLIENT_ABORTED' ? 'unknown' : 'confirmed-by-response',
-      response: timing?.ok === true ? 'ok' : 'error',
-      errorCode: typeof timing?.errorCode === 'string' ? timing.errorCode : null,
+      ...classifyGatewayRequestTiming(timing),
+      phase: classifyGatewayRequestTiming(timing).handshake ? 'authentication-handshake' : 'authorized-admin-application-rpc',
     }),
     onConnectError: handleError,
     onClose: (_code, _reason, info) => { if (info?.connectError) handleError(info.connectError); },
@@ -1416,7 +1699,17 @@ async function createAdminOperationClient({ port, startupStartedAt, clients }) {
   clients.push(client);
   start();
   const hello = await withDeadline(helloPromise, timeouts.rpcMs, 'admin SDK authenticated hello');
-  return { client, hello, identity, requestAudit };
+  return {
+    client,
+    hello,
+    identity,
+    requestAudit,
+    effectiveAuthority: authorityFromHello(hello),
+    authorityVerified: hello?.type === 'hello-ok'
+      && hello?.protocol === 4
+      && hello?.auth?.role === 'operator'
+      && normalizeScopeList(hello?.auth?.scopes)?.includes('operator.admin') === true,
+  };
 }
 
 async function runConfiguredOperationCases({ operationCase, client, hello, events, mock, mockPort, gatewayPort, identity, connection, startSdkConnection, gateway, clients, startupStartedAt, requestTimings, updateOwnedProcessPids }) {
@@ -1551,11 +1844,13 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
   const results = [];
   let adminClient = null;
   let adminRequestAudit = [];
+  let adminAuthorityVerified = false;
   if (selected.includes('X01-05') || selected.includes('X01-06')) {
     try {
       const admin = await createAdminOperationClient({ port: gatewayPort, startupStartedAt, clients });
       adminClient = admin.client;
       adminRequestAudit = admin.requestAudit;
+      adminAuthorityVerified = admin.authorityVerified === true;
       adapter.adminRequest = (method, params, options) => admin.client.request(method, params, options);
       adapter.adminAuthority = {
         role: admin.hello?.auth?.role ?? null,
@@ -1614,7 +1909,7 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
             }
             : observation;
         },
-        'revoked-device': () => runRevokedDeviceProbe({ port: gatewayPort, mock, adminClient, adminRequestAudit }),
+        'revoked-device': () => runRevokedDeviceProbe({ port: gatewayPort, mock, adminClient, adminAuthorityVerified, adminRequestAudit }),
         'synthetic-pairing': async () => ({
           supported: true,
           ...(await runSyntheticPairingProbe({ port: gatewayPort, mock })),

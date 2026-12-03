@@ -92,3 +92,12 @@ unpaired-device limitation without claiming a bypass. It also records the
 The current requalified image, profile hash, resource limits, test results,
 fresh probe and cleanup are included. It contains no credentials, raw
 signatures, nonces, private keys or raw logs.
+
+`device-identity-lifecycle-corrections-review.json` records RV-EXP01-47–49.
+It records the actual public pairing/listing/token-only reconnection lifecycle,
+the revocation positive control and post-revocation rejection, and the
+nonce-specific genuine replay predicates. It preserves the exact
+`AUTH_TOKEN_MISSING` unpaired-device limitation as `BLOCKED`, records the one
+bounded X01-05 attempt and its zero mock-provider requests, and includes the
+qualified image/profile/resource/cleanup observations. It contains no raw
+tokens, nonces, signatures, private keys, credentials or runtime logs.

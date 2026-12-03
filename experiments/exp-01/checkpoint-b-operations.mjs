@@ -156,10 +156,14 @@ function withTimeout(promise, timeoutMs, label) {
 
 function authoritySnapshot(value) {
   const record = asRecord(value);
-  const scopes = Array.isArray(record?.scopes)
-    ? [...new Set(record.scopes.filter((scope) => typeof scope === 'string'))].sort()
+  const normalized = Array.isArray(record?.scopes)
+    ? record.scopes.map((scope) => typeof scope === 'string' ? scope : null)
     : null;
-  return { role: readString(record?.role), scopes };
+  const scopes = normalized && normalized.every((scope) => scope !== null)
+    ? normalized.slice().sort()
+    : null;
+  const valid = scopes !== null && new Set(scopes).size === scopes.length && scopes.every((scope) => scope.length > 0 && scope.trim() === scope);
+  return { role: readString(record?.role), scopes: valid ? scopes : null };
 }
 
 function isExpectedLeastPrivilegeAuthority(value) {
@@ -559,6 +563,13 @@ export async function runX0105AuthenticationCases({ cases = {} } = {}) {
         const pass = observation?.paired === true
           && observation?.reconnected === true
           && observation?.helloObserved === true
+          && observation?.initialHelloObserved === true
+          && observation?.initialConnectionClosed === true
+          && observation?.issuedDeviceTokenCaptured === true
+          && observation?.pairedIdentityVerified === true
+          && observation?.tokenOnlyAuthenticated === true
+          && observation?.connectionGenerationDistinct === true
+          && observation?.sharedCredentialFallbackDisabled === true
           && authority.role === 'operator'
           && authority.scopes?.join(',') === 'operator.read,operator.write'
           && observation?.identityDistinct === true
@@ -576,7 +587,16 @@ export async function runX0105AuthenticationCases({ cases = {} } = {}) {
         && observation?.transportFailure !== true
         && observation?.timeout !== true
         && observation?.missingAdvertisement !== true
-        && (caseId !== 'challenge-replay' || (observation?.challengeCount >= 2 && observation?.distinctChallengeCount >= 2 && observation?.distinctHandshakeAttemptCount >= 2 && observation?.replayAttempted === true))
+        && (caseId !== 'challenge-replay' || (observation?.challengeCount >= 2
+          && observation?.distinctChallengeCount >= 2
+          && observation?.distinctNonceCount >= 2
+          && observation?.nonceEvidenceComplete === true
+          && observation?.sameSyntheticIdentity === true
+          && observation?.firstHandshake?.challengeNonceDigest
+          && observation?.secondHandshake?.challengeNonceDigest
+          && observation?.firstHandshake?.challengeNonceDigest !== observation?.secondHandshake?.challengeNonceDigest
+          && observation?.distinctHandshakeAttemptCount >= 2
+          && observation?.replayAttempted === true))
         && observation?.applicationRpcCount === 0
         && observation?.applicationRpcUnknownCount === 0
         && observation?.unauthorizedRpcCount === 0
@@ -584,7 +604,13 @@ export async function runX0105AuthenticationCases({ cases = {} } = {}) {
         && observation?.unexpectedAuthenticatedHello !== true
         && observation?.sideEffects?.rpcDispatched === false
         && observation?.sideEffects?.providerDispatched === false
-        && (caseId !== 'revoked-device' || (observation?.revocationAccepted === true && observation?.revokedDeviceTokenCaptured === true && observation?.reconnectedWithRevokedToken === true));
+        && (caseId !== 'revoked-device' || (observation?.revocationAccepted === true
+          && observation?.revokedDeviceTokenCaptured === true
+          && observation?.tokenOnlyPositiveControl === true
+          && observation?.adminAuthorityVerified === true
+          && observation?.revokedTokenReconnectAttempted === true
+          && observation?.revokedTokenAuthenticated === false
+          && observation?.reconnectedWithRevokedToken === true));
       observations.push(result(pass ? 'PASS' : 'FAIL', { caseId, description, observation }));
     } catch (error) {
       observations.push(result('FAIL', { caseId, description, error: errorObservation(error) }));

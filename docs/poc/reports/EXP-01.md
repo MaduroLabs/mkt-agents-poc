@@ -902,3 +902,55 @@ remains `OPEN`.
 Sanitized evidence is
 [`authentication-runtime-corrections-review.json`](../../../evidence/EXP-01/review/authentication-runtime-corrections-review.json),
 SHA-256 `399a9a73f78a2cc4f65ab485936de5ccabb97c22e527481a0fb6ee01e76af63e`.
+
+## EXP-01B device identity lifecycle corrections — RV-EXP01-47–49
+
+This is a distinct correction and runtime execution record; earlier X01-05
+observations remain preserved and were not rewritten. The corrected harness
+now verifies pairing through a fresh public `devices.list` observation, captures
+the issued device token only in memory, observes closure of the shared-token
+connection, and authenticates a fresh client using only that token. The
+token-only connection had a distinct generation and exact `operator` authority
+with `operator.read` and `operator.write` scopes. Synthetic pairing and
+reconnection therefore passed without inferring either state from the initial
+hello.
+
+Revocation used the same lifecycle. A token-only positive control passed before
+the separate admin client invoked the public `device.token.revoke` RPC. A fresh
+connection using the revoked token was rejected with
+`AUTH_DEVICE_TOKEN_MISMATCH`; no authenticated hello, application RPC or mock
+provider request followed. The admin audit records the handshake separately
+from the authorized application RPC.
+
+Challenge replay retained two genuine handshakes using the same synthetic
+identity. The first authenticated; the second used the stale signature and was
+rejected with `DEVICE_AUTH_SIGNATURE_INVALID`. Acceptance now requires two
+distinct nonce-specific SHA-256 digests, not only whole-payload digests. Raw
+nonces, signatures, tokens and private keys were not persisted.
+
+The one authorized X01-05 attempt was `x01-05-1796256587424` against project
+image `sha256:82dd59f5d5477ad46c3eeeeb12e8158b04d9dd3dd9d868e76e92421b4b468dcf`.
+X01-04 remained PASS within observed scope. X01-05 cases were: invalid
+bootstrap PASS, incompatible protocol PASS, invalid signature PASS,
+challenge replay PASS, unpaired device BLOCKED with the preserved
+`AUTH_TOKEN_MISSING` limitation, revoked device PASS, and synthetic pairing
+PASS. The overall X01-05 disposition is `BLOCKED` solely because the approved
+profile requires shared authentication before it emits a native pairing
+request, so a valid unauthenticated unpaired-device negative control could not
+be established. Mock-provider requests were zero, Gateway startup duration was
+14,826 ms, the listener and owned descendants were cleaned, and the final
+owned-container/volume inventory was empty.
+
+Qualification passed verify-only, transport smoke and a fresh isolation probe
+(`verify-only-1796256546582`, `transport-smoke-1796256559579`,
+`probe-only-1796256571132`). The initial requalification candidate was
+rejected before Gateway execution because its staging entrypoint override was
+preserved by `docker commit`; the final qualified image restored the original
+entrypoint and was independently verified. Deterministic tests passed `80/80`,
+`check:knowledge` passed and `git diff --check` passed. Sanitized evidence is
+[`device-identity-lifecycle-corrections-review.json`](../../../evidence/EXP-01/review/device-identity-lifecycle-corrections-review.json),
+SHA-256 `aaf887599b375eb838139843b95c43c83cacad11ab097e683bb3262b8bfafb53`.
+
+X01-06–17 remain `NOT_RUN`. No external provider calls or AI spending
+occurred. The Hard Budget Validation Gate remains open; no checkpoint
+advancement or merge is claimed.

@@ -363,3 +363,17 @@ Sanitized evidence: [`structured-evidence-transport-final-review.json`](../../ev
 | X01-06–17 | `NOT_RUN` | No retry or progression after the bounded X01-05 result. |
 
 Sanitized evidence: [`authentication-runtime-corrections-review.json`](../../evidence/EXP-01/review/authentication-runtime-corrections-review.json). SHA-256: `399a9a73f78a2cc4f65ab485936de5ccabb97c22e527481a0fb6ee01e76af63e`. The Hard Budget Validation Gate remains open.
+
+## EXP-01B device identity lifecycle corrections — RV-EXP01-47–49
+
+| Area | Status | Evidence / limitation |
+| --- | --- | --- |
+| Pairing and reconnection | `PASS` | Exact public paired-device listing, issued token, initial connection close, token-only fresh client, distinct generation and exact operator read/write authority were all observed. |
+| Revocation positive control | `PASS` | Token-only authentication passed before the separate admin `device.token.revoke`; a fresh revoked-token connection was rejected with `AUTH_DEVICE_TOKEN_MISMATCH` and no application effects. |
+| Genuine challenge replay | `PASS` | Two handshakes used one synthetic identity and two distinct nonce digests; stale signature was used on the second attempt and rejected without a second hello. |
+| Unpaired-device negative control | `BLOCKED` | The approved profile returned `AUTH_TOKEN_MISSING` before emitting a native pairing request; no bypass or passing substitute was claimed. |
+| Deterministic verification | `PASS` | `80/80` tests, `check:knowledge`, `git diff --check`, image verification, transport smoke and fresh isolation probe passed. |
+| Authorized X01-05 attempt | `BLOCKED` | `x01-05-1796256587424` exported complete evidence, recorded zero mock-provider requests, and cleaned all owned resources; overall status is blocked solely by the documented unpaired-device limitation. |
+| X01-06–17 | `NOT_RUN` | No later operation or checkpoint progression was authorized. |
+
+Sanitized evidence: [`device-identity-lifecycle-corrections-review.json`](../../evidence/EXP-01/review/device-identity-lifecycle-corrections-review.json). The Hard Budget Validation Gate remains open.

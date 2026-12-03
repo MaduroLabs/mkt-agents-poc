@@ -258,10 +258,47 @@ function validAuthCases(overrides = {}) {
     'invalid-bootstrap': async () => negative('AUTH_BOOTSTRAP_TOKEN_INVALID'),
     'incompatible-protocol': async () => negative('PROTOCOL_MISMATCH'),
     'invalid-signature': async () => negative('DEVICE_AUTH_SIGNATURE_INVALID'),
-    'challenge-replay': async () => negative('DEVICE_AUTH_NONCE_MISMATCH', { challengeCount: 2, distinctChallengeCount: 2, handshakeAttemptCount: 2, distinctHandshakeAttemptCount: 2, replayAttempted: true }),
+    'challenge-replay': async () => negative('DEVICE_AUTH_NONCE_MISMATCH', {
+      challengeCount: 2,
+      distinctChallengeCount: 2,
+      distinctNonceCount: 2,
+      nonceEvidenceComplete: true,
+      sameSyntheticIdentity: true,
+      firstHandshake: { challengeNonceDigest: 'nonce-1' },
+      secondHandshake: { challengeNonceDigest: 'nonce-2' },
+      handshakeAttemptCount: 2,
+      distinctHandshakeAttemptCount: 2,
+      replayAttempted: true,
+    }),
     'unpaired-device': async () => negative('PAIRING_REQUIRED'),
-    'revoked-device': async () => negative('AUTH_DEVICE_TOKEN_MISMATCH', { revocationAccepted: true, revokedDeviceTokenCaptured: true, reconnectedWithRevokedToken: true }),
-    'synthetic-pairing': async () => ({ paired: true, reconnected: true, helloObserved: true, identityDistinct: true, effectiveAuthority: { role: 'operator', scopes: ['operator.read', 'operator.write'] }, applicationRpcCount: 0, applicationRpcUnknownCount: 0, unauthorizedRpcCount: 0, providerRequestCount: 0, sideEffects: { rpcDispatched: false, rpcDispatchUncertain: false, providerDispatched: false } }),
+    'revoked-device': async () => negative('AUTH_DEVICE_TOKEN_MISMATCH', {
+      revocationAccepted: true,
+      revokedDeviceTokenCaptured: true,
+      tokenOnlyPositiveControl: true,
+      adminAuthorityVerified: true,
+      revokedTokenReconnectAttempted: true,
+      revokedTokenAuthenticated: false,
+      reconnectedWithRevokedToken: true,
+    }),
+    'synthetic-pairing': async () => ({
+      paired: true,
+      reconnected: true,
+      helloObserved: true,
+      initialHelloObserved: true,
+      initialConnectionClosed: true,
+      issuedDeviceTokenCaptured: true,
+      pairedIdentityVerified: true,
+      tokenOnlyAuthenticated: true,
+      connectionGenerationDistinct: true,
+      sharedCredentialFallbackDisabled: true,
+      identityDistinct: true,
+      effectiveAuthority: { role: 'operator', scopes: ['operator.read', 'operator.write'] },
+      applicationRpcCount: 0,
+      applicationRpcUnknownCount: 0,
+      unauthorizedRpcCount: 0,
+      providerRequestCount: 0,
+      sideEffects: { rpcDispatched: false, rpcDispatchUncertain: false, providerDispatched: false },
+    }),
     ...overrides,
   };
 }
@@ -336,6 +373,11 @@ test('X01-05 challenge replay requires two distinct handshakes and stale-signatu
       errorCode: 'DEVICE_AUTH_NONCE_MISMATCH',
       challengeCount: 2,
       distinctChallengeCount: 2,
+      distinctNonceCount: 2,
+      nonceEvidenceComplete: true,
+      sameSyntheticIdentity: true,
+      firstHandshake: { challengeNonceDigest: 'nonce-1' },
+      secondHandshake: { challengeNonceDigest: 'nonce-2' },
       distinctHandshakeAttemptCount: 2,
       replayAttempted: true,
       applicationRpcCount: 0,
@@ -352,6 +394,11 @@ test('X01-05 challenge replay requires two distinct handshakes and stale-signatu
       errorCode: 'DEVICE_AUTH_NONCE_MISMATCH',
       challengeCount: 1,
       distinctChallengeCount: 1,
+      distinctNonceCount: 1,
+      nonceEvidenceComplete: false,
+      sameSyntheticIdentity: true,
+      firstHandshake: { challengeNonceDigest: 'nonce-1' },
+      secondHandshake: {},
       distinctHandshakeAttemptCount: 1,
       replayAttempted: false,
       applicationRpcCount: 0,
@@ -369,6 +416,11 @@ test('X01-05 challenge replay requires two distinct handshakes and stale-signatu
       errorCode: 'DEVICE_AUTH_SIGNATURE_INVALID',
       challengeCount: 2,
       distinctChallengeCount: 2,
+      distinctNonceCount: 2,
+      nonceEvidenceComplete: true,
+      sameSyntheticIdentity: true,
+      firstHandshake: { challengeNonceDigest: 'nonce-1' },
+      secondHandshake: { challengeNonceDigest: 'nonce-2' },
       distinctHandshakeAttemptCount: 2,
       replayAttempted: true,
       applicationRpcCount: 0,
@@ -397,6 +449,75 @@ test('X01-05 pairing acceptance requires an actual pairing transition and reconn
     }),
   }) });
   assert.equal(outcome.observations.find((entry) => entry.caseId === 'synthetic-pairing').status, 'FAIL');
+});
+
+test('X01-05 pairing rejects inferred hello-only and token-less lifecycles', async () => {
+  const outcome = await runX0105AuthenticationCases({ cases: validAuthCases({
+    'synthetic-pairing': async () => ({
+      paired: true,
+      reconnected: true,
+      helloObserved: true,
+      initialHelloObserved: true,
+      initialConnectionClosed: false,
+      issuedDeviceTokenCaptured: false,
+      pairedIdentityVerified: false,
+      tokenOnlyAuthenticated: false,
+      connectionGenerationDistinct: false,
+      sharedCredentialFallbackDisabled: false,
+      identityDistinct: true,
+      effectiveAuthority: { role: 'operator', scopes: ['operator.read', 'operator.write'] },
+      applicationRpcCount: 0,
+      applicationRpcUnknownCount: 0,
+      unauthorizedRpcCount: 0,
+      providerRequestCount: 0,
+      sideEffects: { rpcDispatched: false, rpcDispatchUncertain: false, providerDispatched: false },
+    }),
+  }) });
+  assert.equal(outcome.observations.find((entry) => entry.caseId === 'synthetic-pairing').status, 'FAIL');
+});
+
+test('X01-05 revocation rejects a result without token-only positive control or admin authority', async () => {
+  const outcome = await runX0105AuthenticationCases({ cases: validAuthCases({
+    'revoked-device': async () => ({
+      rejected: true,
+      errorCode: 'AUTH_DEVICE_TOKEN_MISMATCH',
+      revocationAccepted: true,
+      revokedDeviceTokenCaptured: true,
+      tokenOnlyPositiveControl: false,
+      adminAuthorityVerified: false,
+      revokedTokenReconnectAttempted: true,
+      revokedTokenAuthenticated: false,
+      reconnectedWithRevokedToken: true,
+      applicationRpcCount: 0,
+      applicationRpcUnknownCount: 0,
+      unauthorizedRpcCount: 0,
+      providerRequestCount: 0,
+      sideEffects: { rpcDispatched: false, rpcDispatchUncertain: false, providerDispatched: false },
+    }),
+  }) });
+  assert.equal(outcome.observations.find((entry) => entry.caseId === 'revoked-device').status, 'FAIL');
+});
+
+test('X01-05 challenge replay rejects same-nonce or missing-nonce evidence', async () => {
+  const sameNonce = await runX0105AuthenticationCases({ cases: validAuthCases({
+    'challenge-replay': async () => ({
+      ...await validAuthCases()['challenge-replay'](),
+      firstHandshake: { challengeNonceDigest: 'same' },
+      secondHandshake: { challengeNonceDigest: 'same' },
+    }),
+  }) });
+  assert.equal(sameNonce.observations.find((entry) => entry.caseId === 'challenge-replay').status, 'FAIL');
+
+  const missingNonce = await runX0105AuthenticationCases({ cases: validAuthCases({
+    'challenge-replay': async () => ({
+      ...await validAuthCases()['challenge-replay'](),
+      nonceEvidenceComplete: false,
+      distinctNonceCount: 0,
+      firstHandshake: { challengeNonceDigest: null },
+      secondHandshake: { challengeNonceDigest: null },
+    }),
+  }) });
+  assert.equal(missingNonce.observations.find((entry) => entry.caseId === 'challenge-replay').status, 'FAIL');
 });
 
 test('X01-05 records unexpected authenticated hellos instead of assuming absent authority', async () => {

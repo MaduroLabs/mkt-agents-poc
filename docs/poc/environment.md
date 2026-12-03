@@ -478,3 +478,37 @@ Verification: `77/77` deterministic tests, `check:knowledge`, `git diff
 --check`, image verification, transport smoke and fresh isolation probe all
 passed. No Gateway retry was made. Sanitized evidence:
 [`authentication-runtime-corrections-review.json`](../../evidence/EXP-01/review/authentication-runtime-corrections-review.json).
+
+## EXP-01B device identity lifecycle corrections — RV-EXP01-47–49
+
+The final qualified ARM64 project image for this execution is
+`sha256:82dd59f5d5477ad46c3eeeeb12e8158b04d9dd3dd9d868e76e92421b4b468dcf`.
+The base image digest remains separately recorded as
+`sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530`.
+The runtime-boundary template hash matched on host and image at
+`ba630d3d6581a109c42ad7a1a7596c929a8ad963a008fc3dfb0fd756cd2d7cda`.
+Node `v24.22.3` ARM64, pnpm `12.16.1`, and all OpenClaw packages remained
+`2026.11.10`. The approved 2 GiB memory, 3 GiB memory+swap, 2 CPU, 256 PID,
+network-none, non-root, read-only-root and 768 MiB `/tmp` policy was unchanged.
+
+The corrected pairing path used the public SDK token-storage callback, an
+independent exact public device listing, a required initial close, and a fresh
+token-only client with shared-token fallback disabled. The token-only hello
+had exact operator read/write authority and a distinct connection generation.
+The revocation positive control authenticated with that token before the admin
+client invoked `device.token.revoke`; a fresh post-revocation token-only
+connection returned `AUTH_DEVICE_TOKEN_MISMATCH` without application effects.
+Replay evidence uses nonce-specific digests only; raw signing material is not
+retained.
+
+Qualification runs `verify-only-1796256546582`,
+`transport-smoke-1796256559579`, and `probe-only-1796256571132` passed with
+owned cleanup. The single X01-05 run `x01-05-1796256587424` exited `78` and
+exported complete structured evidence. Gateway startup was 14,826 ms,
+mock-provider requests were zero, and the final inventory contained zero owned
+containers and zero owned volumes. The unpaired-device case remains
+`BLOCKED` at `AUTH_TOKEN_MISSING`; the overall X01-05 disposition is therefore
+`BLOCKED`, while the other six cases passed. X01-06–17 remain `NOT_RUN`.
+
+Sanitized evidence:
+[`device-identity-lifecycle-corrections-review.json`](../../evidence/EXP-01/review/device-identity-lifecycle-corrections-review.json).
