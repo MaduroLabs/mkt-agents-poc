@@ -2,7 +2,7 @@
 
 ## Summary
 
-Resolves RV-EXP01-20 through RV-EXP01-49 for the Checkpoint B runtime-operation harness on `poc/exp-01`. Accepted X01-04 startup/readiness/challenge/isolation behavior remains preserved. No Gateway, Docker, provider, model inference, or Checkpoint C execution was performed on Ubuntu.
+Resolves RV-EXP01-20 through RV-EXP01-51 for the Checkpoint B runtime-operation harness on `poc/exp-01`. Accepted X01-04 startup/readiness/challenge/isolation behavior remains preserved. No Gateway, Docker runtime, provider, model inference, or Checkpoint C execution was performed on Ubuntu.
 
 ### Harness corrections
 
@@ -30,17 +30,19 @@ Resolves RV-EXP01-20 through RV-EXP01-49 for the Checkpoint B runtime-operation 
 - Records the pinned X01-09 GatewayClient lifecycle, connection-generation, event-gap, subscription, history/status, restart, persistence, and idempotency limitations in `evidence/EXP-01/review/X01-09-upstream-contracts.md`.
 - Adds the consolidated X01-04–09 matrix and integration audit in `evidence/EXP-01/review/checkpoint-b-contract-audit.md`, explicitly separating static preparation from official runtime disposition.
 - Requires challenge-replay acceptance to include `firstHandshake.authenticatedHello === true`; adds a regression proving that two nonce records alone cannot turn a failed first handshake into PASS.
-- Validates X01-06 health, agent, session and optional model positive controls against their public response shapes for both the least-privileged and separate admin identities. The forbidden `config.patch` probe now uses the pinned schema's non-empty `raw` payload instead of `{}`, while independent RPC-audit, config-digest and provider-counter checks remain mandatory.
+- Validates X01-06 health, agent, session and optional model positive controls against their public response shapes for both the least-privileged and separate admin identities. The forbidden `config.patch` probe uses the pinned schema's non-empty raw payload, projected `baseHash`, and disposable toggle, while independent RPC-audit, config-digest and provider-counter checks remain mandatory.
+- Adds a bounded X01-06 `sessions.create` write positive control for the least-privileged identity. It requires the pinned `{ok:true,key}` response, an exact newly owned `sessions.list` row, and zero provider-request delta; it does not start chat or inference.
+- Replaces the no-op X01-06 `config.patch` fixture with a schema-valid toggle of disposable `gateway.controlUi.communityInvite`, selected from the independent `config.get` state and sent with its projected `baseHash`. The denied least-privileged request requires exact `FORBIDDEN`, a correlated RPC audit, unchanged independent config digest, and zero provider dispatch; the admin helper is not used for the mutation.
 
 ### Verification
 
-- Node v22.23.2 x86-64 is the available interpreter on this Ubuntu machine; syntax checks: PASS. Required Node v24.22.3 was not installed or changed under this task.
-- Focused Checkpoint B operation tests: 26/26 deterministic tests PASS when executed directly, including the X01-08 maxConcurrent=1 scope-limitation regression and X01-09 stale-generation/cursor, authentication, subscription, identity, process/listener ownership, restored-active/completion separation, terminal-loss, duplicate-dispatch, provider-accounting, cleanup, and lifecycle-reconciliation regressions.
-- Finalization control-flow regression tests: 5/5 PASS.
-- Docker boundary/evidence tests: 6/6 PASS.
+- The exact user-local Node v24.22.3 x86-64 binary is available at `/home/vht/.nvm/versions/node/v24.22.3/bin/node`; the existing default Node v22.23.2 installation was not changed. Syntax checks for the changed modules/tests: PASS.
+- Dependency-free X01-06 control-flow smoke: PASS, including the least-privileged `sessions.create` response/state proof and base-hash-guarded denial path. The full Checkpoint B operation test file is BLOCKED at module load because `@openclaw/gateway-client` is not installed; no alternative dependency was installed.
+- Finalization and knowledge baseline tests under Node v24.22.3: 2/2 PASS.
+- Docker boundary/evidence tests under Node v24.22.3: 8/9 PASS, with the existing structured-evidence child-output test failing because its spawned child produced empty stdout; no Docker runtime or Docker resource was started or modified.
 - `check:knowledge`: PASS; approved P0 and all eight knowledge hashes unchanged.
 - `git diff --check`: PASS.
-- Runtime-dependent public SDK/import and harness safety suites: BLOCKED because pinned OpenClaw dependencies are not installed on this Ubuntu machine; no alternative dependencies were installed. The aggregate `npm test` result was 4 PASS / 2 BLOCKED for this dependency reason.
+- Runtime-dependent public SDK/import and harness safety suites: BLOCKED because pinned OpenClaw dependencies are not installed on this Ubuntu machine. pnpm 12.16.1 remains unavailable through the restricted registry path, and no installation bypass was attempted.
 
 ### Runtime limitations
 

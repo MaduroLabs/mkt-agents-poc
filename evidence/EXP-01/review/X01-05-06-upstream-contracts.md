@@ -68,12 +68,28 @@ X01-05 and X01-06 harness preparation. No Gateway execution is claimed here.
   applies effective authenticated role/scopes and returns `FORBIDDEN`/missing-scope errors before
   dispatch. Parameter validation remains a separate handler contract and is expected to return
   `INVALID_REQUEST`.
+- [`src/gateway/methods/core-descriptors.ts#L244-L246`](https://github.com/openclaw/openclaw/blob/6ea542fd97e2876aa4c871ccc494ed5419a03c5c/src/gateway/methods/core-descriptors.ts#L244-L246)
+  advertises `sessions.create` as a dynamic, startup-available method rather than assigning it a
+  fixed scope in the descriptor table. The X01-06 write positive control therefore does not infer
+  permission from the descriptor: it requires the least-privileged authenticated hello, a
+  contract-valid `{ ok: true, key }` response, the exact new disposable row in `sessions.list`,
+  and zero provider-request delta.
 - [`packages/gateway-protocol/src/schema/config.ts#L31-L47`](https://github.com/openclaw/openclaw/blob/6ea542fd97e2876aa4c871ccc494ed5419a03c5c/packages/gateway-protocol/src/schema/config.ts#L31-L47)
   defines `config.patch` as a closed public payload with a non-empty `raw` string, optional
   `baseHash`, restart delivery fields, bounded `replacePaths`, and optional `response: "summary"`.
-  The X01-06 forbidden mutation probe therefore uses a schema-valid, loopback-preserving raw
-  patch; `{}` is not an acceptable request shape for an authorization-denial observation.
+- [`src/gateway/config-get-response.ts#L21-L34`](https://github.com/openclaw/openclaw/blob/6ea542fd97e2876aa4c871ccc494ed5419a03c5c/src/gateway/config-get-response.ts#L21-L34)
+  returns the redacted config snapshot's projected raw `hash`; [`src/gateway/server-methods/config-write-snapshot.ts#L9-L38`](https://github.com/openclaw/openclaw/blob/6ea542fd97e2876aa4c871ccc494ed5419a03c5c/src/gateway/server-methods/config-write-snapshot.ts#L9-L38)
+  requires that projected hash for an existing config before a guarded write. The X01-06 probe
+  now reads and supplies this hash.
+- [`src/config/zod-schema.gateway.ts#L179-L180`](https://github.com/openclaw/openclaw/blob/6ea542fd97e2876aa4c871ccc494ed5419a03c5c/src/config/zod-schema.gateway.ts#L179-L180)
+  defines `gateway.controlUi.communityInvite` as an optional boolean. The X01-06 forbidden
+  mutation probe toggles that harmless, disposable Control UI preference based on its observed
+  value, making the raw patch schema-valid and non-no-op without executing it through the admin
+  identity. `{}` and a loopback-preserving no-op are not acceptable request shapes for this
+  authorization-denial observation.
 - X01-06 requires contract-valid positive responses for both authenticated identities, plus the
   RPC audit showing the denied method did not dispatch and an independent public `config.get`
   snapshot with an unchanged sanitized digest. A zero provider count or a merely truthy response
-  alone is not accepted as proof of reachability or no mutation.
+  alone is not accepted as proof of reachability or no mutation. The least-privileged client is
+  the only client used for the denied `config.patch` call; the separate admin helper is used only
+  for its positive read authority control.

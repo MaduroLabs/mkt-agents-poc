@@ -175,7 +175,13 @@ function syntheticAdapter({
     if (method === CHECKPOINT_B_METHODS.sessionsMessagesSubscribe) return { key: missingSubscriptionConfirmation ? `${params.key}-wrong` : params.key, subscriptionId: params.subscriptionId };
     if (method === CHECKPOINT_B_METHODS.health) return { ok: true, coreReady: true, ts: 1, durationMs: 1, channels: {}, channelOrder: [], channelLabels: {}, heartbeatSeconds: 0, agents: [], sessions: { path: '/synthetic/session-store', count: 0, recent: [] } };
     if (method === CHECKPOINT_B_METHODS.agentsList) return { agents: [] };
-    if (method === CHECKPOINT_B_METHODS.configGet) return { config: { syntheticVersion: mutationStateVersion } };
+    if (method === CHECKPOINT_B_METHODS.configGet) return {
+      config: {
+        syntheticVersion: mutationStateVersion,
+        gateway: { controlUi: { communityInvite: false } },
+      },
+      hash: 'synthetic-config-hash',
+    };
     if (method === CHECKPOINT_B_METHODS.sessionsList) {
       const runs = [...idempotentRuns.values()].filter((entry) => entry.sessionKey === sessionKey);
       const recoveryRun = runs.find((entry) => entry.message.includes('EXP01-X0109'));
@@ -229,7 +235,14 @@ function syntheticAdapter({
     providerSnapshot: async () => missingProviderAccounting
       ? { capExceeded: requestCount > CHECKPOINT_B_LIMITS.maxMockRequests }
       : { requestCount, capExceeded: requestCount > CHECKPOINT_B_LIMITS.maxMockRequests },
-    mutationStateSnapshot: async () => ({ complete: true, source: 'config.get', digest: String(mutationStateVersion) }),
+    mutationStateSnapshot: async () => ({
+      complete: true,
+      source: 'config.get',
+      digest: String(mutationStateVersion),
+      baseHash: 'synthetic-config-hash',
+      configPathPresent: true,
+      configPathValue: false,
+    }),
     rpcAuditSnapshot: async () => ({ last: lastRpc }),
     disconnect: async () => ({ closed: true, transportClosed: true, generationBefore: 'g1', closeGeneration: 'g1', staleEventsIgnored: staleConnectionEvidence }),
     reconnect: async () => {
@@ -560,10 +573,18 @@ test('X01-06 requires effective authority, a separate admin identity and exact d
   const { adapter } = fixture;
   const outcome = await runX0106LeastPrivilege(adapter);
   assert.equal(outcome.status, 'PASS');
+  assert.equal(outcome.writePositiveControl.status, 'PASS');
+  assert.equal(outcome.writePositiveControl.method, CHECKPOINT_B_METHODS.sessionsCreate);
+  assert.equal(outcome.writePositiveControl.stateChange, true);
+  assert.equal(outcome.writePositiveControl.providerDelta, 0);
   assert.equal(outcome.forbiddenMutation.status, 'PASS');
   assert.equal(outcome.malformedParameters.status, 'PASS');
   const forbiddenMutationCall = fixture.requestLog.find((entry) => entry.method === CHECKPOINT_B_METHODS.configPatch);
-  assert.deepEqual(forbiddenMutationCall.params, { raw: '{"gateway":{"bind":"loopback"}}', response: 'summary' });
+  assert.deepEqual(forbiddenMutationCall.params, {
+    raw: '{"gateway":{"controlUi":{"communityInvite":true}}}',
+    baseHash: 'synthetic-config-hash',
+    response: 'summary',
+  });
   const wrongCode = await runX0106LeastPrivilege(syntheticAdapter({ malformedCode: 'FORBIDDEN' }).adapter);
   assert.equal(wrongCode.status, 'FAIL');
   const noRpcAudit = syntheticAdapter();
@@ -583,6 +604,33 @@ test('X01-06 requires effective authority, a separate admin identity and exact d
   nonAdmin.adapter.adminAuthority = { role: 'operator', scopes: ['operator.read', 'operator.write'] };
   const missingAdminScope = await runX0106LeastPrivilege(nonAdmin.adapter);
   assert.equal(missingAdminScope.status, 'BLOCKED');
+});
+
+test('X01-06 requires the sessions.create response and owned state transition', async () => {
+  const fixture = syntheticAdapter();
+  const originalRequest = fixture.adapter.request;
+  fixture.adapter.request = async (method, params, options) => {
+    const response = await originalRequest(method, params, options);
+    if (method === CHECKPOINT_B_METHODS.sessionsCreate) return { ok: true, key: `${params.key}-wrong`, sessionId: 'wrong-session' };
+    return response;
+  };
+  const outcome = await runX0106LeastPrivilege(fixture.adapter);
+  assert.equal(outcome.status, 'FAIL');
+  assert.match(outcome.reason, /expected response and owned state change/u);
+});
+
+test('X01-06 blocks the guarded config probe when config.get has no projected baseHash', async () => {
+  const fixture = syntheticAdapter();
+  fixture.adapter.mutationStateSnapshot = async () => ({
+    complete: true,
+    source: 'config.get',
+    digest: 'synthetic-config-digest',
+    configPathPresent: true,
+    configPathValue: false,
+  });
+  const outcome = await runX0106LeastPrivilege(fixture.adapter);
+  assert.equal(outcome.status, 'BLOCKED');
+  assert.match(outcome.reason, /projected baseHash/u);
 });
 
 test('X01-06 rejects truthy but contract-invalid positive controls', async () => {

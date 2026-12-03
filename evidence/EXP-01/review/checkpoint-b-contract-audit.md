@@ -107,18 +107,21 @@ The audit resolves the concrete integration findings as follows:
   mutation and malformed parameters are rejected with exact classifications,
   and rejected calls have no independently observed state/provider effect.
 - Harness implementation: `runX0106LeastPrivilege` in
-  `experiments/exp-01/checkpoint-b-operations.mjs:649-675`; the runtime keeps
+  `experiments/exp-01/checkpoint-b-operations.mjs:675-742`; the runtime keeps
   `adminRequest`, `adminAuthority` and `adminIdentity` separate from the
   ordinary client, records effective hello authority, validates contract-shaped
-  positive controls for both identities, and sends a schema-valid
-  loopback-preserving `config.patch` request for the forbidden mutation probe.
+  positive controls for both identities, proves a disposable `sessions.create`
+  response and exact new `sessions.list` row for the least-privileged write
+  control, and sends a schema-valid, base-hash-guarded toggle of the disposable
+  `gateway.controlUi.communityInvite` field for the forbidden mutation probe.
 - Pinned contract: `evidence/EXP-01/review/X01-05-06-upstream-contracts.md`.
   The contract record distinguishes authorization rejection from parameter
   validation and requires effective `operator.admin`, not a claimed helper
   identity.
 - Deterministic coverage: exact `FORBIDDEN` and `INVALID_REQUEST` checks,
   missing admin scope, missing RPC audit, changing mutation digest,
-  contract-invalid positive responses, schema-valid forbidden mutation
+  contract-invalid positive responses, missing `sessions.create` state change,
+  missing projected config base hash, schema-valid forbidden mutation
   parameters, and provider-request false-positive tests.
 - Limitations: no actual Gateway RPC or state mutation was executed in this
   audit; static zero-provider evidence alone is never accepted as proof of an

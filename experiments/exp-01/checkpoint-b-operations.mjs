@@ -58,13 +58,23 @@ const DENIAL_CODES = Object.freeze({
   malformed: new Set(['INVALID_REQUEST']),
 });
 
-// ConfigPatchParamsSchema requires a non-empty raw config patch. This is a
-// schema-valid, loopback-preserving patch used only to prove that the
-// least-privileged client is denied before an admin mutation can dispatch.
-const X0106_VALID_FORBIDDEN_CONFIG_PATCH = Object.freeze({
-  raw: '{"gateway":{"bind":"loopback"}}',
-  response: 'summary',
-});
+// ConfigPatchParamsSchema requires a non-empty raw config patch. The selected
+// field is a harmless, observable Control UI preference in the disposable
+// profile; the value is chosen from config.get so the request is not a no-op.
+const X0106_DISPOSABLE_CONFIG_PATH = 'gateway.controlUi.communityInvite';
+
+function buildX0106ForbiddenConfigPatch(configState, caseId) {
+  if (configState?.configPathPresent !== true || !readString(configState?.baseHash)) {
+    throw new ProviderEvidenceError(`${caseId}: config.get did not provide the disposable path and projected baseHash required by config.patch`);
+  }
+  const currentValue = configState.configPathValue;
+  const nextValue = currentValue === null ? false : !currentValue;
+  return {
+    raw: JSON.stringify({ gateway: { controlUi: { communityInvite: nextValue } } }),
+    baseHash: configState.baseHash,
+    response: 'summary',
+  };
+}
 
 export class UnsupportedPublicMethodError extends Error {
   constructor(caseId, method) {
@@ -197,6 +207,15 @@ function isPositiveReadResponse(method, response) {
   if (method === CHECKPOINT_B_METHODS.sessionsList) return Array.isArray(record.sessions);
   if (method === CHECKPOINT_B_METHODS.modelsList) return Array.isArray(record.models);
   return true;
+}
+
+function sessionListRows(response) {
+  const record = asRecord(response);
+  return Array.isArray(record?.sessions) ? record.sessions.map(asRecord).filter(Boolean) : [];
+}
+
+function sessionListRow(response, sessionKey, sessionId = null) {
+  return sessionListRows(response).find((row) => row.key === sessionKey && (!sessionId || row.sessionId === sessionId)) ?? null;
 }
 
 function hasNumericRequestCount(snapshot) {
@@ -474,7 +493,13 @@ async function mutationStateSnapshot(adapter, caseId) {
   if (snapshot?.complete !== true || !readString(snapshot.digest)) {
     throw new ProviderEvidenceError(`${caseId}: independent mutation-state snapshot is incomplete`);
   }
-  return { digest: snapshot.digest, source: readString(snapshot.source) ?? 'unspecified' };
+  return {
+    digest: snapshot.digest,
+    source: readString(snapshot.source) ?? 'unspecified',
+    baseHash: readString(snapshot.baseHash),
+    configPathPresent: snapshot.configPathPresent === true,
+    configPathValue: typeof snapshot.configPathValue === 'boolean' ? snapshot.configPathValue : null,
+  };
 }
 
 function expectedDenial(caseId, method, observation, expectedCodes) {
@@ -658,14 +683,55 @@ export async function runX0106LeastPrivilege(adapter) {
     if (adapter.methods.has(CHECKPOINT_B_METHODS.modelsList)) reads.modelsList = await request(adapter, caseId, CHECKPOINT_B_METHODS.modelsList, {});
     const invalidRead = Object.entries(reads).find(([method, response]) => !isPositiveReadResponse(CHECKPOINT_B_METHODS[method], response));
     if (invalidRead) return result('FAIL', { caseId, reason: `least-privileged positive control returned an invalid ${invalidRead[0]} response`, positiveControls: Object.fromEntries(Object.keys(reads).map((key) => [key, isPositiveReadResponse(CHECKPOINT_B_METHODS[key], reads[key])])) });
-    if (!adapter.methods.has(CHECKPOINT_B_METHODS.configPatch)) return result('BLOCKED', { caseId, reason: 'forbidden mutation method was not advertised; denial cannot be claimed' });
+    if (!adapter.methods.has(CHECKPOINT_B_METHODS.sessionsCreate)) return result('BLOCKED', { caseId, reason: 'supported sessions.create write positive control was not advertised' });
     if (!adapter.methods.has(CHECKPOINT_B_METHODS.configGet) || typeof adapter.mutationStateSnapshot !== 'function') return result('BLOCKED', { caseId, reason: 'independent public config.get mutation-state evidence is unavailable' });
-    const forbiddenMutation = expectedDenial(caseId, CHECKPOINT_B_METHODS.configPatch, await observeExpectedRejection(adapter, caseId, CHECKPOINT_B_METHODS.configPatch, X0106_VALID_FORBIDDEN_CONFIG_PATCH, DENIAL_CODES.forbidden), DENIAL_CODES.forbidden);
+    if (!adapter.methods.has(CHECKPOINT_B_METHODS.configPatch)) return result('BLOCKED', { caseId, reason: 'forbidden mutation method was not advertised; denial cannot be claimed' });
+    const configState = await mutationStateSnapshot(adapter, caseId);
+    if (!configState.baseHash || configState.configPathPresent !== true) return result('BLOCKED', { caseId, reason: 'config.get did not expose the projected baseHash and disposable config path required for the forbidden mutation probe' });
+
+    const disposableSessionKey = `exp01-x0106-write-${randomUUID()}`;
+    const sessionCreateParams = {
+      key: disposableSessionKey,
+      idempotencyKey: `exp01-x0106-write-${randomUUID()}`,
+    };
+    const sessionRowsBefore = sessionListRows(reads.sessionsList);
+    if (sessionRowsBefore.some((row) => row.key === disposableSessionKey)) return result('FAIL', { caseId, reason: 'disposable sessions.create key unexpectedly existed before the write positive control' });
+    const providerBeforeWrite = await providerSnapshot(adapter, caseId);
+    const createdSession = await request(adapter, caseId, CHECKPOINT_B_METHODS.sessionsCreate, sessionCreateParams);
+    const providerAfterWrite = await providerSnapshot(adapter, caseId);
+    const createdKey = readSessionKey(createdSession);
+    const createdSessionId = readSessionId(createdSession);
+    const sessionsAfterWrite = await request(adapter, caseId, CHECKPOINT_B_METHODS.sessionsList, { source: 'sessions-page', rowMode: 'compact', limit: 20 });
+    const createdRow = sessionListRow(sessionsAfterWrite, disposableSessionKey, createdSessionId);
+    const writeProviderDelta = providerDelta(providerBeforeWrite, providerAfterWrite, caseId);
+    const writeStateChanged = createdRow !== null && !sessionRowsBefore.some((row) => row.key === disposableSessionKey);
+    const writeResponseValid = asRecord(createdSession)?.ok === true && createdKey === disposableSessionKey;
+    const writePositiveControl = {
+      status: writeResponseValid && writeStateChanged && writeProviderDelta === 0 ? 'PASS' : 'FAIL',
+      method: CHECKPOINT_B_METHODS.sessionsCreate,
+      responseContract: writeResponseValid ? 'ok:true,key' : 'invalid',
+      returnedKeyMatches: createdKey === disposableSessionKey,
+      returnedSessionId: createdSessionId ?? null,
+      stateChange: writeStateChanged,
+      stateEvidence: createdRow ? 'exact-session-row-in-sessions.list' : 'missing-session-row',
+      providerDelta: writeProviderDelta,
+      cleanup: 'owned disposable profile cleanup',
+    };
+    if (writePositiveControl.status !== 'PASS') return result('FAIL', { caseId, reason: 'least-privileged sessions.create did not prove the expected response and owned state change', writePositiveControl });
+    const forbiddenMutationParams = buildX0106ForbiddenConfigPatch(configState, caseId);
+    const forbiddenMutation = expectedDenial(caseId, CHECKPOINT_B_METHODS.configPatch, await observeExpectedRejection(adapter, caseId, CHECKPOINT_B_METHODS.configPatch, forbiddenMutationParams, DENIAL_CODES.forbidden), DENIAL_CODES.forbidden);
+    forbiddenMutation.requestContract = {
+      schemaValid: true,
+      changedPath: X0106_DISPOSABLE_CONFIG_PATH,
+      baseHashProvided: true,
+      observableValueSelectedFromConfigGet: true,
+    };
     const malformed = expectedDenial(caseId, CHECKPOINT_B_METHODS.sessionsList, await observeExpectedRejection(adapter, caseId, CHECKPOINT_B_METHODS.sessionsList, { limit: 0 }, DENIAL_CODES.malformed), DENIAL_CODES.malformed);
     return result(forbiddenMutation.status === 'PASS' && malformed.status === 'PASS' ? 'PASS' : 'FAIL', {
       caseId,
       advertisedMethods: [...adapter.methods].sort(),
       reads: Object.fromEntries(Object.keys(reads).map((key) => [key, 'contract-valid'])),
+      writePositiveControl,
       forbiddenMutation,
       malformedParameters: malformed,
       effectiveAuthority: adapter.authority,

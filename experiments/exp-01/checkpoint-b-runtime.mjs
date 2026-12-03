@@ -1727,10 +1727,23 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
       const config = await activeClient().request('config.get', {});
       const serialized = stableSerialize(config);
       if (Buffer.byteLength(serialized, 'utf8') > 128 * 1024) throw new Error('config.get mutation-state evidence exceeded the approved evidence cap');
+      const configRecord = config && typeof config === 'object' && !Array.isArray(config) ? config : null;
+      const configValue = configRecord?.config && typeof configRecord.config === 'object' && !Array.isArray(configRecord.config)
+        ? configRecord.config
+        : null;
+      const gatewayConfig = configValue?.gateway && typeof configValue.gateway === 'object' && !Array.isArray(configValue.gateway)
+        ? configValue.gateway
+        : null;
+      const controlUiConfig = gatewayConfig?.controlUi && typeof gatewayConfig.controlUi === 'object' && !Array.isArray(gatewayConfig.controlUi)
+        ? gatewayConfig.controlUi
+        : null;
       return {
         complete: true,
         source: 'config.get',
         digest: createHash('sha256').update(serialized).digest('hex'),
+        baseHash: typeof configRecord?.hash === 'string' && configRecord.hash.length > 0 ? configRecord.hash : null,
+        configPathPresent: configValue !== null,
+        configPathValue: typeof controlUiConfig?.communityInvite === 'boolean' ? controlUiConfig.communityInvite : null,
       };
     },
     authority: hello?.auth,
