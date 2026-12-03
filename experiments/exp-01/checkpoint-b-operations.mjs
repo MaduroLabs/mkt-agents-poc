@@ -611,6 +611,7 @@ export async function runX0105AuthenticationCases({ cases = {} } = {}) {
           && observation?.distinctNonceCount >= 2
           && observation?.nonceEvidenceComplete === true
           && observation?.sameSyntheticIdentity === true
+          && observation?.firstHandshake?.authenticatedHello === true
           && observation?.firstHandshake?.challengeNonceDigest
           && observation?.secondHandshake?.challengeNonceDigest
           && observation?.firstHandshake?.challengeNonceDigest !== observation?.secondHandshake?.challengeNonceDigest
