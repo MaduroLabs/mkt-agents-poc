@@ -67,6 +67,8 @@
     "dockerBoundary": "PASS 9/9 with host process permissions",
     "dockerLifecycle": "PASS 2, SKIP 1 runtime smoke",
     "dockerTransportE2E": "BLOCKED exit 78: exact qualified project image is absent; no container was created",
+    "dockerVerifyOnly": "BLOCKED exit 78: exact qualified project image is absent; no container was created",
+    "freshIsolationProbe": "BLOCKED exit 78: exact qualified project image is absent; no container was created",
     "checkKnowledge": "PASS",
     "syntaxChecks": "PASS",
     "gitDiffCheck": "PASS"
