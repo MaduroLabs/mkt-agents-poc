@@ -1,0 +1,88 @@
+{
+  "recordType": "EXP-01B-X01-06-Ubuntu-runtime-validation-preflight",
+  "reviewedHead": "556d7e867919e411a9ce8cee35af605c59719a31",
+  "checkpoint": "B",
+  "scope": ["X01-06"],
+  "officialDisposition": "NOT_RUN",
+  "x0105Disposition": "BLOCKED_ACCEPTED_NOT_REPEATED",
+  "hardBudgetValidationGate": "OPEN",
+  "baseline": {
+    "openclawVersion": "2026.11.10",
+    "openclawCommit": "6ea542fd97e2876aa4c871ccc494ed5419a03c5c",
+    "node": "v24.22.3",
+    "packageManager": "pnpm@12.16.1"
+  },
+  "host": {
+    "os": "Ubuntu 22.04.5 LTS",
+    "kernel": "6.8.0-149-generic",
+    "architecture": "x86_64",
+    "cpuCores": 8,
+    "memoryTotalBytes": 8002072576,
+    "memoryAvailableKiBAtCheck": 1602312,
+    "workspaceDiskAvailableReported": "131G"
+  },
+  "toolchain": {
+    "nodeExecutable": "/home/vht/.nvm/versions/node/v24.22.3/bin/node",
+    "nodeVersion": "v24.22.3",
+    "nodeArchitecture": "x64",
+    "defaultNodeVersion": "v22.23.2",
+    "defaultNodeUnchanged": true,
+    "pnpmVersion": null,
+    "pnpmStatus": "BLOCKED",
+    "pnpmBlocker": "Corepack could not reach registry.npmjs.org for the pinned linux-x64 pnpm 12.16.1 binary; no alternative pnpm was used",
+    "installedDependencies": false
+  },
+  "docker": {
+    "context": "default",
+    "clientVersion": "29.1.3",
+    "serverVersion": "29.1.3",
+    "serverArchitecture": "amd64",
+    "projectOwnedContainersBefore": 0,
+    "projectOwnedImagesBefore": 0,
+    "projectOwnedVolumesBefore": 0,
+    "foreignResourcesPreserved": true,
+    "qualifiedImageReference": "mkt-agents-exp01b:node-24.22.3-pnpm-12.16.1",
+    "qualifiedImageId": "sha256:82dd59f5d5477ad46c3eeeeb12e8158b04d9dd3dd9d868e76e92421b4b468dcf",
+    "qualifiedImagePresent": false,
+    "baseImageDigest": "sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530",
+    "baseImagePresent": false,
+    "approvedImagePlatform": "linux/arm64",
+    "profileTemplate": "docker/exp-01b/runtime-boundary.json",
+    "profileSha256": "ba630d3d6581a109c42ad7a1a7596c929a8ad963a008fc3dfb0fd756cd2d7cda",
+    "compatibilityDisposition": "BLOCKED: exact qualified ARM64 image is absent and the current daemon is amd64; no native x86_64 substitute is qualified"
+  },
+  "childOutputInvestigation": {
+    "restrictedSandboxObservation": "FAIL: spawned Node child exited zero but delivered empty stdout; spawnSync returned EPERM",
+    "hostPermissionObservation": "PASS: test/exp-01-docker-boundary.test.mjs passed 9/9 with host process permissions",
+    "harnessChange": false,
+    "disposition": "environmental command-sandbox restriction, not a reproduced harness defect"
+  },
+  "deterministicVerification": {
+    "fullSuite": {
+      "status": "BLOCKED",
+      "passed": 15,
+      "dependencyGatedFiles": 3,
+      "blocker": "@openclaw/gateway-client is absent from node_modules; public-imports, harness-safety and checkpoint-b-operations stop at module load"
+    },
+    "dockerBoundary": "PASS 9/9 with host process permissions",
+    "dockerLifecycle": "PASS 2, SKIP 1 runtime smoke",
+    "dockerTransportE2E": "BLOCKED exit 78: exact qualified project image is absent; no container was created",
+    "checkKnowledge": "PASS",
+    "syntaxChecks": "PASS",
+    "gitDiffCheck": "PASS"
+  },
+  "runtime": {
+    "gatewayStarted": false,
+    "x0106Attempted": false,
+    "inferenceExecuted": false,
+    "providerRequests": 0,
+    "ownedResourcesCreated": false,
+    "cleanup": "PASS: project-owned container, image and volume inventories remained empty"
+  },
+  "blockers": [
+    "Pinned pnpm 12.16.1 retrieval and OpenClaw dependency installation are blocked by registry network restrictions.",
+    "The exact qualified ARM64 project image and pinned ARM64 base image are absent on this Ubuntu amd64 daemon.",
+    "Fresh Docker isolation proof and the standalone X01-06 runtime therefore cannot be released on this machine."
+  ],
+  "disposition": "STOP_PENDING_COORDINATOR_X01_06_RUNTIME_EVIDENCE_REVIEW"
+}

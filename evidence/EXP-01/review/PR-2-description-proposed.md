@@ -39,15 +39,16 @@ Resolves RV-EXP01-20 through RV-EXP01-51 for the Checkpoint B runtime-operation 
 - The exact user-local Node v24.22.3 x86-64 binary is available at `/home/vht/.nvm/versions/node/v24.22.3/bin/node`; the existing default Node v22.23.2 installation was not changed. Syntax checks for the changed modules/tests: PASS.
 - Dependency-free X01-06 control-flow smoke: PASS, including the least-privileged `sessions.create` response/state proof and base-hash-guarded denial path. The full Checkpoint B operation test file is BLOCKED at module load because `@openclaw/gateway-client` is not installed; no alternative dependency was installed.
 - Finalization and knowledge baseline tests under Node v24.22.3: 2/2 PASS.
-- Docker boundary/evidence tests under Node v24.22.3: 8/9 PASS, with the existing structured-evidence child-output test failing because its spawned child produced empty stdout; no Docker runtime or Docker resource was started or modified.
-- Dependency-free Docker lifecycle contract test: 1/1 non-runtime test PASS; the lifecycle smoke and Docker transport E2E were not run because Docker execution is not authorized on this machine.
+- Docker boundary/evidence tests under Node v24.22.3: 9/9 PASS when run with the host process permissions required by the child-output probe. The restricted command sandbox reproduction produced empty child stdout/EPERM; no harness change was made because the host-permission rerun passed.
+- Docker lifecycle contract test: 2 PASS and 1 runtime smoke SKIP. The authorized Docker transport E2E is BLOCKED before container creation because the exact qualified project image is absent; the current daemon is amd64 while the approved image is linux/arm64.
 - `check:knowledge`: PASS; approved P0 and all eight knowledge hashes unchanged.
 - `git diff --check`: PASS.
-- Runtime-dependent public SDK/import and harness safety suites: BLOCKED because pinned OpenClaw dependencies are not installed on this Ubuntu machine. pnpm 12.16.1 remains unavailable through the restricted registry path, and no installation bypass was attempted.
+- Runtime-dependent public SDK/import and harness safety suites: BLOCKED because pinned OpenClaw dependencies are not installed on this Ubuntu machine. The complete deterministic suite recorded 15 PASS and 3 dependency-gated files blocked at module load. pnpm 12.16.1 remains unavailable through the restricted registry path, and no installation bypass was attempted.
+- Sanitized Ubuntu runtime-validation preflight: [`x0106-ubuntu-runtime-validation-review.json`](../../../evidence/EXP-01/review/x0106-ubuntu-runtime-validation-review.json). No Gateway, provider, inference or project-owned Docker resource was started.
 
 ### Runtime limitations
 
 - X01-05 remains officially BLOCKED solely by the accepted unpaired-device limitation; it was not repeated in this preparation. X01-06 remains NOT_RUN and is prepared only for a separately released bounded runtime attempt. X01-07–17 remain NOT_RUN.
-- The qualified ARM64 Docker image remains the primary runtime-validation environment and must be requalified before execution.
+- X01-06 remains `NOT_RUN`. The qualified ARM64 Docker image remains the primary runtime-validation environment and must be present and requalified on a compatible ARM64 environment before execution.
 - Hard Budget Validation Gate remains OPEN.
 - No external providers, real credentials, model downloads, Core modifications, merge, or Checkpoint C work were performed.

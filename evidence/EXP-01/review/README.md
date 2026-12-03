@@ -101,3 +101,9 @@ nonce-specific genuine replay predicates. It preserves the exact
 bounded X01-05 attempt and its zero mock-provider requests, and includes the
 qualified image/profile/resource/cleanup observations. It contains no raw
 tokens, nonces, signatures, private keys, credentials or runtime logs.
+
+`x0106-ubuntu-runtime-validation-review.json` records the later authorized
+Ubuntu X01-06 preflight. It records the dependency, exact-image, architecture
+and registry blockers, the child-output sandbox diagnosis, deterministic test
+results and an empty project-owned Docker inventory. No Gateway, provider,
+inference or project-owned Docker resource was started.
