@@ -47,12 +47,35 @@ async function writeJson(filePath, value) {
   await fs.writeFile(filePath, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
 }
 
+function targetRequiredLocators(manifest) {
+  const packages = manifest.lockfile?.packages;
+  const snapshots = manifest.lockfile?.snapshots;
+  const inventory = manifest.platformSelection?.targetArtifactInventory;
+  if (!Array.isArray(packages) || !Array.isArray(snapshots) || !inventory || inventory.status !== 'LOCKFILE_DERIVED') throw new Error('manifest lacks a lockfile-derived target artifact inventory');
+  const required = packages.filter((entry) => entry.platform?.matchesTarget === true).map((entry) => entry.locator);
+  const optional = snapshots.filter((entry) => entry.optional === true).map((entry) => entry.locator);
+  const platformSpecific = packages.filter((entry) => entry.platform?.constrained === true).map((entry) => entry.locator);
+  const excluded = packages.filter((entry) => entry.platform?.matchesTarget === false).map((entry) => entry.locator);
+  for (const [name, expected] of Object.entries({ required, optional, platformSpecific, excluded })) {
+    const declared = inventory[`${name}Locators`];
+    const expectedSet = new Set(expected);
+    const declaredSet = Array.isArray(declared) ? new Set(declared) : new Set();
+    if (!Array.isArray(declared) || expectedSet.size !== expected.length || declaredSet.size !== declared.length || expectedSet.size !== declaredSet.size || [...expectedSet].some((locator) => !declaredSet.has(locator)) || inventory[`${name}Count`] !== expectedSet.size) {
+      throw new Error(`manifest target artifact inventory ${name} set does not match the pinned target graph`);
+    }
+  }
+  return new Set(required);
+}
+
 async function verifyArtifactIndex(indexPath, source, manifest) {
   const index = JSON.parse(await fs.readFile(indexPath, 'utf8'));
   if (index.schemaVersion !== 1 || index.status !== 'VERIFIED' || !Array.isArray(index.entries) || index.entries.length === 0) {
     throw new Error('artifact index must be a non-empty VERIFIED index');
   }
   const packages = new Map((manifest.lockfile?.packages ?? []).map((entry) => [entry.locator, entry]));
+  const required = targetRequiredLocators(manifest);
+  const indexed = new Set();
+  if (index.entries.length !== required.size) throw new Error(`artifact index covers ${index.entries.length} locators; ${required.size} are required for the target graph`);
   for (const entry of index.entries) {
     const relative = safeRelativePath(entry.path);
     assertSafePayloadPath(relative);
@@ -61,8 +84,10 @@ async function verifyArtifactIndex(indexPath, source, manifest) {
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`artifact index path is not a regular file: ${relative}`);
     if (entry.bytes !== stat.size || entry.sha256 !== await sha256File(sourcePath)) throw new Error(`artifact index digest mismatch: ${relative}`);
     const packageRecord = packages.get(entry.locator);
-    if (!packageRecord || packageRecord.resolution?.integrity !== entry.integrity) throw new Error(`artifact index integrity is not bound to the lockfile: ${entry.locator}`);
+    if (indexed.has(entry.locator) || !required.has(entry.locator) || !packageRecord || packageRecord.resolution?.integrity !== entry.integrity) throw new Error(`artifact index does not cover a unique target-required lockfile artifact: ${entry.locator}`);
+    indexed.add(entry.locator);
   }
+  if (indexed.size !== required.size || [...required].some((locator) => !indexed.has(locator))) throw new Error('artifact index does not cover every target-required lockfile locator');
   return index;
 }
 
@@ -165,8 +190,8 @@ async function selfTest() {
       toolchainAssumptions: { node: '24.22.3', pnpm: '12.16.1' },
       sourceRevision: { tooling: { sha256: 'synthetic' } },
       provenance: { credentialsIncluded: false, registryAccessPerformed: false },
-      platformSelection: { packageIntegrity: { status: 'PASS' } },
-      lockfile: { packages: [{ locator: 'synthetic@1.0.0', resolution: { integrity: 'sha512-synthetic' } }] },
+      platformSelection: { packageIntegrity: { status: 'PASS' }, targetArtifactInventory: { status: 'LOCKFILE_DERIVED', requiredLocators: ['synthetic@1.0.0'], requiredCount: 1, optionalLocators: [], optionalCount: 0, platformSpecificLocators: [], platformSpecificCount: 0, excludedLocators: [], excludedCount: 0 } },
+      lockfile: { packages: [{ locator: 'synthetic@1.0.0', resolution: { integrity: 'sha512-synthetic' }, platform: { matchesTarget: true } }], snapshots: [{ locator: 'synthetic@1.0.0' }] },
       bundle: { created: false },
     });
     const artifactIndex = path.join(root, 'artifact-index.json');

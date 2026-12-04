@@ -81,10 +81,13 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const [bundle, commit, lockSha, packageSha, toolingSha] = process.argv.slice(2);
-const payloadPath = path.join(bundle, 'payload', 'synthetic-file');
 const payload = Buffer.from('synthetic\n');
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
-const payloadEntries = [{ path: 'synthetic-file', bytes: payload.length, sha256: digest(payload) }];
+const payloadEntries = Array.from({ length: 454 }, (_, index) => {
+  const relative = index === 0 ? 'synthetic-file' : `synthetic-file-${index}`;
+  fs.writeFileSync(path.join(bundle, 'payload', relative), payload, { mode: 0o600 });
+  return { path: relative, bytes: payload.length, sha256: digest(payload) };
+});
 const manifest = {
   schemaVersion: 2,
   recordType: 'EXP-01B-offline-dependency-bundle-preparation',
@@ -94,23 +97,22 @@ const manifest = {
   sourceRevision: { repositoryCommit: commit, tooling: { path: 'scripts/dual-host/generate-offline-dependency-manifest.py', sha256: toolingSha } },
   parser: { name: 'PyYAML', version: '5.4.1', api: 'yaml.safe_load_all' },
   provenance: { credentialsIncluded: false, artifactProvenance: 'VERIFIED' },
+  platformSelection: { target: { hostRole: 'ubuntu-x64', os: 'linux', cpu: 'x64', libc: 'glibc' }, packageIntegrity: { status: 'PASS' }, targetArtifactInventory: { status: 'LOCKFILE_DERIVED', requiredLocators: ['synthetic@1.0.0', ...Array.from({ length: 453 }, (_, index) => `synthetic-extra-${index}@1.0.0`)], requiredCount: 454, optionalLocators: [], optionalCount: 0, platformSpecificLocators: [], platformSpecificCount: 0, excludedLocators: [], excludedCount: 0 } },
   toolchainAssumptions: { node: '24.22.3', pnpm: '12.16.1' },
-  platformSelection: { target: { hostRole: 'ubuntu-x64', os: 'linux', cpu: 'x64', libc: 'glibc' }, packageIntegrity: { status: 'PASS' } },
   lockfile: {
     documentCount: 2,
     packageCount: 454,
     snapshotCount: 454,
     importerCount: 2,
-    packages: [{ locator: 'synthetic@1.0.0', resolution: { integrity: 'sha512-synthetic' }, platform: { matchesTarget: true } }, ...Array.from({ length: 453 }, () => ({ locator: 'synthetic-extra', resolution: { integrity: 'sha512-synthetic' }, platform: { matchesTarget: true } }))],
-    snapshots: Array.from({ length: 454 }, () => ({})),
+    packages: [{ locator: 'synthetic@1.0.0', resolution: { integrity: 'sha512-synthetic' }, platform: { matchesTarget: true } }, ...Array.from({ length: 453 }, (_, index) => ({ locator: `synthetic-extra-${index}@1.0.0`, resolution: { integrity: 'sha512-synthetic' }, platform: { matchesTarget: true } }))],
+    snapshots: Array.from({ length: 454 }, (_, index) => ({ locator: index === 0 ? 'synthetic@1.0.0' : `synthetic-extra-${index - 1}@1.0.0` })),
     importers: [{}, {}],
   },
   bundle: { created: true, payloadEntries },
 };
-fs.writeFileSync(payloadPath, payload, { mode: 0o600 });
 fs.writeFileSync(path.join(bundle, 'payload-index.json'), JSON.stringify({ schemaVersion: 1, files: payloadEntries }) + '\n');
 fs.writeFileSync(path.join(bundle, 'bundle-manifest.json'), JSON.stringify(manifest) + '\n');
-fs.writeFileSync(path.join(bundle, 'artifact-index.json'), JSON.stringify({ schemaVersion: 1, status: 'VERIFIED', entries: [{ locator: 'synthetic@1.0.0', path: 'synthetic-file', bytes: payload.length, sha256: digest(payload), integrity: 'sha512-synthetic' }] }) + '\n');
+fs.writeFileSync(path.join(bundle, 'artifact-index.json'), JSON.stringify({ schemaVersion: 1, status: 'VERIFIED', entries: payloadEntries.map((entry, index) => ({ locator: index === 0 ? 'synthetic@1.0.0' : `synthetic-extra-${index - 1}@1.0.0`, ...entry, integrity: 'sha512-synthetic' })) }) + '\n');
 fs.writeFileSync(path.join(bundle, 'provenance.json'), JSON.stringify({ credentialsIncluded: false, artifactProvenance: 'VERIFIED' }) + '\n');
 const sums = ['bundle-manifest.json', 'payload-index.json', 'provenance.json', 'artifact-index.json']
   .map((name) => `${digest(fs.readFileSync(path.join(bundle, name)))}  ${name}`)

@@ -94,19 +94,64 @@ function assertPackageIntegrity(manifest) {
   if (manifest.platformSelection?.packageIntegrity?.status !== 'PASS') throw new Error('manifest does not record a passing package-integrity check');
 }
 
-async function verifyArtifactIndex(bundleRoot, payloadRoot, manifest) {
+function sortedUnique(values, label) {
+  if (!Array.isArray(values) || values.some((value) => typeof value !== 'string')) throw new Error(`${label} must be an array of locator strings`);
+  const unique = [...new Set(values)];
+  if (unique.length !== values.length) throw new Error(`${label} contains duplicate locators`);
+  return new Set(unique);
+}
+
+function assertTargetArtifactInventory(manifest) {
+  const packages = manifest.lockfile.packages;
+  const snapshots = manifest.lockfile.snapshots;
+  const packageLocators = new Set();
+  for (const entry of packages) {
+    if (packageLocators.has(entry.locator)) throw new Error(`duplicate lockfile package locator: ${entry.locator}`);
+    packageLocators.add(entry.locator);
+    if (typeof entry.platform?.matchesTarget !== 'boolean') throw new Error(`package target compatibility is missing: ${entry.locator}`);
+  }
+  const snapshotLocators = new Set(snapshots.map((entry) => entry.locator));
+  if (snapshotLocators.size !== snapshots.length || snapshots.some((entry) => !packageLocators.has(entry.locator))) throw new Error('snapshot inventory is not bound to the package graph');
+  const required = new Set(packages.filter((entry) => entry.platform.matchesTarget === true).map((entry) => entry.locator));
+  const optional = new Set(snapshots.filter((entry) => entry.optional === true).map((entry) => entry.locator));
+  const platformSpecific = new Set(packages.filter((entry) => entry.platform.constrained === true).map((entry) => entry.locator));
+  const excluded = new Set(packages.filter((entry) => entry.platform.matchesTarget === false).map((entry) => entry.locator));
+  const inventory = manifest.platformSelection?.targetArtifactInventory;
+  if (!inventory || inventory.status !== 'LOCKFILE_DERIVED') throw new Error('target artifact inventory is missing or not lockfile-derived');
+  const declared = {
+    required: sortedUnique(inventory.requiredLocators, 'requiredLocators'),
+    optional: sortedUnique(inventory.optionalLocators, 'optionalLocators'),
+    platformSpecific: sortedUnique(inventory.platformSpecificLocators, 'platformSpecificLocators'),
+    excluded: sortedUnique(inventory.excludedLocators, 'excludedLocators'),
+  };
+  for (const [name, expected] of Object.entries({ required, optional, platformSpecific, excluded })) {
+    const actual = declared[name];
+    if (actual.size !== expected.size || [...expected].some((locator) => !actual.has(locator))) throw new Error(`target artifact inventory ${name} set does not match the pinned graph`);
+  }
+  if (inventory.requiredCount !== required.size || inventory.optionalCount !== optional.size || inventory.platformSpecificCount !== platformSpecific.size || inventory.excludedCount !== excluded.size) throw new Error('target artifact inventory counts do not match the pinned graph');
+  return { required, optional, platformSpecific, excluded };
+}
+
+async function verifyArtifactIndex(bundleRoot, payloadRoot, manifest, inventory) {
   const index = JSON.parse(await fs.readFile(path.join(bundleRoot, 'artifact-index.json'), 'utf8'));
   if (index.schemaVersion !== 1 || index.status !== 'VERIFIED' || !Array.isArray(index.entries) || index.entries.length === 0) throw new Error('artifact index is missing or not VERIFIED');
   const packages = new Map(manifest.lockfile.packages.map((entry) => [entry.locator, entry]));
   const payloadEntries = new Map((manifest.bundle?.payloadEntries ?? []).map((entry) => [entry.path, entry]));
+  const indexedLocators = new Set();
+  const indexedPaths = new Set();
+  if (index.entries.length !== inventory.required.size) throw new Error(`artifact index covers ${index.entries.length} locators; ${inventory.required.size} are required for the target graph`);
   for (const entry of index.entries) {
     const relative = safeRelativePath(entry.path);
     const packageRecord = packages.get(entry.locator);
+    if (indexedLocators.has(entry.locator) || indexedPaths.has(relative)) throw new Error(`artifact index contains a duplicate locator or payload path: ${entry.locator ?? relative}`);
+    indexedLocators.add(entry.locator);
+    indexedPaths.add(relative);
     const payloadEntry = payloadEntries.get(relative);
-    if (!packageRecord || packageRecord.platform?.matchesTarget !== true || packageRecord.resolution?.integrity !== entry.integrity || !payloadEntry || payloadEntry.bytes !== entry.bytes || payloadEntry.sha256 !== entry.sha256) throw new Error(`artifact provenance is not bound to a compatible lockfile package and payload: ${entry.locator ?? relative}`);
+    if (!packageRecord || !inventory.required.has(entry.locator) || packageRecord.resolution?.integrity !== entry.integrity || !payloadEntry || payloadEntry.bytes !== entry.bytes || payloadEntry.sha256 !== entry.sha256) throw new Error(`artifact provenance is not bound to a compatible lockfile package and payload: ${entry.locator ?? relative}`);
     const payloadPath = path.join(payloadRoot, relative);
     if (await sha256File(payloadPath) !== entry.sha256) throw new Error(`artifact payload checksum mismatch: ${relative}`);
   }
+  if (indexedLocators.size !== inventory.required.size || [...inventory.required].some((locator) => !indexedLocators.has(locator))) throw new Error('artifact index does not cover every target-required lockfile locator');
   return { artifactIndexEntries: index.entries.length };
 }
 
@@ -143,6 +188,7 @@ async function verifyManifest(manifestPath, payloadRoot = null, options = {}) {
   if (manifest.sourceRevision?.repositoryCommit !== manifest.sourceCommit || !/^[0-9a-f]{64}$/iu.test(manifest.sourceRevision?.tooling?.sha256 ?? '')) throw new Error('manifest does not bind relevant source revisions');
   assertTargetPlatform(manifest, options.hostRole);
   assertPackageIntegrity(manifest);
+  const inventory = assertTargetArtifactInventory(manifest);
   if (options.repoRoot) {
     const packagePath = path.join(options.repoRoot, 'package.json');
     const lockfilePath = path.join(options.repoRoot, 'pnpm-lock.yaml');
@@ -156,7 +202,7 @@ async function verifyManifest(manifestPath, payloadRoot = null, options = {}) {
   if (manifest.status !== 'STAGED_OFFLINE_CACHE' || manifest.bundle?.created !== true || manifest.provenance?.artifactProvenance !== 'VERIFIED') throw new Error('payload verification requires a staged bundle with verified artifact provenance');
   const payloadResult = await verifyPayload(payloadRoot, manifest.bundle.payloadEntries ?? []);
   const integrityResult = await verifyChecksums(path.dirname(manifestPath));
-  const artifactResult = await verifyArtifactIndex(path.dirname(manifestPath), payloadRoot, manifest);
+  const artifactResult = await verifyArtifactIndex(path.dirname(manifestPath), payloadRoot, manifest, inventory);
   return { status: 'PASS', mode: 'manifest-and-payload', ...payloadResult, ...integrityResult, ...artifactResult, targetHost: manifest.platformSelection.target.hostRole };
 }
 

@@ -193,6 +193,10 @@ def generate(source_commit: str, branch: str, target: dict) -> dict:
     for entry in packages:
         entry["platform"]["matchesTarget"] = platform_match(entry["rawMetadata"], target)
     eligible = [entry for entry in constrained if entry["platform"]["matchesTarget"]]
+    required_artifacts = sorted(entry["locator"] for entry in packages if entry["platform"]["matchesTarget"])
+    optional_artifacts = sorted(entry["locator"] for entry in snapshots if entry.get("optional") is True)
+    platform_specific_artifacts = sorted(entry["locator"] for entry in packages if entry["platform"]["constrained"])
+    excluded_artifacts = sorted(entry["locator"] for entry in packages if not entry["platform"]["matchesTarget"])
     unknown_native = [
         entry
         for entry in packages
@@ -249,6 +253,18 @@ def generate(source_commit: str, branch: str, target: dict) -> dict:
             ],
             "nativeMetadataUnknownLocators": [entry["locator"] for entry in unknown_native],
             "packageIntegrity": {"status": "PASS" if not missing_integrity else "BLOCKED", "packageRecords": len(packages), "missingLocators": missing_integrity},
+            "targetArtifactInventory": {
+                "status": "LOCKFILE_DERIVED",
+                "requiredLocators": required_artifacts,
+                "requiredCount": len(required_artifacts),
+                "optionalLocators": optional_artifacts,
+                "optionalCount": len(optional_artifacts),
+                "platformSpecificLocators": platform_specific_artifacts,
+                "platformSpecificCount": len(platform_specific_artifacts),
+                "excludedLocators": excluded_artifacts,
+                "excludedCount": len(excluded_artifacts),
+                "derivation": "lockfile.packages target compatibility plus lockfile.snapshots optional markers",
+            },
             "installedTreeVerified": False,
             "targetArtifactVerified": False,
             "linuxX64ArtifactVerified": target["hostRole"] == "ubuntu-x64" and False,
