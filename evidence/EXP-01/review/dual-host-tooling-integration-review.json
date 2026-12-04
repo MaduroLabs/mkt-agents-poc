@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "recordType": "EXP-01-dual-host-tooling-integration-review",
+  "reviewedBaseline": "c1ef4c2d66a50d460b2dec0b8a67dc2044d40f88",
+  "branch": "poc/exp-01",
+  "scope": [
+    "DH-01 portable preparation tooling",
+    "DH-02 dual-host operational readiness record",
+    "DH-03 mutable status-summary reconciliation"
+  ],
+  "promotedTooling": [
+    "scripts/dual-host/generate-offline-dependency-manifest.py",
+    "scripts/dual-host/create-offline-dependency-bundle.mjs",
+    "scripts/dual-host/verify-import-offline-dependency-bundle.mjs",
+    "scripts/dual-host/hydrate-offline-dependencies-gated.sh",
+    "scripts/dual-host/check-readiness.mjs",
+    "scripts/dual-host/README.md",
+    "test/dual-host-tooling.test.mjs",
+    "docs/poc/dual-host-readiness.json"
+  ],
+  "portableContract": {
+    "hostRoles": [
+      "mac-arm64",
+      "ubuntu-x64"
+    ],
+    "node": "24.22.3",
+    "pnpm": "12.16.1",
+    "openclaw": "2026.11.10",
+    "manifestBindings": [
+      "repository commit",
+      "package.json SHA-256",
+      "pnpm-lock.yaml SHA-256",
+      "generator source SHA-256",
+      "target OS/CPU/libc",
+      "lockfile package integrity",
+      "verified artifact index and payload checksums"
+    ],
+    "authorizationGuards": [
+      "OFFLINE_BUNDLE_CREATE_AUTHORIZED=1",
+      "OFFLINE_BUNDLE_IMPORT_AUTHORIZED=1",
+      "OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1"
+    ]
+  },
+  "verification": {
+    "nodeSyntax": "PASS",
+    "shellSyntax": "PASS",
+    "pythonSyntax": "PASS",
+    "dependencyFreeToolingRegression": "PASS; 4/4 tests",
+    "manifestGeneration": "PASS; 454 packages, 454 snapshots, 2 importers",
+    "manifestOnlyVerification": "PASS; detected ubuntu-x64 target",
+    "negativeControls": {
+      "missingArtifactIndex": "PASS; rejected",
+      "corruptedPayloadChecksum": "PASS; rejected",
+      "incompatiblePlatform": "PASS; rejected",
+      "mismatchedLockfileBinding": "PASS; readiness remained BLOCKED"
+    },
+    "knowledgeCheck": "PASS",
+    "gitDiffCheck": "PASS"
+  },
+  "actualReadiness": {
+    "record": "docs/poc/dual-host-readiness.json",
+    "mac-arm64": "PENDING",
+    "ubuntu-x64": "BLOCKED",
+    "preparationDoesNotEstablishReadiness": true
+  },
+  "limitations": [
+    "No dependency installation, build, Gateway, provider, model, Docker runtime, or unreleased X01 scenario was executed.",
+    "The local generated manifest and observations remain ignored preparation state and are not committed evidence.",
+    "Package registry tarball provenance and native installed-tree integrity remain unverified until an authorized host supplies a bound artifact index and installation evidence."
+  ],
+  "experimentState": {
+    "x0101_x0104": "PASS within accepted scope",
+    "x0105": "BLOCKED; six accepted authentication scenarios",
+    "x0106_x0117": "NOT_RUN",
+    "hardBudgetValidationGate": "OPEN"
+  }
+}

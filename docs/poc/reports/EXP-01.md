@@ -1,6 +1,6 @@
 # EXP-01 — Checkpoint A Recovery & Checkpoint B Runtime Attempt
 
-Status: **Checkpoint A accepted within tested scope; Checkpoint B is `IN_PROGRESS` with X01-04 `PASS` within its tested scope after the targeted Unix socket-path and authentication-harness corrections**. The prior B attempts, including historical `BLOCKED` observations, are preserved separately. X01-05–09 and X01-10–17 remain `NOT_RUN` pending the approved harness review and qualified ARM64 runtime execution. This report does not change the OpenClaw baseline, close the Hard Budget Validation Gate, or qualify production behavior.
+Status: **Consolidated official disposition: X01-01–04 `PASS` within accepted scope; X01-05 `BLOCKED` with six accepted authentication scenarios; X01-06–17 `NOT_RUN`; Hard Budget Validation Gate `OPEN`**. Historical Checkpoint A/B attempts and their narrower dispositions are preserved below and are not overwritten by this summary. This report does not change the OpenClaw baseline, qualify either development host, or qualify production behavior.
 
 ## Authority and scope
 

@@ -14,6 +14,8 @@ node_modules/
 *.tgz
 npm-debug.log*
 pnpm-debug.log*
+__pycache__/
+*.pyc
 
 # Local secrets and environment files. Keep only an explicitly safe example.
 .env

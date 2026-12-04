@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "recordType": "dual-host-operational-readiness",
+  "recordedFromAcceptedBaseline": "c1ef4c2d66a50d460b2dec0b8a67dc2044d40f88",
+  "repository": "MaduroLabs/mkt-agents-poc",
+  "branch": "poc/exp-01",
+  "baseline": {
+    "openclawVersion": "2026.11.10",
+    "openclawCommit": "6ea542fd97e2876aa4c871ccc494ed5419a03c5c",
+    "node": "24.22.3",
+    "pnpm": "12.16.1",
+    "packageJsonSha256": "38a233eac05438a8b6b19ac2df6b510276a4593ea625fdf4b6ff9c17e447272f",
+    "lockfileSha256": "31f614c6029dd028cf77f10c9d9af83a2d8dd0e39ca539765bb478efb770694d"
+  },
+  "hosts": {
+    "mac-arm64": {
+      "status": "PENDING",
+      "toolchain": {
+        "status": "PENDING",
+        "reason": "Historical macOS evidence records Node v24.22.3 ARM64 and pnpm 12.16.1, but it is not a current-head host observation for this tooling revision."
+      },
+      "dependencyInstallation": {
+        "status": "PENDING",
+        "reason": "No current-head native dependency installation or authorized offline hydration evidence is claimed."
+      },
+      "buildVerification": {
+        "status": "PENDING",
+        "reason": "No current-head host-bound build verification is recorded; this validation repository has no product build claim."
+      },
+      "fullDeterministicTests": {
+        "status": "PENDING",
+        "reason": "Historical tests do not establish current-head Mac readiness without synchronized source and evidence."
+      },
+      "qualifiedRuntimeEnvironment": {
+        "status": "PENDING",
+        "reason": "Prior bounded runtime evidence is preserved in EXP-01 records; it is not a new full dual-host qualification."
+      },
+      "sourceEvidenceSynchronization": {
+        "status": "PENDING",
+        "reason": "Mac host synchronization must be re-established from Git after this tooling review."
+      },
+      "evidence": [
+        "docs/poc/environment.md",
+        "evidence/EXP-01/review/mac-x0104-x0105-runtime-review.json"
+      ]
+    },
+    "ubuntu-x64": {
+      "status": "BLOCKED",
+      "toolchain": {
+        "status": "PENDING",
+        "reason": "A local Node v24.22.3 x86-64 toolchain artifact and pnpm 12.16.1 are present, but the exact pinned runtime is not the active selected toolchain."
+      },
+      "dependencyInstallation": {
+        "status": "BLOCKED",
+        "reason": "No node_modules or verified offline bundle is available; registry/package installation was not authorized or completed in this review."
+      },
+      "buildVerification": {
+        "status": "BLOCKED",
+        "reason": "Build/runtime verification cannot proceed while the pinned dependency tree is not installed."
+      },
+      "fullDeterministicTests": {
+        "status": "BLOCKED",
+        "reason": "Dependency-free checks are available, but the full deterministic suite remains dependency-gated on Ubuntu."
+      },
+      "qualifiedRuntimeEnvironment": {
+        "status": "BLOCKED",
+        "reason": "No native runtime qualification was run; Docker is unavailable to this execution context and the previously reviewed ARM64 image is not Ubuntu x86-64 evidence."
+      },
+      "sourceEvidenceSynchronization": {
+        "status": "PENDING",
+        "reason": "The accepted recovery baseline was synchronized, but host-bound readiness evidence is not synchronized to the promoted tooling revision."
+      },
+      "evidence": [
+        "docs/poc/environment.md",
+        "evidence/EXP-01/review/x0106-ubuntu-runtime-validation-review.json",
+        ".poc-local/offline-dependency-bundle/dual-host-readiness.json (ignored preparation observation)"
+      ]
+    }
+  },
+  "policy": {
+    "statusVocabulary": [
+      "READY",
+      "PENDING",
+      "BLOCKED"
+    ],
+    "readinessRule": "A host is READY only when every applicable dimension has current host-bound evidence bound to the same source and lockfile hashes.",
+    "preparationIsNotReadiness": true,
+    "dockerIsSupportingMechanism": true,
+    "primaryHostDesignation": "none"
+  },
+  "experimentState": {
+    "x0101_x0104": "PASS within accepted scope",
+    "x0105": "BLOCKED; six accepted authentication scenarios",
+    "x0106_x0117": "NOT_RUN",
+    "hardBudgetValidationGate": "OPEN"
+  }
+}

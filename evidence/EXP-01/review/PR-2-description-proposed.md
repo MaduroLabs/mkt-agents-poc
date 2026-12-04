@@ -2,7 +2,16 @@
 
 ## Summary
 
-Resolves RV-EXP01-20 through RV-EXP01-51 for the Checkpoint B runtime-operation harness on `poc/exp-01`. Accepted X01-04 startup/readiness/challenge/isolation behavior remains preserved. No Gateway, Docker runtime, provider, model inference, or Checkpoint C execution was performed on Ubuntu.
+Resolves RV-EXP01-20 through RV-EXP01-51 for the Checkpoint B runtime-operation harness on `poc/exp-01`. Accepted X01-01–04 evidence remains preserved within its accepted scope. No Gateway, Docker runtime, provider, model inference, or Checkpoint C execution was performed on Ubuntu. Official disposition remains X01-05 `BLOCKED` with six accepted authentication scenarios, X01-06–17 `NOT_RUN`, and the Hard Budget Validation Gate `OPEN`.
+
+### Dual-host preparation tooling integration
+
+- Promotes portable manifest generation, bundle staging, checksum/import verification, authorization-gated hydration and actual-host readiness observation under `scripts/dual-host/`.
+- Supports only detected native `mac-arm64` and `ubuntu-x64`; keeps Node `24.22.3`, pnpm `12.16.1` and OpenClaw `2026.11.10` pinned.
+- Binds manifests to repository, package, lockfile and generator hashes; verifies lockfile integrity metadata, target platform compatibility and verified artifact-index provenance; rejects missing, corrupt, stale or incompatible artifacts.
+- Adds the durable independent host record [`dual-host-readiness.json`](../../../docs/poc/dual-host-readiness.json). Current statuses are Mac `PENDING` and Ubuntu `BLOCKED`; script presence and synthetic tests do not promote readiness.
+- Regression coverage passed `4/4`, including missing artifact index, corrupted payload checksum, incompatible platform and mismatched lockfile-binding denial. Syntax checks, `check:knowledge` and `git diff --check` passed.
+- No dependency installation, build, runtime qualification, Docker execution or unreleased X01 scenario was performed. Generated bundles, stores, binaries, credentials and raw evidence remain ignored.
 
 ### Harness corrections
 
@@ -49,6 +58,6 @@ Resolves RV-EXP01-20 through RV-EXP01-51 for the Checkpoint B runtime-operation 
 ### Runtime limitations
 
 - X01-05 remains officially BLOCKED solely by the accepted unpaired-device limitation; it was not repeated in this preparation. X01-06 remains NOT_RUN and is prepared only for a separately released bounded runtime attempt. X01-07–17 remain NOT_RUN.
-- X01-06 remains `NOT_RUN`. The qualified ARM64 Docker image remains the primary runtime-validation environment and must be present and requalified on a compatible ARM64 environment before execution.
+- X01-06 remains `NOT_RUN`. A qualified ARM64 Docker image is a supporting runtime-validation option only and would require requalification on a compatible environment before any separately authorized execution.
 - Hard Budget Validation Gate remains OPEN.
 - No external providers, real credentials, model downloads, Core modifications, merge, or Checkpoint C work were performed.
