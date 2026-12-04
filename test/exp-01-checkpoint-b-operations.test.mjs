@@ -597,7 +597,14 @@ test('X01-06 requires effective authority, a separate admin identity and exact d
   assert.equal(noStateEvidence.status, 'BLOCKED');
   const changingState = syntheticAdapter();
   let stateRead = 0;
-  changingState.adapter.mutationStateSnapshot = async () => ({ complete: true, source: 'config.get', digest: String(++stateRead) });
+  changingState.adapter.mutationStateSnapshot = async () => ({
+    complete: true,
+    source: 'config.get',
+    digest: String(++stateRead),
+    baseHash: 'synthetic-config-hash',
+    configPathPresent: true,
+    configPathValue: false,
+  });
   const stateChanged = await runX0106LeastPrivilege(changingState.adapter);
   assert.equal(stateChanged.status, 'FAIL');
   const nonAdmin = syntheticAdapter();
