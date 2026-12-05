@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "recordType": "sanitized-runtime-foundation-closure-preparation",
+  "baseHead": "d17fcf89560e25c7da9730ea3cbd355647c2d8cb",
+  "branch": "poc/exp-01",
+  "deliveryBoundary": "Runtime Foundation and Environment Tooling Preparation",
+  "environment": {
+    "hostRole": "mac-arm64",
+    "platform": "darwin",
+    "architecture": "arm64",
+    "nodeVersion": "v24.22.3",
+    "pnpmVersion": "12.16.1",
+    "openclawVersion": "2026.11.10",
+    "openclawCommit": "6ea542fd97e2876aa4c871ccc494ed5419a03c5c",
+    "dependencyVersionsChanged": false,
+    "lifecycleScripts": "disabled with --ignore-scripts",
+    "docker": "Client 28.2.2 darwin/arm64; daemon socket unavailable; no Docker runtime started"
+  },
+  "rvDh05": {
+    "status": "PARTIALLY_VERIFIED",
+    "rootInstall": "PASS; pinned install restored with 364 packages, 363 reused and one missing pinned OpenClaw archive downloaded",
+    "storeStatus": "PASS; pnpm store status reported packages untouched after installation",
+    "firstCleanOfflineAttempt": "BLOCKED; @lydell/node-pty@1.2.0-beta.18 was absent from the CAS",
+    "cachePopulation": "PASS; authorized registry population completed with --ignore-scripts",
+    "secondCleanOfflineAttempt": "PASS; fresh temporary Mac workspace installed from the CAS with --offline --frozen-lockfile --ignore-scripts and public imports passed",
+    "bundleDisposition": "Hydration remains fail-closed; verified package archives are not treated as a verified pnpm store or Linux bundle"
+  },
+  "rvDh06": {
+    "status": "PASS_IN_CODE; ACTUAL_HOST_READINESS_PENDING",
+    "readinessRule": "No approved actual-host evidence producer exists in this release; synthetic and self-declared dimension claims remain PENDING",
+    "regression": "Focused readiness tests cover forged labels, failed Git observations, incomplete inventory and synthetic complete claims"
+  },
+  "rvDh07": {
+    "status": "PASS_IN_CODE; PROVENANCE_LIMITATION_RETAINED",
+    "manifestChecks": "Readiness, generator, staging and import now require the complete pinned lockfile inventory, package integrity records, target inventory and compatibility hashes",
+    "limitation": "The Mac does not have pinned PyYAML 5.4.1, so no new repository manifest was generated in this checkpoint; no independent Linux artifact provenance is claimed"
+  },
+  "verification": {
+    "completeDeterministicSuite": "PASS; 84/84",
+    "dualHostToolingSuite": "PASS; 12/12",
+    "dockerLifecycleContracts": "PASS; 2 passed, 1 explicit runtime-smoke skip",
+    "publicImportOfflineCleanWorkspace": "PASS; 2/2",
+    "checkKnowledge": "PASS",
+    "gitDiffCheck": "PASS",
+    "gatewayOrProviderExecution": "NOT_RUN"
+  },
+  "officialDisposition": {
+    "x0101_x0104": "PASS within accepted scope",
+    "x0105": "BLOCKED; six accepted authentication scenarios",
+    "x0106_x0117": "NOT_RUN",
+    "hardBudgetValidationGate": "OPEN"
+  },
+  "deferred": [
+    "approved actual-host evidence producer and runtime proof",
+    "Linux amd64 package-artifact source and independent provenance verification",
+    "actual Linux bundle creation or transfer",
+    "X01-05 through X01-17 execution",
+    "production installer, managed provisioning and final platform qualification"
+  ],
+  "sensitiveData": "none"
+}

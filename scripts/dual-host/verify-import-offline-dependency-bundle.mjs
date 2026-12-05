@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertSafePayloadPath, dependencyCompatibility, integrityForFile } from './artifact-index.mjs';
+import { assertSafePayloadPath, assertVerifiedManifest, dependencyCompatibility, integrityForFile } from './artifact-index.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const forbiddenNames = new Set(['.npmrc', '.yarnrc', '.yarnrc.yml', '.pnpmrc', 'npmrc', 'credentials.json', 'auth.json']);
@@ -57,7 +57,7 @@ async function verifyChecksums(bundleRoot) {
   const sums = (await fs.readFile(sumsPath, 'utf8')).trim().split('\n').filter(Boolean);
   const manifest = JSON.parse(await fs.readFile(path.join(bundleRoot, 'bundle-manifest.json'), 'utf8'));
   const expectedNames = new Set(['bundle-manifest.json', 'payload-index.json', 'provenance.json']);
-  if (manifest.provenance?.artifactProvenance !== 'VERIFIED') throw new Error('staged bundle lacks verified artifact provenance');
+  if (manifest.provenance?.artifactProvenance !== 'VERIFIED_PACKAGE_ARCHIVES' || manifest.provenance?.artifactClass !== 'PACKAGE_ARCHIVES') throw new Error('staged bundle lacks verified package-archive provenance');
   expectedNames.add('artifact-index.json');
   const observedNames = new Set();
   for (const line of sums) {
@@ -72,7 +72,7 @@ async function verifyChecksums(bundleRoot) {
   if (observedNames.size !== expectedNames.size) throw new Error('checksum list is incomplete');
   const provenance = JSON.parse(await fs.readFile(path.join(bundleRoot, 'provenance.json'), 'utf8'));
   if (provenance.credentialsIncluded !== false) throw new Error('provenance does not prove credential exclusion');
-  if (provenance.artifactProvenance !== 'VERIFIED') throw new Error('provenance does not prove artifact verification');
+  if (provenance.artifactProvenance !== 'VERIFIED_PACKAGE_ARCHIVES' || provenance.artifactClass !== 'PACKAGE_ARCHIVES') throw new Error('provenance does not prove package-archive verification');
   return { checksumFiles: observedNames.size };
 }
 
@@ -136,7 +136,7 @@ function assertTargetArtifactInventory(manifest) {
 
 async function verifyArtifactIndex(bundleRoot, payloadRoot, manifest, inventory) {
   const index = JSON.parse(await fs.readFile(path.join(bundleRoot, 'artifact-index.json'), 'utf8'));
-  if (index.schemaVersion !== 1 || index.status !== 'VERIFIED' || index.recordType !== 'EXP-01B-artifact-index' || !Array.isArray(index.entries) || index.entries.length === 0) throw new Error('artifact index is missing or not generated and VERIFIED');
+  if (index.schemaVersion !== 1 || index.status !== 'VERIFIED' || index.recordType !== 'EXP-01B-artifact-index' || index.artifactSourceKind !== 'package-archives' || !Array.isArray(index.entries) || index.entries.length === 0) throw new Error('artifact index is missing or not generated and package-archive VERIFIED');
   const compatibility = dependencyCompatibility(manifest);
   if (index.targetHostRole !== manifest.platformSelection?.target?.hostRole || index.compatibility?.lockfileSha256 !== compatibility.lockfileSha256) throw new Error('artifact index compatibility binding does not match the bundle manifest');
   const packages = new Map(manifest.lockfile.packages.map((entry) => [entry.locator, entry]));
@@ -189,6 +189,7 @@ async function verifyManifest(manifestPath, payloadRoot = null, options = {}) {
   const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
   if (manifest.schemaVersion !== 2 || manifest.recordType !== 'EXP-01B-offline-dependency-bundle-preparation') throw new Error('unsupported bundle manifest');
   if (manifest.parser?.name !== 'PyYAML' || manifest.parser?.version !== '5.4.1' || manifest.parser?.api !== 'yaml.safe_load_all') throw new Error('manifest does not prove the pinned YAML parser');
+  assertVerifiedManifest(manifest);
   if (manifest.provenance?.credentialsIncluded !== false) throw new Error('manifest does not prove credential exclusion');
   if (!/^[0-9a-f]{40}$/iu.test(manifest.sourceCommit ?? '')) throw new Error('manifest source commit is missing or malformed');
   if (!/^[0-9a-f]{64}$/iu.test(manifest.sourceFiles?.packageJson?.sha256 ?? '') || !/^[0-9a-f]{64}$/iu.test(manifest.sourceFiles?.lockfile?.sha256 ?? '')) throw new Error('manifest source hashes are missing or malformed');
@@ -206,11 +207,11 @@ async function verifyManifest(manifestPath, payloadRoot = null, options = {}) {
   if (manifest.lockfile?.documentCount !== 2 || manifest.lockfile?.packageCount !== 454 || manifest.lockfile?.snapshotCount !== 454 || manifest.lockfile?.importerCount !== 2) throw new Error('lockfile inventory is incomplete');
   if (manifest.lockfile.packages.length !== manifest.lockfile.packageCount || manifest.lockfile.snapshots.length !== manifest.lockfile.snapshotCount || manifest.lockfile.importers.length !== manifest.lockfile.importerCount) throw new Error('lockfile inventory counts do not match records');
   if (!payloadRoot) return { status: 'PASS', mode: 'manifest-only', packageCount: manifest.lockfile.packageCount, snapshotCount: manifest.lockfile.snapshotCount, targetHost: manifest.platformSelection.target.hostRole, bundleSourceCommit: manifest.sourceCommit, dependencyCompatibility: compatibility };
-  if (manifest.status !== 'STAGED_OFFLINE_CACHE' || manifest.bundle?.created !== true || manifest.provenance?.artifactProvenance !== 'VERIFIED') throw new Error('payload verification requires a staged bundle with verified artifact provenance');
+  if (manifest.status !== 'STAGED_OFFLINE_CACHE' || manifest.bundle?.created !== true || manifest.provenance?.artifactProvenance !== 'VERIFIED_PACKAGE_ARCHIVES' || !['NOT_VERIFIED', 'VERIFIED_OFFLINE_INSTALL'].includes(manifest.storeCompatibility?.status)) throw new Error('payload verification requires a staged archive bundle with explicit store-compatibility status');
   const payloadResult = await verifyPayload(payloadRoot, manifest.bundle.payloadEntries ?? []);
   const integrityResult = await verifyChecksums(path.dirname(manifestPath));
   const artifactResult = await verifyArtifactIndex(path.dirname(manifestPath), payloadRoot, manifest, inventory);
-  return { status: 'PASS', mode: 'manifest-and-payload', ...payloadResult, ...integrityResult, ...artifactResult, targetHost: manifest.platformSelection.target.hostRole, bundleSourceCommit: manifest.sourceCommit, dependencyCompatibility: compatibility };
+  return { status: 'PASS', mode: 'manifest-and-payload-archive-verification', ...payloadResult, ...integrityResult, ...artifactResult, targetHost: manifest.platformSelection.target.hostRole, bundleSourceCommit: manifest.sourceCommit, dependencyCompatibility: compatibility, storeCompatibility: manifest.storeCompatibility };
 }
 
 async function selfTest() {

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   assertSafePayloadPath,
+  assertVerifiedManifest,
   dependencyCompatibility,
   integrityForFile,
   listRegularFiles,
@@ -23,9 +24,7 @@ async function readJson(filePath) {
 
 async function generate({ manifestPath, source, recordsPath, output }) {
   const manifest = await readJson(manifestPath);
-  if (manifest.schemaVersion !== 2 || manifest.recordType !== 'EXP-01B-offline-dependency-bundle-preparation') {
-    throw new Error('unsupported verified manifest');
-  }
+  assertVerifiedManifest(manifest);
   const sourceRoot = path.resolve(source);
   const sourceStat = await fs.lstat(sourceRoot);
   if (!sourceStat.isDirectory() || sourceStat.isSymbolicLink()) throw new Error('artifact source must be a real directory');
@@ -33,6 +32,7 @@ async function generate({ manifestPath, source, recordsPath, output }) {
   if (records.schemaVersion !== 1 || records.recordType !== 'EXP-01B-artifact-source-records' || !Array.isArray(records.entries)) {
     throw new Error('artifact records must be a generated source-record file');
   }
+  if (records.artifactSourceKind !== 'package-archives') throw new Error('artifact records must identify verified package archives, not an unverified pnpm store');
   const targetHostRole = manifest.platformSelection?.target?.hostRole;
   if (records.targetHostRole !== targetHostRole) throw new Error('artifact records target host is incompatible with the manifest target');
   const { packages, required } = locatorRecord(manifest);
@@ -76,8 +76,13 @@ async function generate({ manifestPath, source, recordsPath, output }) {
     schemaVersion: 1,
     recordType: 'EXP-01B-artifact-index',
     status: 'VERIFIED',
+    artifactSourceKind: records.artifactSourceKind,
     targetHostRole,
     compatibility,
+    storeCompatibility: {
+      status: 'NOT_VERIFIED',
+      reason: 'The artifact index verifies package archives only; pnpm content-addressable store layout and offline installation require a separate executed proof.',
+    },
     verification: {
       producer: 'scripts/dual-host/generate-artifact-index.mjs',
       sourceFiles: sourceFiles.length,

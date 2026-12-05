@@ -125,3 +125,30 @@ export function dependencyCompatibility(manifest) {
   }
   return { packageJsonSha256, lockfileSha256, graphSha256: compatibility?.graphSha256 ?? null };
 }
+
+export function assertVerifiedManifest(manifest) {
+  if (manifest?.schemaVersion !== 2 || manifest.recordType !== 'EXP-01B-offline-dependency-bundle-preparation') {
+    throw new Error('manifest schema is not the pinned offline-bundle preparation record');
+  }
+  if (manifest.parser?.name !== 'PyYAML' || manifest.parser?.version !== '5.4.1' || manifest.parser?.api !== 'yaml.safe_load_all') {
+    throw new Error('manifest does not prove the pinned YAML parser');
+  }
+  if (!/^[0-9a-f]{40}$/iu.test(manifest.sourceCommit ?? '') || manifest.sourceRevision?.repositoryCommit !== manifest.sourceCommit || !/^[0-9a-f]{64}$/iu.test(manifest.sourceRevision?.tooling?.sha256 ?? '')) {
+    throw new Error('manifest source revision binding is incomplete');
+  }
+  const lockfile = manifest.lockfile;
+  if (!lockfile || lockfile.documentCount !== 2 || lockfile.packageCount !== 454 || lockfile.snapshotCount !== 454 || lockfile.importerCount !== 2) {
+    throw new Error('manifest lockfile inventory is not the pinned complete inventory');
+  }
+  if (!Array.isArray(lockfile.packages) || lockfile.packages.length !== lockfile.packageCount || !Array.isArray(lockfile.snapshots) || lockfile.snapshots.length !== lockfile.snapshotCount || !Array.isArray(lockfile.importers) || lockfile.importers.length !== lockfile.importerCount) {
+    throw new Error('manifest lockfile records are incomplete');
+  }
+  for (const entry of lockfile.packages) {
+    if (typeof entry?.locator !== 'string' || typeof entry.platform?.matchesTarget !== 'boolean') throw new Error(`manifest package compatibility is missing: ${entry?.locator ?? 'unknown'}`);
+    parseIntegrity(entry.resolution?.integrity);
+  }
+  if (manifest.platformSelection?.packageIntegrity?.status !== 'PASS') throw new Error('manifest package-integrity status is not PASS');
+  const inventory = targetArtifactInventory(manifest);
+  const compatibility = dependencyCompatibility(manifest);
+  return { inventory, compatibility };
+}

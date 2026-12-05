@@ -103,7 +103,8 @@ const manifest = {
   dependencyCompatibility: { packageJsonSha256: packageSha, lockfileSha256: lockSha, graphSha256: '5'.repeat(64) },
   bundleProvenance: { sourceCommit: commit, branch: 'synthetic', packageJsonSha256: packageSha, lockfileSha256: lockSha },
   parser: { name: 'PyYAML', version: '5.4.1', api: 'yaml.safe_load_all' },
-  provenance: { credentialsIncluded: false, artifactProvenance: 'VERIFIED' },
+  provenance: { credentialsIncluded: false, artifactProvenance: 'VERIFIED_PACKAGE_ARCHIVES', artifactClass: 'PACKAGE_ARCHIVES' },
+  storeCompatibility: { status: 'VERIFIED_OFFLINE_INSTALL', producer: 'synthetic-self-test' },
   platformSelection: { target: targetHostRole === 'mac-arm64' ? { hostRole: targetHostRole, os: 'darwin', cpu: 'arm64', libc: null } : { hostRole: targetHostRole, os: 'linux', cpu: 'x64', libc: 'glibc' }, packageIntegrity: { status: 'PASS' }, targetArtifactInventory: { status: 'LOCKFILE_DERIVED', requiredLocators: ['synthetic@1.0.0', ...Array.from({ length: 453 }, (_, index) => `synthetic-extra-${index}@1.0.0`)], requiredCount: 454, optionalLocators: [], optionalCount: 0, platformSpecificLocators: [], platformSpecificCount: 0, excludedLocators: [], excludedCount: 0 } },
   toolchainAssumptions: { node: '24.22.3', pnpm: '12.16.1' },
   lockfile: {
@@ -119,8 +120,8 @@ const manifest = {
 };
 fs.writeFileSync(path.join(bundle, 'payload-index.json'), JSON.stringify({ schemaVersion: 1, files: payloadEntries }) + '\n');
 fs.writeFileSync(path.join(bundle, 'bundle-manifest.json'), JSON.stringify(manifest) + '\n');
-fs.writeFileSync(path.join(bundle, 'artifact-index.json'), JSON.stringify({ schemaVersion: 1, recordType: 'EXP-01B-artifact-index', status: 'VERIFIED', targetHostRole, compatibility: { lockfileSha256: lockSha }, entries: payloadEntries.map((entry, index) => ({ locator: index === 0 ? 'synthetic@1.0.0' : `synthetic-extra-${index - 1}@1.0.0`, ...entry, integrity })) }) + '\n');
-fs.writeFileSync(path.join(bundle, 'provenance.json'), JSON.stringify({ credentialsIncluded: false, artifactProvenance: 'VERIFIED' }) + '\n');
+fs.writeFileSync(path.join(bundle, 'artifact-index.json'), JSON.stringify({ schemaVersion: 1, recordType: 'EXP-01B-artifact-index', status: 'VERIFIED', artifactSourceKind: 'package-archives', targetHostRole, compatibility: { lockfileSha256: lockSha }, entries: payloadEntries.map((entry, index) => ({ locator: index === 0 ? 'synthetic@1.0.0' : `synthetic-extra-${index - 1}@1.0.0`, ...entry, integrity })) }) + '\n');
+fs.writeFileSync(path.join(bundle, 'provenance.json'), JSON.stringify({ credentialsIncluded: false, artifactProvenance: 'VERIFIED_PACKAGE_ARCHIVES', artifactClass: 'PACKAGE_ARCHIVES' }) + '\n');
 const sums = ['bundle-manifest.json', 'payload-index.json', 'provenance.json', 'artifact-index.json']
   .map((name) => `${digest(fs.readFileSync(path.join(bundle, name)))}  ${name}`)
   .join('\n') + '\n';
@@ -197,10 +198,12 @@ PAYLOAD_DIR=$(canonical_dir "$BUNDLE_DIR/payload")
 [ "$(hash_file "$BUNDLE_MANIFEST")" = "$EXPECTED_MANIFEST_SHA256" ] || fail_blocked 'bundle manifest SHA-256 does not match the independently supplied digest'
 [ "$(hash_file "$PAYLOAD_INDEX")" = "$EXPECTED_PAYLOAD_INDEX_SHA256" ] || fail_blocked 'payload index SHA-256 does not match the independently supplied digest'
 
-manifest_source_commit=$($NODE_BIN -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync(process.argv[1])); if(m.schemaVersion!==2||m.status!=='STAGED_OFFLINE_CACHE'||m.bundle?.created!==true||m.provenance?.credentialsIncluded!==false) process.exit(2); console.log(m.bundleProvenance?.sourceCommit||m.sourceCommit||'')" "$BUNDLE_MANIFEST" 2>/dev/null || true)
+manifest_source_commit=$($NODE_BIN -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync(process.argv[1])); if(m.schemaVersion!==2||m.status!=='STAGED_OFFLINE_CACHE'||m.bundle?.created!==true||m.provenance?.credentialsIncluded!==false||m.provenance?.artifactProvenance!=='VERIFIED_PACKAGE_ARCHIVES'||m.provenance?.artifactClass!=='PACKAGE_ARCHIVES') process.exit(2); console.log(m.bundleProvenance?.sourceCommit||m.sourceCommit||'')" "$BUNDLE_MANIFEST" 2>/dev/null || true)
 manifest_lockfile_sha=$($NODE_BIN -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync(process.argv[1])); console.log(m.dependencyCompatibility?.lockfileSha256||m.sourceFiles?.lockfile?.sha256||'')" "$BUNDLE_MANIFEST" 2>/dev/null || true)
 manifest_package_sha=$($NODE_BIN -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync(process.argv[1])); console.log(m.dependencyCompatibility?.packageJsonSha256||m.sourceFiles?.packageJson?.sha256||'')" "$BUNDLE_MANIFEST" 2>/dev/null || true)
 [ -n "$manifest_source_commit" ] || fail_blocked 'bundle manifest is not a verified staged manifest'
+store_compatibility_status=$($NODE_BIN -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync(process.argv[1])); console.log(m.storeCompatibility?.status||'')" "$BUNDLE_MANIFEST" 2>/dev/null || true)
+[ "$store_compatibility_status" = 'VERIFIED_OFFLINE_INSTALL' ] || fail_blocked 'bundle proves package archives only; independent pnpm store compatibility and offline-install evidence are required before hydration'
 workspace_commit=$($GIT_BIN -C "$WORKSPACE" rev-parse HEAD 2>/dev/null || true)
 [ -n "$workspace_commit" ] || fail_blocked 'workspace Git revision could not be verified'
 [ -z "$($GIT_BIN -C "$WORKSPACE" status --porcelain 2>/dev/null || true)" ] || fail_blocked 'workspace has uncommitted changes'

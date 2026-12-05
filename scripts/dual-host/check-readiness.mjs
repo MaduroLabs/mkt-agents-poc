@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
+import { assertVerifiedManifest } from './artifact-index.mjs';
 
 const PINNED_NODE = 'v24.22.3';
 const PINNED_PNPM = '12.16.1';
@@ -85,10 +86,11 @@ function dimension(status, reason, evidence = null) {
   return { status, reason, evidence };
 }
 
-function hostEvidenceMatches(evidence, role, repoFacts) {
+function hostEvidenceMatches(evidence, role, repoFacts, approvedProducer) {
   const host = evidence?.host;
   const repository = evidence?.repository;
-  return repoFacts.gitHealthy === true
+  return approvedProducer === true
+    && repoFacts.gitHealthy === true
     && repoFacts.clean === true
     && evidence?.recordType === 'dual-host-operational-readiness-evidence'
     && host?.role === role
@@ -117,6 +119,9 @@ function verifiedDimension(name, supplied, context = {}) {
     return dimension('PENDING', `No valid ${name} readiness evidence was supplied`);
   }
   if (['PENDING', 'BLOCKED'].includes(supplied.status)) return dimension(supplied.status, supplied.reason ?? `${name} is not ready`, supplied.evidence ?? null);
+  if (context.approvedProducer !== true) {
+    return dimension('PENDING', `${name} remains PENDING: this release has no approved actual-host evidence producer; synthetic or self-declared claims are not accepted`);
+  }
   if (!context.role || !context.repoFacts || !dimensionProofMatches(name, supplied, context.role, context.repoFacts)) {
     return dimension('PENDING', `${name} supplied READY claim is not backed by verified host-bound command, control and file evidence`);
   }
@@ -142,16 +147,19 @@ function evaluate({ repoRoot, manifestPath, evidencePath }) {
   const manifest = manifestPath && existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : null;
   const manifestToolingPath = manifest?.sourceRevision?.tooling?.path ? path.resolve(repoRoot, manifest.sourceRevision.tooling.path) : '';
   const manifestToolingSha256 = manifestToolingPath && isInside(repoRoot, manifestToolingPath) && existsSync(manifestToolingPath) ? sha256File(manifestToolingPath) : '';
+  let manifestInventoryVerified = false;
+  try { assertVerifiedManifest(manifest); manifestInventoryVerified = true; } catch { manifestInventoryVerified = false; }
   const manifestCompatibility = manifest?.dependencyCompatibility ?? {
     packageJsonSha256: manifest?.sourceFiles?.packageJson?.sha256,
     lockfileSha256: manifest?.sourceFiles?.lockfile?.sha256,
   };
-  const manifestBound = Boolean(manifest && manifest.sourceRevision?.repositoryCommit === manifest.sourceCommit && /^[0-9a-f]{64}$/iu.test(manifest.sourceRevision?.tooling?.sha256 ?? '') && manifestCompatibility?.lockfileSha256 === lockfileSha256 && manifestCompatibility?.packageJsonSha256 === packageJsonSha256 && manifest.platformSelection?.target?.hostRole === role);
+  const manifestBound = Boolean(manifestInventoryVerified && manifest && manifest.sourceRevision?.repositoryCommit === manifest.sourceCommit && /^[0-9a-f]{64}$/iu.test(manifest.sourceRevision?.tooling?.sha256 ?? '') && manifestCompatibility?.lockfileSha256 === lockfileSha256 && manifestCompatibility?.packageJsonSha256 === packageJsonSha256 && manifest.platformSelection?.target?.hostRole === role);
   const nativeToolchain = Boolean(role && command(process.execPath, ['--version'], repoRoot) === PINNED_NODE && command('pnpm', ['--version'], repoRoot) === PINNED_PNPM);
   const repoFacts = { repoRoot, branch, head, remoteHead, clean, gitHealthy, packageJsonSha256, lockfileSha256, toolingSha256: manifestToolingSha256 };
-  const evidenceBound = Boolean(role && evidence && hostEvidenceMatches(evidence, role, repoFacts) && manifestBound);
+  const approvedProducer = false;
+  const evidenceBound = Boolean(role && evidence && hostEvidenceMatches(evidence, role, repoFacts, approvedProducer) && manifestBound);
   const supplied = evidence?.dimensions ?? {};
-  const proofContext = { role, repoFacts };
+  const proofContext = { role, repoFacts, approvedProducer };
   const dependency = evidenceBound ? verifiedDimension('dependencyInstallation', supplied.dependencyInstallation, proofContext) : dimension('PENDING', 'No current host-bound dependency-installation evidence was supplied');
   const build = evidenceBound ? verifiedDimension('build', supplied.build, proofContext) : dimension('PENDING', 'No current host-bound build evidence was supplied');
   const tests = evidenceBound ? verifiedDimension('fullDeterministicTests', supplied.fullDeterministicTests, proofContext) : dimension('PENDING', 'No current host-bound full deterministic-test evidence was supplied');

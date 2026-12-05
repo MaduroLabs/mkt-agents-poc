@@ -47,16 +47,17 @@ function writeBundle(bundle, role, mutate = () => {}) {
     sourceFiles: { packageJson: { sha256: '2'.repeat(64) }, lockfile: { sha256: '3'.repeat(64) } },
     sourceRevision: { repositoryCommit: '1'.repeat(40), tooling: { path: 'scripts/dual-host/generate-offline-dependency-manifest.py', sha256: '4'.repeat(64) } },
     platformSelection: { target, packageIntegrity: { status: 'PASS' } },
-    provenance: { credentialsIncluded: false, artifactProvenance: 'VERIFIED' },
+    provenance: { credentialsIncluded: false, artifactProvenance: 'VERIFIED_PACKAGE_ARCHIVES', artifactClass: 'PACKAGE_ARCHIVES' },
+    storeCompatibility: { status: 'NOT_VERIFIED', reason: 'synthetic archive-only fixture' },
     platformSelection: { target, packageIntegrity: { status: 'PASS' }, targetArtifactInventory: { status: 'LOCKFILE_DERIVED', requiredLocators, requiredCount: requiredLocators.length, optionalLocators: [], optionalCount: 0, platformSpecificLocators: [], platformSpecificCount: 0, excludedLocators: [], excludedCount: 0 } },
     lockfile: { documentCount: 2, packageCount: 454, snapshotCount: 454, importerCount: 2, packages, snapshots: packages.map((entry) => ({ locator: entry.locator })), importers: [{}, {}] },
     bundle: { created: true, payloadEntries },
   };
   mutate(manifest);
-  const artifact = { schemaVersion: 1, recordType: 'EXP-01B-artifact-index', status: 'VERIFIED', targetHostRole: role, compatibility: { lockfileSha256: '3'.repeat(64) }, entries: packages.map((entry, index) => ({ locator: entry.locator, path: payloadEntries[index].path, bytes: payloadEntries[index].bytes, sha256: payloadEntries[index].sha256, integrity: entry.resolution.integrity })) };
+  const artifact = { schemaVersion: 1, recordType: 'EXP-01B-artifact-index', status: 'VERIFIED', artifactSourceKind: 'package-archives', targetHostRole: role, compatibility: { lockfileSha256: '3'.repeat(64) }, entries: packages.map((entry, index) => ({ locator: entry.locator, path: payloadEntries[index].path, bytes: payloadEntries[index].bytes, sha256: payloadEntries[index].sha256, integrity: entry.resolution.integrity })) };
   writeFileSync(path.join(bundle, 'bundle-manifest.json'), `${JSON.stringify(manifest)}\n`);
   writeFileSync(path.join(bundle, 'payload-index.json'), `${JSON.stringify({ schemaVersion: 1, files: manifest.bundle.payloadEntries })}\n`);
-  writeFileSync(path.join(bundle, 'provenance.json'), `${JSON.stringify({ credentialsIncluded: false, artifactProvenance: 'VERIFIED' })}\n`);
+  writeFileSync(path.join(bundle, 'provenance.json'), `${JSON.stringify({ credentialsIncluded: false, artifactProvenance: 'VERIFIED_PACKAGE_ARCHIVES', artifactClass: 'PACKAGE_ARCHIVES' })}\n`);
   writeFileSync(path.join(bundle, 'artifact-index.json'), `${JSON.stringify(artifact)}\n`);
   const names = ['bundle-manifest.json', 'payload-index.json', 'provenance.json', 'artifact-index.json'];
   writeFileSync(path.join(bundle, 'SHA256SUMS'), `${names.map((name) => `${digest(readFileSync(path.join(bundle, name)))}  ${name}`).join('\n')}\n`);
@@ -105,6 +106,7 @@ test('public CLI stages, verifies and imports a generated artifact index', () =>
     writeFileSync(recordsPath, JSON.stringify({
       schemaVersion: 1,
       recordType: 'EXP-01B-artifact-source-records',
+      artifactSourceKind: 'package-archives',
       targetHostRole: role,
       lockfileSha256: '3'.repeat(64),
       entries: manifest.lockfile.packages.map((entry, index) => ({ locator: entry.locator, path: manifest.bundle.payloadEntries[index].path })),
@@ -116,10 +118,13 @@ test('public CLI stages, verifies and imports a generated artifact index', () =>
     const authorized = { ...process.env, OFFLINE_BUNDLE_CREATE_AUTHORIZED: '1' };
     const stagedResult = run(node, [path.join(tools, 'create-offline-dependency-bundle.mjs'), '--stage', '--source', path.join(sourceBundle, 'payload'), '--output', staged, '--manifest', manifestPath, '--artifact-index', artifactIndex, '--source-commit', '1'.repeat(40), '--branch', 'poc/exp-01'], authorized);
     assert.equal(stagedResult.status, 0, `${stagedResult.stdout}\n${stagedResult.stderr}`);
+    const stagedManifest = JSON.parse(readFileSync(path.join(staged, 'bundle-manifest.json'), 'utf8'));
+    assert.equal(stagedManifest.provenance.artifactClass, 'PACKAGE_ARCHIVES');
+    assert.equal(stagedManifest.storeCompatibility.status, 'NOT_VERIFIED');
     const imported = path.join(temp, 'imported');
     const importedResult = run(node, [path.join(tools, 'verify-import-offline-dependency-bundle.mjs'), '--manifest', path.join(staged, 'bundle-manifest.json'), '--payload', path.join(staged, 'payload'), '--host-role', role, '--import-to', imported], { ...process.env, OFFLINE_BUNDLE_IMPORT_AUTHORIZED: '1' });
     assert.equal(importedResult.status, 0, `${importedResult.stdout}\n${importedResult.stderr}`);
-    assert.match(importedResult.stdout, /"mode": "manifest-and-payload"/u);
+    assert.match(importedResult.stdout, /"mode": "manifest-and-payload-archive-verification"/u);
     assert.equal(readFileSync(path.join(imported, 'store-file-0'), 'utf8'), 'synthetic package bytes 0\n');
   } finally { rmSync(temp, { recursive: true, force: true }); }
 });
@@ -188,6 +193,31 @@ test('mismatched lockfile binding cannot produce readiness', () => {
   } finally { rmSync(temp, { recursive: true, force: true }); }
 });
 
+test('compatibility hashes without a complete lockfile inventory cannot produce readiness', () => {
+  const role = hostRole();
+  assert.ok(role);
+  const temp = mkdtempSync(path.join(os.tmpdir(), 'mkt-dual-host-inventory-binding-'));
+  try {
+    const packageJsonSha256 = digest(readFileSync(path.join(root, 'package.json')));
+    const lockfileSha256 = digest(readFileSync(path.join(root, 'pnpm-lock.yaml')));
+    const manifest = path.join(temp, 'manifest.json');
+    writeFileSync(manifest, JSON.stringify({
+      schemaVersion: 2,
+      recordType: 'EXP-01B-offline-dependency-bundle-preparation',
+      parser: { name: 'PyYAML', version: '5.4.1', api: 'yaml.safe_load_all' },
+      sourceCommit: 'a'.repeat(40),
+      sourceRevision: { repositoryCommit: 'a'.repeat(40), tooling: { sha256: 'b'.repeat(64) } },
+      sourceFiles: { packageJson: { sha256: packageJsonSha256 }, lockfile: { sha256: lockfileSha256 } },
+      dependencyCompatibility: { packageJsonSha256, lockfileSha256 },
+      platformSelection: { target: { hostRole: role }, packageIntegrity: { status: 'PASS' } },
+    }));
+    const output = path.join(temp, 'readiness.json');
+    const result = run(node, [path.join(tools, 'check-readiness.mjs'), '--repo-root', root, '--manifest', manifest, '--output', output]);
+    assert.equal(result.status, 2);
+    assert.equal(JSON.parse(readFileSync(output, 'utf8')).manifest.bound, false);
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+});
+
 test('readiness does not promote supplied READY labels without positive proof', () => {
   const role = hostRole();
   assert.ok(role);
@@ -238,11 +268,11 @@ test('populated generic dimension claims remain pending without an approved prod
   for (const name of ['dependencyInstallation', 'build', 'fullDeterministicTests', 'qualifiedRuntimeEnvironment']) {
     const observed = verifiedDimension(name, { status: 'READY', reason: 'synthetic populated claim', evidence: genericProof });
     assert.equal(observed.status, 'PENDING');
-    assert.match(observed.reason, /not backed by verified host-bound/u);
+    assert.match(observed.reason, /no approved actual-host evidence producer/u);
   }
 });
 
-test('a complete current-host evidence record can produce READY', () => {
+test('a complete synthetic current-host evidence record remains PENDING without an approved producer', () => {
   const role = hostRoleFor({ platform: process.platform, architecture: process.arch, osRelease: process.platform === 'linux' ? 'ID=ubuntu\n' : '' });
   assert.ok(role, 'test host must be native macOS ARM64 or Ubuntu x86-64');
   const temp = mkdtempSync(path.join(os.tmpdir(), 'mkt-dual-host-positive-readiness-'));
@@ -315,9 +345,9 @@ test('a complete current-host evidence record can produce READY', () => {
       dimensions,
     }));
     const observed = evaluateReadiness({ repoRoot: temp, manifestPath: manifest, evidencePath: evidence });
-    assert.equal(observed.status, 'READY', JSON.stringify(observed, null, 2));
-    assert.equal(observed.dimensions.dependencyInstallation.status, 'READY');
-    assert.equal(observed.dimensions.sourceEvidenceSynchronization.status, 'READY');
+    assert.notEqual(observed.status, 'READY', JSON.stringify(observed, null, 2));
+    assert.equal(observed.dimensions.dependencyInstallation.status, 'PENDING');
+    assert.equal(observed.dimensions.sourceEvidenceSynchronization.status, 'BLOCKED');
   } finally { process.env.PATH = previousPath; rmSync(temp, { recursive: true, force: true }); }
 });
 

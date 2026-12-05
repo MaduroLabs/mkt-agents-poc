@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import {
   assertSafePayloadPath,
+  assertVerifiedManifest,
   dependencyCompatibility,
   integrityForFile,
   listRegularFiles,
@@ -21,7 +22,7 @@ async function writeJson(filePath, value) {
 
 async function verifyArtifactIndex(indexPath, source, manifest) {
   const index = JSON.parse(await fs.readFile(indexPath, 'utf8'));
-  if (index.schemaVersion !== 1 || index.status !== 'VERIFIED' || index.recordType !== 'EXP-01B-artifact-index' || !Array.isArray(index.entries) || index.entries.length === 0) {
+  if (index.schemaVersion !== 1 || index.status !== 'VERIFIED' || index.recordType !== 'EXP-01B-artifact-index' || index.artifactSourceKind !== 'package-archives' || !Array.isArray(index.entries) || index.entries.length === 0) {
     throw new Error('artifact index must be a generated, non-empty VERIFIED index');
   }
   const packages = new Map((manifest.lockfile?.packages ?? []).map((entry) => [entry.locator, entry]));
@@ -61,7 +62,7 @@ async function stageBundle(options) {
   const output = path.resolve(options.output);
   const manifestPath = path.resolve(options.manifest);
   const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
-  if (manifest.schemaVersion !== 2 || manifest.recordType !== 'EXP-01B-offline-dependency-bundle-preparation') throw new Error('unsupported verified manifest');
+  assertVerifiedManifest(manifest);
   if (manifest.sourceCommit !== options.sourceCommit || manifest.branch !== options.branch) throw new Error('manifest source binding does not match staging arguments');
   if (manifest.provenance?.credentialsIncluded !== false) throw new Error('manifest does not prove credential exclusion');
   if (manifest.platformSelection?.packageIntegrity?.status !== 'PASS') throw new Error('manifest does not prove lockfile package integrity metadata');
@@ -103,9 +104,14 @@ async function stageBundle(options) {
   };
   manifest.provenance = {
     ...manifest.provenance,
-    artifactProvenance: 'VERIFIED',
+    artifactProvenance: 'VERIFIED_PACKAGE_ARCHIVES',
+    artifactClass: 'PACKAGE_ARCHIVES',
     artifactIndexPath: 'artifact-index.json',
     artifactIndexEntries: artifactIndex.entries.length,
+  };
+  manifest.storeCompatibility = {
+    status: 'NOT_VERIFIED',
+    reason: 'Archive integrity does not prove pnpm content-addressable store compatibility or offline installation.',
   };
   manifest.bundleProvenance = {
     sourceCommit: manifest.sourceCommit,
@@ -126,7 +132,9 @@ async function stageBundle(options) {
     credentialsIncluded: false,
     lifecycleScripts: 'not executed by this staging tool',
     transferPath: 'requires explicit company-approved registry/cache and transfer path acknowledgment',
-    artifactProvenance: 'VERIFIED',
+    artifactProvenance: 'VERIFIED_PACKAGE_ARCHIVES',
+    artifactClass: 'PACKAGE_ARCHIVES',
+    storeCompatibility: manifest.storeCompatibility,
     artifactIndexEntries: artifactIndex.entries.length,
     bundleSourceCommit: manifest.sourceCommit,
     dependencyCompatibility: manifest.dependencyCompatibility,
@@ -150,9 +158,15 @@ async function selfTest() {
     const manifestPath = path.join(root, 'manifest.json');
     await fs.mkdir(source, { mode: 0o700 });
     const payload = Buffer.from('synthetic package bytes\n');
-    await fs.writeFile(path.join(source, 'store-file'), payload, { mode: 0o600 });
     const integrity = `sha512-${createHash('sha512').update(payload).digest('base64')}`;
     const lockfileSha256 = '3'.repeat(64);
+    const packages = Array.from({ length: 454 }, (_, index) => ({ locator: `synthetic-${index}@1.0.0`, resolution: { integrity }, platform: { matchesTarget: true, constrained: false } }));
+    const payloadEntries = [];
+    for (const [index] of packages.entries()) {
+      const relative = `store-file-${index}`;
+      await fs.writeFile(path.join(source, relative), payload, { mode: 0o600 });
+      payloadEntries.push({ path: relative, bytes: payload.length, sha256: sha256(payload) });
+    }
     await writeJson(manifestPath, {
       schemaVersion: 2,
       recordType: 'EXP-01B-offline-dependency-bundle-preparation',
@@ -165,15 +179,15 @@ async function selfTest() {
       sourceFiles: { packageJson: { sha256: '2'.repeat(64) }, lockfile: { sha256: lockfileSha256 } },
       dependencyCompatibility: { packageJsonSha256: '2'.repeat(64), lockfileSha256, graphSha256: '5'.repeat(64) },
       provenance: { credentialsIncluded: false, registryAccessPerformed: false },
-      platformSelection: { target: { hostRole: 'synthetic' }, packageIntegrity: { status: 'PASS' }, targetArtifactInventory: { status: 'LOCKFILE_DERIVED', requiredLocators: ['synthetic@1.0.0'], requiredCount: 1, optionalLocators: [], optionalCount: 0, platformSpecificLocators: [], platformSpecificCount: 0, excludedLocators: [], excludedCount: 0 } },
-      lockfile: { packages: [{ locator: 'synthetic@1.0.0', resolution: { integrity }, platform: { matchesTarget: true, constrained: false } }], snapshots: [{ locator: 'synthetic@1.0.0' }] },
+      platformSelection: { target: { hostRole: 'synthetic' }, packageIntegrity: { status: 'PASS' }, targetArtifactInventory: { status: 'LOCKFILE_DERIVED', requiredLocators: packages.map((entry) => entry.locator), requiredCount: packages.length, optionalLocators: [], optionalCount: 0, platformSpecificLocators: [], platformSpecificCount: 0, excludedLocators: [], excludedCount: 0 } },
+      lockfile: { documentCount: 2, packageCount: 454, snapshotCount: 454, importerCount: 2, packages, snapshots: packages.map((entry) => ({ locator: entry.locator })), importers: [{}, {}] },
       bundle: { created: false },
     });
     const artifactIndex = path.join(root, 'artifact-index.json');
-    await writeJson(artifactIndex, { schemaVersion: 1, recordType: 'EXP-01B-artifact-index', status: 'VERIFIED', targetHostRole: 'synthetic', compatibility: { lockfileSha256 }, entries: [{ locator: 'synthetic@1.0.0', path: 'store-file', bytes: payload.length, sha256: sha256(payload), integrity }] });
+    await writeJson(artifactIndex, { schemaVersion: 1, recordType: 'EXP-01B-artifact-index', status: 'VERIFIED', artifactSourceKind: 'package-archives', targetHostRole: 'synthetic', compatibility: { lockfileSha256 }, entries: packages.map((entry, index) => ({ locator: entry.locator, ...payloadEntries[index], integrity })) });
     process.env.OFFLINE_BUNDLE_CREATE_AUTHORIZED = '1';
     const staged = await stageBundle({ source, output, manifest: manifestPath, artifactIndex, sourceCommit: '0000000000000000000000000000000000000000', branch: 'synthetic' });
-    if (staged.files !== 1 || staged.payloadBytes !== payload.length) throw new Error('synthetic stage self-test failed');
+    if (staged.files !== 454 || staged.payloadBytes !== payload.length * 454) throw new Error('synthetic stage self-test failed');
     let rejected = false;
     try { safeRelativePath('../escape'); } catch { rejected = true; }
     if (!rejected) throw new Error('path traversal self-test failed');

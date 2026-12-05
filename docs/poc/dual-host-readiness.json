@@ -41,7 +41,8 @@
       },
       "evidence": [
         "docs/poc/environment.md",
-        "evidence/EXP-01/review/mac-x0104-x0105-runtime-review.json"
+        "evidence/EXP-01/review/mac-x0104-x0105-runtime-review.json",
+        "evidence/EXP-01/review/foundation-closure-preparation.json"
       ]
     },
     "ubuntu-x64": {
@@ -104,6 +105,34 @@
     "toolingVerification": "PASS; focused dual-host tooling suite 11/11, syntax checks PASS, check:knowledge PASS, git diff --check PASS",
     "manifestGeneration": "BLOCKED; pinned PyYAML 5.4.1 was unavailable and no replacement was installed",
     "bundleTransfer": "NOT_RUN",
+    "gatewayExecution": "NOT_RUN"
+  },
+  "foundationClosureObservation": {
+    "recordType": "runtime-foundation-environment-tooling-observation",
+    "baseCommit": "d17fcf89560e25c7da9730ea3cbd355647c2d8cb",
+    "host": {
+      "role": "mac-arm64",
+      "platform": "darwin",
+      "architecture": "arm64",
+      "node": "v24.22.3",
+      "pnpm": "12.16.1",
+      "openclaw": "2026.11.10"
+    },
+    "dependencyInstallation": {
+      "status": "PASS; pinned root installation restored with lifecycle scripts disabled",
+      "packageVersionsChanged": false,
+      "storeStatus": "PASS; pnpm store status reported packages untouched",
+      "cleanOfflineInstall": "PASS; fresh temporary Mac workspace installed from CAS and public imports passed 2/2",
+      "bundleStoreCompatibility": "NOT_VERIFIED; archive integrity is not treated as pnpm CAS or Linux compatibility proof"
+    },
+    "readiness": {
+      "status": "BLOCKED",
+      "reason": "No approved actual-host evidence producer exists in this release; synthetic and self-declared dimensions remain PENDING, and no runtime proof is present."
+    },
+    "manifestProvenance": {
+      "status": "PENDING",
+      "reason": "Complete lockfile/integrity checks are enforced in code, but pinned PyYAML 5.4.1 is unavailable on Mac and no new manifest or Linux artifact source was independently verified."
+    },
     "gatewayExecution": "NOT_RUN"
   },
   "policy": {

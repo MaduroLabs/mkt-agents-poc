@@ -1042,3 +1042,76 @@ release. Work stops at **Pending Coordinator Dual-Host Tooling Review**.
 X01-01–04 remain `PASS` within accepted scope; X01-05 remains `BLOCKED` with
 the six accepted scenarios; X01-06–17 remain `NOT_RUN`; and the Hard Budget
 Validation Gate remains `OPEN`.
+
+## Runtime Foundation and Environment Tooling Preparation — RV-DH-05–07
+
+This closure-preparation checkpoint narrows PR #2's delivery boundary to
+Runtime Foundation and Environment Tooling Preparation. It does not complete
+EXP-01 and does not change the official X01 dispositions.
+
+### Mac dependency restoration
+
+Using the authorized registry and existing Mac cache, the pinned installation
+was restored with Node `v24.22.3` ARM64 and pnpm `12.16.1`:
+
+```text
+pnpm install --frozen-lockfile --ignore-scripts --prefer-offline
+```
+
+Observed: `364` packages added, `363` reused and the missing pinned OpenClaw
+archive downloaded. Root links for `openclaw@2026.11.10`,
+`@openclaw/gateway-client@2026.11.10` and
+`@openclaw/gateway-protocol@2026.11.10` resolve. `pnpm store status` reported
+the store untouched after installation. No dependency versions changed and no
+lifecycle script ran.
+
+RV-DH-05 was then checked against a clean temporary Mac workspace. The first
+offline attempt correctly failed because
+`@lydell/node-pty@1.2.0-beta.18` was absent from the CAS. After authorized
+cache population with lifecycle scripts disabled, a second clean workspace
+installed successfully using:
+
+```text
+pnpm install --offline --frozen-lockfile --ignore-scripts --store-dir <existing-Mac-CAS>
+```
+
+The fresh workspace's public SDK import test passed `2/2`. This proves the
+current Mac CAS can support a real offline install after population; it does
+not prove a Linux amd64 store, a staged archive source, or a transferred
+bundle. Archive-only bundle staging now records
+`storeCompatibility: NOT_VERIFIED`, and gated hydration refuses to run until a
+separate `VERIFIED_OFFLINE_INSTALL` result exists.
+
+### RV-DH-06 and RV-DH-07 closure controls
+
+Readiness evaluation now has no approved actual-host evidence producer in this
+release. Synthetic fixtures, populated READY labels, failed Git observations
+and incomplete proofs remain `PENDING` or `BLOCKED`; none can promote a real
+host. Readiness also requires the complete pinned lockfile inventory, package
+integrity records, lockfile-derived target inventory and compatibility hashes.
+The Mac does not have pinned PyYAML `5.4.1`, so no new repository manifest was
+generated here and no independent Linux dependency provenance is claimed.
+
+### Final verification
+
+| Check | Result |
+| --- | --- |
+| Complete deterministic suite | `PASS`; `pnpm test` 84/84 |
+| Dual-host tooling suite | `PASS`; 12/12 |
+| Clean offline public-import proof | `PASS`; 2/2 |
+| Docker lifecycle contracts | `PASS`; 2 passed, 1 runtime-smoke skip |
+| `check:knowledge` | `PASS` |
+| `git diff --check` | `PASS` |
+| Gateway/provider/X01-05–17 execution | `NOT_RUN` |
+
+Sanitized evidence is
+[`foundation-closure-preparation.json`](../../../evidence/EXP-01/review/foundation-closure-preparation.json).
+Historical evidence remains unchanged. Deferred tasks are the approved actual
+host evidence producer, Linux amd64 artifact provenance, actual Linux bundle
+creation/transfer, runtime scenarios, managed provisioning and final platform
+qualification.
+
+The next state is **Pending Coordinator Final PR Closure Review**. X01-01–04
+remain `PASS` within accepted scope; X01-05 remains `BLOCKED` with six accepted
+scenarios; X01-06–17 remain `NOT_RUN`; and the Hard Budget Validation Gate
+remains `OPEN`.

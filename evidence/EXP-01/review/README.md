@@ -113,3 +113,9 @@ Mac toolchain observation, focused public artifact-index workflow, readiness
 positive/adversarial tests, dependency-gated limitations and the bounded next
 execution prerequisites. It contains no credentials, raw logs, machine-local
 home paths or actual bundle payload.
+
+`foundation-closure-preparation.json` records RV-DH-05–07, the restored pinned
+Mac installation, the initial missing-CAS observation, the subsequent clean
+offline-install proof, the archive-versus-store boundary, the no-producer
+readiness rule and the remaining Linux/provenance limitations. It contains no
+credentials, raw logs, machine-local home paths or dependency bundle payload.
