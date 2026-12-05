@@ -1,17 +1,20 @@
 {
   "schemaVersion": 1,
   "recordType": "EXP-01-dual-host-tooling-integration-review",
-  "reviewedBaseline": "c1ef4c2d66a50d460b2dec0b8a67dc2044d40f88",
+  "reviewedBaseline": "60dbf508beba694ef70da16c22f562bacc81e06b",
   "branch": "poc/exp-01",
   "scope": [
-    "DH-01 portable preparation tooling",
-    "DH-02 dual-host operational readiness record",
-    "DH-03 mutable status-summary reconciliation"
+    "RV-DH-01 public CLI artifact-index staging, verification and import",
+    "RV-DH-02 lockfile-derived target artifact coverage and package-content integrity",
+    "RV-DH-03 fail-closed host-bound readiness evidence",
+    "RV-DH-04 Mac ARM64 and Ubuntu x86-64 portability and compatible-commit reuse"
   ],
   "promotedTooling": [
     "scripts/dual-host/generate-offline-dependency-manifest.py",
     "scripts/dual-host/create-offline-dependency-bundle.mjs",
     "scripts/dual-host/verify-import-offline-dependency-bundle.mjs",
+    "scripts/dual-host/artifact-index.mjs",
+    "scripts/dual-host/generate-artifact-index.mjs",
     "scripts/dual-host/hydrate-offline-dependencies-gated.sh",
     "scripts/dual-host/check-readiness.mjs",
     "scripts/dual-host/README.md",
@@ -45,14 +48,18 @@
     "nodeSyntax": "PASS",
     "shellSyntax": "PASS",
     "pythonSyntax": "PASS",
-    "dependencyFreeToolingRegression": "PASS; 4/4 tests",
-    "manifestGeneration": "PASS; 454 packages, 454 snapshots, 2 importers",
-    "manifestOnlyVerification": "PASS; detected ubuntu-x64 target",
+    "dependencyFreeToolingRegression": "PASS; 11/11 focused dual-host tests",
+    "manifestGeneration": "BLOCKED; pinned PyYAML 5.4.1 unavailable on recovered Mac; no replacement installed",
+    "manifestOnlyVerification": "NOT_RUN; actual manifest generation is parser-gated; synthetic public workflow passed",
     "negativeControls": {
       "missingArtifactIndex": "PASS; rejected",
       "corruptedPayloadChecksum": "PASS; rejected",
       "incompatiblePlatform": "PASS; rejected",
-      "mismatchedLockfileBinding": "PASS; readiness remained BLOCKED"
+      "mismatchedLockfileBinding": "PASS; readiness remained BLOCKED",
+      "partialArtifactIndex": "PASS; rejected",
+      "unindexedPayload": "PASS; rejected by staging/import coverage checks",
+      "failedGitObservation": "PASS; cannot produce clean or READY",
+      "forgedReadyClaim": "PASS; remains PENDING without positive proof"
     },
     "knowledgeCheck": "PASS",
     "gitDiffCheck": "PASS"
@@ -62,6 +69,22 @@
     "mac-arm64": "PENDING",
     "ubuntu-x64": "BLOCKED",
     "preparationDoesNotEstablishReadiness": true
+  },
+  "macRecoveryObservation": {
+    "hostRole": "mac-arm64",
+    "node": "v24.22.3 ARM64",
+    "pnpm": "12.16.1",
+    "dockerClient": "28.2.2 darwin/arm64",
+    "dockerDaemon": "BLOCKED; daemon socket access denied",
+    "checkReadiness": "BLOCKED; toolchain observed, dependency/build/test/runtime proof absent and source synchronization not proven",
+    "rootDependencyLinks": "ABSENT after bounded offline relink; no network retry",
+    "gatewayOrProviderExecution": "NOT_RUN"
+  },
+  "nextExecution": {
+    "status": "PENDING COORDINATOR DUAL-HOST TOOLING REVIEW",
+    "linuxAmd64Bundle": "NOT_CREATED_OR_TRANSFERRED",
+    "requiredEvidence": "native Ubuntu x86-64 package-artifact source with reviewed records, recomputed lockfile SRI and payload SHA-256 checks",
+    "architectureSeparation": "Mac ARM64 and Ubuntu x86-64 dependency stores remain separate; node_modules is not portable"
   },
   "limitations": [
     "No dependency installation, build, Gateway, provider, model, Docker runtime, or unreleased X01 scenario was executed.",

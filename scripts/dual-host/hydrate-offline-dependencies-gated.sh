@@ -28,11 +28,10 @@ hash_file() {
 }
 
 canonical_dir() {
-  local given=$1 physical logical
+  local given=$1 physical
   [ -d "$given" ] || fail_blocked "directory does not exist: $given"
+  [ ! -L "$given" ] || fail_blocked "symlink directory is not permitted: $given"
   physical=$(CDPATH= cd -P -- "$given" 2>/dev/null && pwd -P) || fail_blocked "cannot resolve directory: $given"
-  logical=$(CDPATH= cd -- "$given" 2>/dev/null && pwd) || fail_blocked "cannot inspect directory: $given"
-  [ "$physical" = "$logical" ] || fail_blocked "symlink alias is not permitted: $given"
   printf '%s' "$physical"
 }
 
@@ -58,11 +57,16 @@ valid_digest() {
 }
 
 self_test() {
-  local tmp test_node workspace bundle store log manifest_sha index_sha mock_head lock_sha package_sha
+  local tmp test_node workspace bundle store log manifest_sha index_sha mock_head lock_sha package_sha test_host_role
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/mkt-offline-hydration-selftest.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
-  test_node="/home/vht/.nvm/versions/node/v24.22.3/bin/node"
-  [ -x "$test_node" ] || test_node=$(command -v node)
+  test_node=$(command -v node 2>/dev/null || true)
+  [ -x "$test_node" ] || { echo '{"status":"BLOCKED","reason":"node executable is unavailable for hydration self-test"}'; exit 2; }
+  case "$(uname -s 2>/dev/null || true):$(uname -m 2>/dev/null || true)" in
+    Darwin:arm64) test_host_role=mac-arm64 ;;
+    Linux:x86_64|Linux:amd64) test_host_role=ubuntu-x64 ;;
+    *) echo '{"status":"BLOCKED","reason":"self-test host is outside the supported native targets"}'; exit 2 ;;
+  esac
   workspace="$tmp/workspace"
   bundle="$tmp/bundle"
   store="$tmp/store"
@@ -76,13 +80,14 @@ self_test() {
   lock_sha=$(hash_file "$workspace/pnpm-lock.yaml")
   package_sha=$(hash_file "$workspace/package.json")
   tooling_sha=$(hash_file "$workspace/scripts/dual-host/generate-offline-dependency-manifest.py")
-  "$test_node" - "$bundle" "$mock_head" "$lock_sha" "$package_sha" "$tooling_sha" <<'NODE'
+  "$test_node" - "$bundle" "$mock_head" "$lock_sha" "$package_sha" "$tooling_sha" "$test_host_role" <<'NODE'
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const [bundle, commit, lockSha, packageSha, toolingSha] = process.argv.slice(2);
+const [bundle, commit, lockSha, packageSha, toolingSha, targetHostRole] = process.argv.slice(2);
 const payload = Buffer.from('synthetic\n');
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
+const integrity = `sha512-${crypto.createHash('sha512').update(payload).digest('base64')}`;
 const payloadEntries = Array.from({ length: 454 }, (_, index) => {
   const relative = index === 0 ? 'synthetic-file' : `synthetic-file-${index}`;
   fs.writeFileSync(path.join(bundle, 'payload', relative), payload, { mode: 0o600 });
@@ -95,16 +100,18 @@ const manifest = {
   sourceCommit: commit,
   sourceFiles: { lockfile: { sha256: lockSha }, packageJson: { sha256: packageSha } },
   sourceRevision: { repositoryCommit: commit, tooling: { path: 'scripts/dual-host/generate-offline-dependency-manifest.py', sha256: toolingSha } },
+  dependencyCompatibility: { packageJsonSha256: packageSha, lockfileSha256: lockSha, graphSha256: '5'.repeat(64) },
+  bundleProvenance: { sourceCommit: commit, branch: 'synthetic', packageJsonSha256: packageSha, lockfileSha256: lockSha },
   parser: { name: 'PyYAML', version: '5.4.1', api: 'yaml.safe_load_all' },
   provenance: { credentialsIncluded: false, artifactProvenance: 'VERIFIED' },
-  platformSelection: { target: { hostRole: 'ubuntu-x64', os: 'linux', cpu: 'x64', libc: 'glibc' }, packageIntegrity: { status: 'PASS' }, targetArtifactInventory: { status: 'LOCKFILE_DERIVED', requiredLocators: ['synthetic@1.0.0', ...Array.from({ length: 453 }, (_, index) => `synthetic-extra-${index}@1.0.0`)], requiredCount: 454, optionalLocators: [], optionalCount: 0, platformSpecificLocators: [], platformSpecificCount: 0, excludedLocators: [], excludedCount: 0 } },
+  platformSelection: { target: targetHostRole === 'mac-arm64' ? { hostRole: targetHostRole, os: 'darwin', cpu: 'arm64', libc: null } : { hostRole: targetHostRole, os: 'linux', cpu: 'x64', libc: 'glibc' }, packageIntegrity: { status: 'PASS' }, targetArtifactInventory: { status: 'LOCKFILE_DERIVED', requiredLocators: ['synthetic@1.0.0', ...Array.from({ length: 453 }, (_, index) => `synthetic-extra-${index}@1.0.0`)], requiredCount: 454, optionalLocators: [], optionalCount: 0, platformSpecificLocators: [], platformSpecificCount: 0, excludedLocators: [], excludedCount: 0 } },
   toolchainAssumptions: { node: '24.22.3', pnpm: '12.16.1' },
   lockfile: {
     documentCount: 2,
     packageCount: 454,
     snapshotCount: 454,
     importerCount: 2,
-    packages: [{ locator: 'synthetic@1.0.0', resolution: { integrity: 'sha512-synthetic' }, platform: { matchesTarget: true } }, ...Array.from({ length: 453 }, (_, index) => ({ locator: `synthetic-extra-${index}@1.0.0`, resolution: { integrity: 'sha512-synthetic' }, platform: { matchesTarget: true } }))],
+    packages: [{ locator: 'synthetic@1.0.0', resolution: { integrity }, platform: { matchesTarget: true, constrained: false } }, ...Array.from({ length: 453 }, (_, index) => ({ locator: `synthetic-extra-${index}@1.0.0`, resolution: { integrity }, platform: { matchesTarget: true, constrained: false } }))],
     snapshots: Array.from({ length: 454 }, (_, index) => ({ locator: index === 0 ? 'synthetic@1.0.0' : `synthetic-extra-${index - 1}@1.0.0` })),
     importers: [{}, {}],
   },
@@ -112,7 +119,7 @@ const manifest = {
 };
 fs.writeFileSync(path.join(bundle, 'payload-index.json'), JSON.stringify({ schemaVersion: 1, files: payloadEntries }) + '\n');
 fs.writeFileSync(path.join(bundle, 'bundle-manifest.json'), JSON.stringify(manifest) + '\n');
-fs.writeFileSync(path.join(bundle, 'artifact-index.json'), JSON.stringify({ schemaVersion: 1, status: 'VERIFIED', entries: payloadEntries.map((entry, index) => ({ locator: index === 0 ? 'synthetic@1.0.0' : `synthetic-extra-${index - 1}@1.0.0`, ...entry, integrity: 'sha512-synthetic' })) }) + '\n');
+fs.writeFileSync(path.join(bundle, 'artifact-index.json'), JSON.stringify({ schemaVersion: 1, recordType: 'EXP-01B-artifact-index', status: 'VERIFIED', targetHostRole, compatibility: { lockfileSha256: lockSha }, entries: payloadEntries.map((entry, index) => ({ locator: index === 0 ? 'synthetic@1.0.0' : `synthetic-extra-${index - 1}@1.0.0`, ...entry, integrity })) }) + '\n');
 fs.writeFileSync(path.join(bundle, 'provenance.json'), JSON.stringify({ credentialsIncluded: false, artifactProvenance: 'VERIFIED' }) + '\n');
 const sums = ['bundle-manifest.json', 'payload-index.json', 'provenance.json', 'artifact-index.json']
   .map((name) => `${digest(fs.readFileSync(path.join(bundle, name)))}  ${name}`)
@@ -190,14 +197,15 @@ PAYLOAD_DIR=$(canonical_dir "$BUNDLE_DIR/payload")
 [ "$(hash_file "$BUNDLE_MANIFEST")" = "$EXPECTED_MANIFEST_SHA256" ] || fail_blocked 'bundle manifest SHA-256 does not match the independently supplied digest'
 [ "$(hash_file "$PAYLOAD_INDEX")" = "$EXPECTED_PAYLOAD_INDEX_SHA256" ] || fail_blocked 'payload index SHA-256 does not match the independently supplied digest'
 
-manifest_source_commit=$($NODE_BIN -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync(process.argv[1])); if(m.schemaVersion!==2||m.status!=='STAGED_OFFLINE_CACHE'||m.bundle?.created!==true||m.provenance?.credentialsIncluded!==false) process.exit(2); console.log(m.sourceCommit||'')" "$BUNDLE_MANIFEST" 2>/dev/null || true)
-manifest_lockfile_sha=$($NODE_BIN -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync(process.argv[1])); console.log(m.sourceFiles?.lockfile?.sha256||'')" "$BUNDLE_MANIFEST" 2>/dev/null || true)
-manifest_package_sha=$($NODE_BIN -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync(process.argv[1])); console.log(m.sourceFiles?.packageJson?.sha256||'')" "$BUNDLE_MANIFEST" 2>/dev/null || true)
+manifest_source_commit=$($NODE_BIN -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync(process.argv[1])); if(m.schemaVersion!==2||m.status!=='STAGED_OFFLINE_CACHE'||m.bundle?.created!==true||m.provenance?.credentialsIncluded!==false) process.exit(2); console.log(m.bundleProvenance?.sourceCommit||m.sourceCommit||'')" "$BUNDLE_MANIFEST" 2>/dev/null || true)
+manifest_lockfile_sha=$($NODE_BIN -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync(process.argv[1])); console.log(m.dependencyCompatibility?.lockfileSha256||m.sourceFiles?.lockfile?.sha256||'')" "$BUNDLE_MANIFEST" 2>/dev/null || true)
+manifest_package_sha=$($NODE_BIN -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync(process.argv[1])); console.log(m.dependencyCompatibility?.packageJsonSha256||m.sourceFiles?.packageJson?.sha256||'')" "$BUNDLE_MANIFEST" 2>/dev/null || true)
 [ -n "$manifest_source_commit" ] || fail_blocked 'bundle manifest is not a verified staged manifest'
 workspace_commit=$($GIT_BIN -C "$WORKSPACE" rev-parse HEAD 2>/dev/null || true)
+[ -n "$workspace_commit" ] || fail_blocked 'workspace Git revision could not be verified'
+[ -z "$($GIT_BIN -C "$WORKSPACE" status --porcelain 2>/dev/null || true)" ] || fail_blocked 'workspace has uncommitted changes'
 workspace_lockfile_sha=$(hash_file "$WORKSPACE/pnpm-lock.yaml")
 workspace_package_sha=$(hash_file "$WORKSPACE/package.json")
-[ "$workspace_commit" = "$manifest_source_commit" ] || fail_blocked 'workspace commit does not match staged bundle manifest'
 [ "$workspace_lockfile_sha" = "$manifest_lockfile_sha" ] || fail_blocked 'workspace lockfile does not match staged bundle manifest'
 [ "$workspace_package_sha" = "$manifest_package_sha" ] || fail_blocked 'workspace package manifest does not match staged bundle manifest'
 

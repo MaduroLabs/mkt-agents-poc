@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertSafePayloadPath, dependencyCompatibility, integrityForFile } from './artifact-index.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const forbiddenNames = new Set(['.npmrc', '.yarnrc', '.yarnrc.yml', '.pnpmrc', 'npmrc', 'credentials.json', 'auth.json']);
@@ -33,6 +34,7 @@ async function listRegularFiles(root, relative = '') {
   for (const item of await fs.readdir(directory, { withFileTypes: true })) {
     const childRelative = safeRelativePath(relative ? `${relative}/${item.name}` : item.name);
     assertNoCredentialPath(childRelative);
+    assertSafePayloadPath(childRelative);
     const childPath = path.join(root, childRelative);
     if (item.isSymbolicLink()) throw new Error(`symlink is not permitted: ${childRelative}`);
     if (item.isDirectory()) entries.push(...await listRegularFiles(root, childRelative));
@@ -134,7 +136,9 @@ function assertTargetArtifactInventory(manifest) {
 
 async function verifyArtifactIndex(bundleRoot, payloadRoot, manifest, inventory) {
   const index = JSON.parse(await fs.readFile(path.join(bundleRoot, 'artifact-index.json'), 'utf8'));
-  if (index.schemaVersion !== 1 || index.status !== 'VERIFIED' || !Array.isArray(index.entries) || index.entries.length === 0) throw new Error('artifact index is missing or not VERIFIED');
+  if (index.schemaVersion !== 1 || index.status !== 'VERIFIED' || index.recordType !== 'EXP-01B-artifact-index' || !Array.isArray(index.entries) || index.entries.length === 0) throw new Error('artifact index is missing or not generated and VERIFIED');
+  const compatibility = dependencyCompatibility(manifest);
+  if (index.targetHostRole !== manifest.platformSelection?.target?.hostRole || index.compatibility?.lockfileSha256 !== compatibility.lockfileSha256) throw new Error('artifact index compatibility binding does not match the bundle manifest');
   const packages = new Map(manifest.lockfile.packages.map((entry) => [entry.locator, entry]));
   const payloadEntries = new Map((manifest.bundle?.payloadEntries ?? []).map((entry) => [entry.path, entry]));
   const indexedLocators = new Set();
@@ -142,6 +146,7 @@ async function verifyArtifactIndex(bundleRoot, payloadRoot, manifest, inventory)
   if (index.entries.length !== inventory.required.size) throw new Error(`artifact index covers ${index.entries.length} locators; ${inventory.required.size} are required for the target graph`);
   for (const entry of index.entries) {
     const relative = safeRelativePath(entry.path);
+    assertSafePayloadPath(relative);
     const packageRecord = packages.get(entry.locator);
     if (indexedLocators.has(entry.locator) || indexedPaths.has(relative)) throw new Error(`artifact index contains a duplicate locator or payload path: ${entry.locator ?? relative}`);
     indexedLocators.add(entry.locator);
@@ -149,9 +154,10 @@ async function verifyArtifactIndex(bundleRoot, payloadRoot, manifest, inventory)
     const payloadEntry = payloadEntries.get(relative);
     if (!packageRecord || !inventory.required.has(entry.locator) || packageRecord.resolution?.integrity !== entry.integrity || !payloadEntry || payloadEntry.bytes !== entry.bytes || payloadEntry.sha256 !== entry.sha256) throw new Error(`artifact provenance is not bound to a compatible lockfile package and payload: ${entry.locator ?? relative}`);
     const payloadPath = path.join(payloadRoot, relative);
-    if (await sha256File(payloadPath) !== entry.sha256) throw new Error(`artifact payload checksum mismatch: ${relative}`);
+    if (await sha256File(payloadPath) !== entry.sha256 || await integrityForFile(payloadPath, entry.integrity) !== entry.integrity) throw new Error(`artifact payload checksum or lockfile integrity mismatch: ${relative}`);
   }
   if (indexedLocators.size !== inventory.required.size || [...inventory.required].some((locator) => !indexedLocators.has(locator))) throw new Error('artifact index does not cover every target-required lockfile locator');
+  if (payloadEntries.size !== indexedPaths.size || [...payloadEntries.keys()].some((relative) => !indexedPaths.has(relative))) throw new Error('bundle payload contains an unindexed artifact');
   return { artifactIndexEntries: index.entries.length };
 }
 
@@ -167,6 +173,7 @@ async function copyPayload(payloadRoot, targetRoot, entries) {
   for (const entry of entries) {
     const relative = safeRelativePath(entry.path);
     assertNoCredentialPath(relative);
+    assertSafePayloadPath(relative);
     const destination = path.join(target, relative);
     const parent = path.dirname(destination);
     await fs.mkdir(parent, { recursive: true, mode: 0o700 });
@@ -186,24 +193,24 @@ async function verifyManifest(manifestPath, payloadRoot = null, options = {}) {
   if (!/^[0-9a-f]{40}$/iu.test(manifest.sourceCommit ?? '')) throw new Error('manifest source commit is missing or malformed');
   if (!/^[0-9a-f]{64}$/iu.test(manifest.sourceFiles?.packageJson?.sha256 ?? '') || !/^[0-9a-f]{64}$/iu.test(manifest.sourceFiles?.lockfile?.sha256 ?? '')) throw new Error('manifest source hashes are missing or malformed');
   if (manifest.sourceRevision?.repositoryCommit !== manifest.sourceCommit || !/^[0-9a-f]{64}$/iu.test(manifest.sourceRevision?.tooling?.sha256 ?? '')) throw new Error('manifest does not bind relevant source revisions');
+  const compatibility = dependencyCompatibility(manifest);
   assertTargetPlatform(manifest, options.hostRole);
   assertPackageIntegrity(manifest);
   const inventory = assertTargetArtifactInventory(manifest);
   if (options.repoRoot) {
     const packagePath = path.join(options.repoRoot, 'package.json');
     const lockfilePath = path.join(options.repoRoot, 'pnpm-lock.yaml');
-    const toolingPath = path.join(options.repoRoot, manifest.sourceRevision.tooling.path);
-    if (await sha256File(packagePath) !== manifest.sourceFiles.packageJson.sha256 || await sha256File(lockfilePath) !== manifest.sourceFiles.lockfile.sha256 || await sha256File(toolingPath) !== manifest.sourceRevision.tooling.sha256) throw new Error('manifest source or tooling hash does not match the verification checkout');
+    if (await sha256File(packagePath) !== compatibility.packageJsonSha256 || await sha256File(lockfilePath) !== compatibility.lockfileSha256) throw new Error('bundle dependency compatibility does not match the verification checkout');
   }
   if (manifest.toolchainAssumptions?.node !== '24.22.3' || manifest.toolchainAssumptions?.pnpm !== '12.16.1') throw new Error('toolchain pin mismatch');
   if (manifest.lockfile?.documentCount !== 2 || manifest.lockfile?.packageCount !== 454 || manifest.lockfile?.snapshotCount !== 454 || manifest.lockfile?.importerCount !== 2) throw new Error('lockfile inventory is incomplete');
   if (manifest.lockfile.packages.length !== manifest.lockfile.packageCount || manifest.lockfile.snapshots.length !== manifest.lockfile.snapshotCount || manifest.lockfile.importers.length !== manifest.lockfile.importerCount) throw new Error('lockfile inventory counts do not match records');
-  if (!payloadRoot) return { status: 'PASS', mode: 'manifest-only', packageCount: manifest.lockfile.packageCount, snapshotCount: manifest.lockfile.snapshotCount, targetHost: manifest.platformSelection.target.hostRole };
+  if (!payloadRoot) return { status: 'PASS', mode: 'manifest-only', packageCount: manifest.lockfile.packageCount, snapshotCount: manifest.lockfile.snapshotCount, targetHost: manifest.platformSelection.target.hostRole, bundleSourceCommit: manifest.sourceCommit, dependencyCompatibility: compatibility };
   if (manifest.status !== 'STAGED_OFFLINE_CACHE' || manifest.bundle?.created !== true || manifest.provenance?.artifactProvenance !== 'VERIFIED') throw new Error('payload verification requires a staged bundle with verified artifact provenance');
   const payloadResult = await verifyPayload(payloadRoot, manifest.bundle.payloadEntries ?? []);
   const integrityResult = await verifyChecksums(path.dirname(manifestPath));
   const artifactResult = await verifyArtifactIndex(path.dirname(manifestPath), payloadRoot, manifest, inventory);
-  return { status: 'PASS', mode: 'manifest-and-payload', ...payloadResult, ...integrityResult, ...artifactResult, targetHost: manifest.platformSelection.target.hostRole };
+  return { status: 'PASS', mode: 'manifest-and-payload', ...payloadResult, ...integrityResult, ...artifactResult, targetHost: manifest.platformSelection.target.hostRole, bundleSourceCommit: manifest.sourceCommit, dependencyCompatibility: compatibility };
 }
 
 async function selfTest() {
@@ -212,7 +219,7 @@ async function selfTest() {
   await fs.mkdir(payload, { mode: 0o700 });
   await fs.writeFile(path.join(payload, 'store-file'), 'synthetic package bytes\n', { mode: 0o600 });
   const entries = await listRegularFiles(payload);
-    const result = await verifyPayload(payload, entries);
+  const result = await verifyPayload(payload, entries);
   if (result.files !== 1) throw new Error('synthetic payload verification failed');
   const imported = path.join(tempRoot, 'imported');
   await copyPayload(payload, imported, entries);

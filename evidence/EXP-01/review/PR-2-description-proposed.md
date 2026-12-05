@@ -10,8 +10,17 @@ Resolves RV-EXP01-20 through RV-EXP01-51 for the Checkpoint B runtime-operation 
 - Supports only detected native `mac-arm64` and `ubuntu-x64`; keeps Node `24.22.3`, pnpm `12.16.1` and OpenClaw `2026.11.10` pinned.
 - Binds manifests to repository, package, lockfile and generator hashes; verifies lockfile integrity metadata, target platform compatibility and verified artifact-index provenance; rejects missing, corrupt, stale or incompatible artifacts.
 - Adds the durable independent host record [`dual-host-readiness.json`](../../../docs/poc/dual-host-readiness.json). Current statuses are Mac `PENDING` and Ubuntu `BLOCKED`; script presence and synthetic tests do not promote readiness.
-- Regression coverage passed `4/4`, including missing artifact index, corrupted payload checksum, incompatible platform and mismatched lockfile-binding denial. Syntax checks, `check:knowledge` and `git diff --check` passed.
+- Focused dual-host tooling regression passed `11/11`, including public artifact-index generation → staging → verification → import, missing/partial indexes, unindexed payloads, corrupted payload checksums, incompatible platforms, mismatched lockfile bindings, failed Git observations and forged READY claims. Syntax checks, `check:knowledge` and `git diff --check` passed.
 - No dependency installation, build, runtime qualification, Docker execution or unreleased X01 scenario was performed. Generated bundles, stores, binaries, credentials and raw evidence remain ignored.
+
+### Latest correction release — RV-DH-01–04
+
+- RV-DH-01 is resolved: `create-offline-dependency-bundle.mjs --stage` now requires and passes `--artifact-index`; the documented public generator → stage → verify → import workflow passes end-to-end with synthetic lockfile-derived artifacts.
+- RV-DH-02 is resolved in the tooling contract: the artifact-index producer requires one reviewed record per target-required locator, recomputes lockfile SRI plus payload SHA-256, and fail-closes on missing, duplicate, unindexed, incompatible, symlinked or mismatched content. A self-declared `VERIFIED` flag is insufficient.
+- RV-DH-03 is resolved in code and regression coverage: failed Git commands cannot appear clean, the duplicated Node prefix is removed, and readiness requires current host-bound command, positive-control and file-hash evidence. A complete synthetic proof can produce READY; forged and failed-observation cases cannot.
+- RV-DH-04 is resolved in the portable tooling: hardcoded Ubuntu paths are removed, both `mac-arm64` and `ubuntu-x64` contracts are tested, and original bundle source provenance is separate from package/lockfile compatibility. Runtime/test evidence remains exact-source bound.
+- Recovered Mac observation: native Node `v24.22.3` ARM64 and pnpm `12.16.1` are present; Docker client is `28.2.2 darwin/arm64` but daemon access is blocked; the bounded offline relink did not produce usable project-root OpenClaw links. Mac remains `PENDING`, Ubuntu remains `BLOCKED`; neither host is READY.
+- The actual Linux amd64 artifact bundle is not created or transferred in this release. The next bounded execution requires a native Ubuntu x86-64 artifact source, pinned PyYAML `5.4.1`, reviewed records for every target-required locator, and independent SRI/SHA-256 verification. Mac and Linux dependency stores remain separate; `node_modules` is not portable.
 
 ### Harness corrections
 
@@ -45,15 +54,14 @@ Resolves RV-EXP01-20 through RV-EXP01-51 for the Checkpoint B runtime-operation 
 
 ### Verification
 
-- The exact user-local Node v24.22.3 x86-64 binary is available at `/home/vht/.nvm/versions/node/v24.22.3/bin/node`; the existing default Node v22.23.2 installation was not changed. Syntax checks for the changed modules/tests: PASS.
-- Dependency-free X01-06 control-flow smoke: PASS, including the least-privileged `sessions.create` response/state proof and base-hash-guarded denial path. The full Checkpoint B operation test file is BLOCKED at module load because `@openclaw/gateway-client` is not installed; no alternative dependency was installed.
-- Finalization and knowledge baseline tests under Node v24.22.3: 2/2 PASS.
-- Docker boundary/evidence tests under Node v24.22.3: 9/9 PASS when run with the host process permissions required by the child-output probe. The restricted command sandbox reproduction produced empty child stdout/EPERM; no harness change was made because the host-permission rerun passed.
-- Docker lifecycle contract test: 2 PASS and 1 runtime smoke SKIP. The authorized Docker transport E2E is BLOCKED before container creation because the exact qualified project image is absent; the current daemon is amd64 while the approved image is linux/arm64.
+- Native Mac Node v24.22.3 ARM64 and pnpm 12.16.1 were verified through explicit version commands; the default Node v22 installation was not changed. Syntax checks for the changed modules/tests: PASS.
+- Focused dual-host tooling suite: 11/11 PASS, including the public artifact-index workflow and positive/adversarial readiness cases.
+- Project deterministic tests: 15 PASS and 3 dependency-gated module-load failures because root `@openclaw/gateway-client` links are unavailable after the bounded offline relink. No alternative dependency was installed.
+- Docker lifecycle/transport contract tests: 2 PASS and 2 explicit runtime-smoke skips. Docker client is darwin/arm64; daemon socket access is blocked, so no Docker runtime was started.
 - `check:knowledge`: PASS; approved P0 and all eight knowledge hashes unchanged.
 - `git diff --check`: PASS.
-- Runtime-dependent public SDK/import and harness safety suites: BLOCKED because pinned OpenClaw dependencies are not installed on this Ubuntu machine. The complete deterministic suite recorded 15 PASS and 3 dependency-gated files blocked at module load. pnpm 12.16.1 remains unavailable through the restricted registry path, and no installation bypass was attempted.
-- Sanitized Ubuntu runtime-validation preflight: [`x0106-ubuntu-runtime-validation-review.json`](../../../evidence/EXP-01/review/x0106-ubuntu-runtime-validation-review.json). No Gateway, provider, inference or project-owned Docker resource was started.
+- Runtime-dependent public SDK/import and harness safety suites: BLOCKED because the recovered Mac workspace has no usable project-root OpenClaw links. The pinned package directories remain in the local pnpm tree; no network retry or installation bypass was attempted.
+- Sanitized dual-host correction record: [`dual-host-tooling-correction-release.json`](../../../evidence/EXP-01/review/dual-host-tooling-correction-release.json). No Gateway, provider, inference, Docker runtime or project-owned Docker resource was started.
 
 ### Runtime limitations
 

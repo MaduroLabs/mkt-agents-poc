@@ -7,7 +7,6 @@ import { pathToFileURL } from 'node:url';
 
 const PINNED_NODE = 'v24.22.3';
 const PINNED_PNPM = '12.16.1';
-const ROLES = new Set(['mac-arm64', 'ubuntu-x64']);
 const statuses = new Set(['READY', 'PENDING', 'BLOCKED']);
 
 function sha256File(filePath) {
@@ -19,17 +18,66 @@ function isInside(root, candidate) {
   return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
-function command(bin, args, cwd) {
-  try { return execFileSync(bin, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; }
+function runCommand(bin, args, cwd) {
+  try {
+    return { ok: true, stdout: execFileSync(bin, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(), exitCode: 0 };
+  } catch (error) {
+    return { ok: false, stdout: String(error?.stdout ?? '').trim(), stderr: String(error?.stderr ?? '').trim(), exitCode: Number.isInteger(error?.status) ? error.status : null };
+  }
+}
+
+function hostRoleFor({ platform, architecture, osRelease = '' }) {
+  if (platform === 'darwin' && architecture === 'arm64') return 'mac-arm64';
+  if (platform === 'linux' && architecture === 'x64' && /^ID=["']?ubuntu["']?$/mu.test(osRelease)) {
+    return 'ubuntu-x64';
+  }
+  return null;
 }
 
 function actualHostRole() {
   if (process.platform === 'darwin' && process.arch === 'arm64') return 'mac-arm64';
   if (process.platform === 'linux' && process.arch === 'x64') {
     const osRelease = existsSync('/etc/os-release') ? readFileSync('/etc/os-release', 'utf8') : '';
-    if (/^ID=["']?ubuntu["']?$/mu.test(osRelease)) return 'ubuntu-x64';
+    return hostRoleFor({ platform: process.platform, architecture: process.arch, osRelease });
   }
   return null;
+}
+
+function command(bin, args, cwd) {
+  const result = runCommand(bin, args, cwd);
+  return result.ok ? result.stdout : null;
+}
+
+function evidencePath(repoRoot, relativePath) {
+  if (typeof relativePath !== 'string' || path.isAbsolute(relativePath)) return null;
+  const candidate = path.resolve(repoRoot, relativePath);
+  return isInside(repoRoot, candidate) ? candidate : null;
+}
+
+function proofFilesMatch(supplied, repoRoot) {
+  if (!Array.isArray(supplied.evidenceFiles) || supplied.evidenceFiles.length === 0) return false;
+  const seen = new Set();
+  return supplied.evidenceFiles.every((file) => {
+    const candidate = evidencePath(repoRoot, file?.path);
+    if (!candidate || seen.has(candidate) || !existsSync(candidate)) return false;
+    seen.add(candidate);
+    if (!/^[0-9a-f]{64}$/iu.test(file.sha256 ?? '')) return false;
+    return file.sha256.toLowerCase() === sha256File(candidate) && (file.bytes === undefined || file.bytes === readFileSync(candidate).byteLength);
+  });
+}
+
+function dimensionProofMatches(name, supplied, role, repoFacts) {
+  if (!supplied || !['READY', 'PASS'].includes(supplied.status)) return false;
+  if (supplied.recordType !== 'dual-host-dimension-evidence' || supplied.dimension !== name) return false;
+  if (supplied.hostRole !== role || supplied.platform !== process.platform || supplied.architecture !== process.arch) return false;
+  if (supplied.nodeVersion !== PINNED_NODE || supplied.nodeArchitecture !== process.arch || supplied.pnpmVersion !== PINNED_PNPM) return false;
+  if (supplied.sourceCommit !== repoFacts.head || supplied.packageJsonSha256 !== repoFacts.packageJsonSha256 || supplied.lockfileSha256 !== repoFacts.lockfileSha256) return false;
+  if (!supplied.command || !Array.isArray(supplied.command.argv) || supplied.command.argv.length === 0 || supplied.command.exitCode !== 0) return false;
+  if (!Array.isArray(supplied.positiveControls) || supplied.positiveControls.length === 0 || supplied.positiveControls.some((control) => control?.observed !== true)) return false;
+  if (!proofFilesMatch(supplied, repoFacts.repoRoot)) return false;
+  if (name === 'dependencyInstallation' && (!supplied.installedTreePath || supplied.offlineInstall?.exitCode !== 0)) return false;
+  if (name === 'qualifiedRuntimeEnvironment' && (supplied.isolation?.verified !== true || supplied.cleanup?.verified !== true)) return false;
+  return true;
 }
 
 function dimension(status, reason, evidence = null) {
@@ -40,7 +88,9 @@ function dimension(status, reason, evidence = null) {
 function hostEvidenceMatches(evidence, role, repoFacts) {
   const host = evidence?.host;
   const repository = evidence?.repository;
-  return evidence?.recordType === 'dual-host-operational-readiness-evidence'
+  return repoFacts.gitHealthy === true
+    && repoFacts.clean === true
+    && evidence?.recordType === 'dual-host-operational-readiness-evidence'
     && host?.role === role
     && host?.platform === process.platform
     && host?.architecture === process.arch
@@ -56,26 +106,35 @@ function hostEvidenceMatches(evidence, role, repoFacts) {
     && repository?.packageJsonSha256 === repoFacts.packageJsonSha256
     && repository?.lockfileSha256 === repoFacts.lockfileSha256
     && evidence.sourceCommit === repoFacts.head
+    && evidence.sourceRevision?.repositoryCommit === repoFacts.head
     && evidence.packageJsonSha256 === repoFacts.packageJsonSha256
     && evidence.lockfileSha256 === repoFacts.lockfileSha256
     && evidence.toolingSha256 === repoFacts.toolingSha256;
 }
 
-function verifiedDimension(name, supplied) {
-  if (!supplied || !statuses.has(supplied.status)) {
+function verifiedDimension(name, supplied, context = {}) {
+  if (!supplied || !['READY', 'PASS', 'PENDING', 'BLOCKED'].includes(supplied.status)) {
     return dimension('PENDING', `No valid ${name} readiness evidence was supplied`);
   }
-  if (supplied.status !== 'READY') return dimension(supplied.status, supplied.reason ?? `${name} is not ready`, supplied.evidence ?? null);
-  return dimension('PENDING', `${name} supplied READY claim remains pending: no approved producer and verifier exists for dimension-specific actual host evidence`);
+  if (['PENDING', 'BLOCKED'].includes(supplied.status)) return dimension(supplied.status, supplied.reason ?? `${name} is not ready`, supplied.evidence ?? null);
+  if (!context.role || !context.repoFacts || !dimensionProofMatches(name, supplied, context.role, context.repoFacts)) {
+    return dimension('PENDING', `${name} supplied READY claim is not backed by verified host-bound command, control and file evidence`);
+  }
+  return dimension('READY', `${name} verified from current host-bound evidence`, supplied);
 }
 
 function evaluate({ repoRoot, manifestPath, evidencePath }) {
   const role = actualHostRole();
   const evidence = evidencePath && existsSync(evidencePath) ? JSON.parse(readFileSync(evidencePath, 'utf8')) : null;
-  const branch = command('git', ['branch', '--show-current'], repoRoot);
-  const head = command('git', ['rev-parse', 'HEAD'], repoRoot);
-  const remoteHead = command('git', ['rev-parse', 'origin/poc/exp-01'], repoRoot);
-  const clean = command('git', ['status', '--porcelain'], repoRoot) === '';
+  const branchResult = runCommand('git', ['branch', '--show-current'], repoRoot);
+  const headResult = runCommand('git', ['rev-parse', 'HEAD'], repoRoot);
+  const remoteHeadResult = runCommand('git', ['rev-parse', 'origin/poc/exp-01'], repoRoot);
+  const statusResult = runCommand('git', ['status', '--porcelain'], repoRoot);
+  const branch = branchResult.ok ? branchResult.stdout : null;
+  const head = headResult.ok ? headResult.stdout : null;
+  const remoteHead = remoteHeadResult.ok ? remoteHeadResult.stdout : null;
+  const clean = statusResult.ok && statusResult.stdout === '';
+  const gitHealthy = branchResult.ok && headResult.ok && remoteHeadResult.ok && statusResult.ok;
   const lockfilePath = path.join(repoRoot, 'pnpm-lock.yaml');
   const packagePath = path.join(repoRoot, 'package.json');
   const lockfileSha256 = existsSync(lockfilePath) ? sha256File(lockfilePath) : '';
@@ -83,16 +142,21 @@ function evaluate({ repoRoot, manifestPath, evidencePath }) {
   const manifest = manifestPath && existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, 'utf8')) : null;
   const manifestToolingPath = manifest?.sourceRevision?.tooling?.path ? path.resolve(repoRoot, manifest.sourceRevision.tooling.path) : '';
   const manifestToolingSha256 = manifestToolingPath && isInside(repoRoot, manifestToolingPath) && existsSync(manifestToolingPath) ? sha256File(manifestToolingPath) : '';
-  const manifestBound = Boolean(manifest && manifest.sourceCommit === head && manifest.sourceRevision?.repositoryCommit === head && manifest.sourceFiles?.lockfile?.sha256 === lockfileSha256 && manifest.sourceFiles?.packageJson?.sha256 === packageJsonSha256 && manifest.sourceRevision?.tooling?.sha256 === manifestToolingSha256 && manifest.platformSelection?.target?.hostRole === role);
-  const nativeToolchain = Boolean(role && command(process.execPath, ['--version'], repoRoot) === `v${PINNED_NODE}` && command('pnpm', ['--version'], repoRoot) === PINNED_PNPM);
-  const repoFacts = { repoRoot, branch, head, remoteHead, clean, packageJsonSha256, lockfileSha256, toolingSha256: manifestToolingSha256 };
+  const manifestCompatibility = manifest?.dependencyCompatibility ?? {
+    packageJsonSha256: manifest?.sourceFiles?.packageJson?.sha256,
+    lockfileSha256: manifest?.sourceFiles?.lockfile?.sha256,
+  };
+  const manifestBound = Boolean(manifest && manifest.sourceRevision?.repositoryCommit === manifest.sourceCommit && /^[0-9a-f]{64}$/iu.test(manifest.sourceRevision?.tooling?.sha256 ?? '') && manifestCompatibility?.lockfileSha256 === lockfileSha256 && manifestCompatibility?.packageJsonSha256 === packageJsonSha256 && manifest.platformSelection?.target?.hostRole === role);
+  const nativeToolchain = Boolean(role && command(process.execPath, ['--version'], repoRoot) === PINNED_NODE && command('pnpm', ['--version'], repoRoot) === PINNED_PNPM);
+  const repoFacts = { repoRoot, branch, head, remoteHead, clean, gitHealthy, packageJsonSha256, lockfileSha256, toolingSha256: manifestToolingSha256 };
   const evidenceBound = Boolean(role && evidence && hostEvidenceMatches(evidence, role, repoFacts) && manifestBound);
   const supplied = evidence?.dimensions ?? {};
-  const dependency = evidenceBound ? verifiedDimension('dependencyInstallation', supplied.dependencyInstallation) : dimension('PENDING', 'No current host-bound dependency-installation evidence was supplied');
-  const build = evidenceBound ? verifiedDimension('build', supplied.build) : dimension('PENDING', 'No current host-bound build evidence was supplied');
-  const tests = evidenceBound ? verifiedDimension('fullDeterministicTests', supplied.fullDeterministicTests) : dimension('PENDING', 'No current host-bound full deterministic-test evidence was supplied');
-  const runtime = evidenceBound ? verifiedDimension('qualifiedRuntimeEnvironment', supplied.qualifiedRuntimeEnvironment) : dimension('PENDING', 'No current host-bound qualified runtime evidence was supplied');
-  const sync = role && branch === 'poc/exp-01' && clean && head && head === remoteHead && evidenceBound
+  const proofContext = { role, repoFacts };
+  const dependency = evidenceBound ? verifiedDimension('dependencyInstallation', supplied.dependencyInstallation, proofContext) : dimension('PENDING', 'No current host-bound dependency-installation evidence was supplied');
+  const build = evidenceBound ? verifiedDimension('build', supplied.build, proofContext) : dimension('PENDING', 'No current host-bound build evidence was supplied');
+  const tests = evidenceBound ? verifiedDimension('fullDeterministicTests', supplied.fullDeterministicTests, proofContext) : dimension('PENDING', 'No current host-bound full deterministic-test evidence was supplied');
+  const runtime = evidenceBound ? verifiedDimension('qualifiedRuntimeEnvironment', supplied.qualifiedRuntimeEnvironment, proofContext) : dimension('PENDING', 'No current host-bound qualified runtime evidence was supplied');
+  const sync = role && gitHealthy && branch === 'poc/exp-01' && clean && head && head === remoteHead && evidenceBound
     ? dimension('READY', 'Clean branch, remote HEAD, source revision and evidence hashes agree')
     : dimension('BLOCKED', 'Source/evidence synchronization is not proven for the current host and branch');
   const dimensions = {
@@ -127,7 +191,7 @@ function selfTest() {
   console.log(JSON.stringify({ status: 'PASS', scope: 'synthetic readiness status vocabulary and precedence only' }));
 }
 
-export { evaluate, selfTest, verifiedDimension };
+export { evaluate, hostRoleFor, selfTest, verifiedDimension };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const argv = process.argv.slice(2);

@@ -37,6 +37,11 @@ def sha256_file(path: Path) -> str:
     return sha256_bytes(path.read_bytes())
 
 
+def graph_sha256(packages: list[dict], snapshots: list[dict]) -> str:
+    graph = json.dumps({"packages": packages, "snapshots": snapshots}, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return sha256_bytes(graph)
+
+
 def actual_target() -> dict:
     system = platform.system()
     machine = platform.machine().lower()
@@ -210,6 +215,10 @@ def generate(source_commit: str, branch: str, target: dict) -> dict:
         for section in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
         if package_json.get(section)
     }
+    package_json_sha256 = sha256_bytes(package_bytes)
+    lockfile_sha256 = sha256_bytes(lockfile_bytes)
+    dependency_graph_sha256 = graph_sha256(packages, snapshots)
+    tooling_sha256 = sha256_file(Path(__file__).resolve())
     return {
         "schemaVersion": 2,
         "recordType": "EXP-01B-offline-dependency-bundle-preparation",
@@ -223,12 +232,23 @@ def generate(source_commit: str, branch: str, target: dict) -> dict:
             "repositoryCommit": source_commit,
             "tooling": {
                 "path": "scripts/dual-host/generate-offline-dependency-manifest.py",
-                "sha256": sha256_file(Path(__file__).resolve()),
+                "sha256": tooling_sha256,
             },
         },
         "sourceFiles": {
-            "packageJson": {"path": "package.json", "sha256": sha256_bytes(package_bytes), "bytes": len(package_bytes)},
-            "lockfile": {"path": "pnpm-lock.yaml", "sha256": sha256_bytes(lockfile_bytes), "bytes": len(lockfile_bytes)},
+            "packageJson": {"path": "package.json", "sha256": package_json_sha256, "bytes": len(package_bytes)},
+            "lockfile": {"path": "pnpm-lock.yaml", "sha256": lockfile_sha256, "bytes": len(lockfile_bytes)},
+        },
+        "bundleProvenance": {
+            "sourceCommit": source_commit,
+            "branch": branch,
+            "toolingSha256": tooling_sha256,
+        },
+        "dependencyCompatibility": {
+            "packageJsonSha256": package_json_sha256,
+            "lockfileSha256": lockfile_sha256,
+            "graphSha256": dependency_graph_sha256,
+            "target": target,
         },
         "directDependencies": direct,
         "lockfile": {

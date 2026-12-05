@@ -77,6 +77,35 @@
       ]
     }
   },
+  "latestCorrectionObservation": {
+    "recordType": "dual-host-tooling-correction-observation",
+    "baseCommit": "60dbf508beba694ef70da16c22f562bacc81e06b",
+    "host": {
+      "role": "mac-arm64",
+      "platform": "darwin",
+      "architecture": "arm64",
+      "node": "v24.22.3",
+      "pnpm": "12.16.1",
+      "dockerClient": "28.2.2 darwin/arm64",
+      "dockerContext": "desktop-linux",
+      "dockerDaemon": "BLOCKED; daemon socket access was denied by the execution environment"
+    },
+    "checkReadiness": {
+      "status": "BLOCKED",
+      "toolchain": "READY",
+      "dependencyInstallation": "PENDING",
+      "build": "PENDING",
+      "fullDeterministicTests": "PENDING",
+      "qualifiedRuntimeEnvironment": "PENDING",
+      "sourceEvidenceSynchronization": "BLOCKED",
+      "reason": "The current correction tree was dirty and no current host-bound manifest/evidence record was supplied; a generated observation cannot promote readiness."
+    },
+    "dependencyObservation": "The bounded offline relink did not produce usable project root links. Pinned package directories remain in the local pnpm tree, but no dependency installation or target bundle qualification is claimed.",
+    "toolingVerification": "PASS; focused dual-host tooling suite 11/11, syntax checks PASS, check:knowledge PASS, git diff --check PASS",
+    "manifestGeneration": "BLOCKED; pinned PyYAML 5.4.1 was unavailable and no replacement was installed",
+    "bundleTransfer": "NOT_RUN",
+    "gatewayExecution": "NOT_RUN"
+  },
   "policy": {
     "statusVocabulary": [
       "READY",

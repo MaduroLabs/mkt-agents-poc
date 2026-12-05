@@ -1,80 +1,37 @@
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-const forbiddenNames = new Set(['.env', '.npmrc', '.pnpmrc', '.yarnrc', '.yarnrc.yml', 'npmrc', 'credentials.json', 'auth.json', 'token.json']);
+import {
+  assertSafePayloadPath,
+  dependencyCompatibility,
+  integrityForFile,
+  listRegularFiles,
+  safeRelativePath,
+  sha256File,
+  targetArtifactInventory,
+} from './artifact-index.mjs';
 
 function sha256(value) {
   return createHash('sha256').update(value).digest('hex');
-}
-
-async function sha256File(filePath) {
-  return sha256(await fs.readFile(filePath));
-}
-
-function safeRelativePath(relativePath) {
-  if (!relativePath || path.isAbsolute(relativePath) || relativePath.includes('\\')) throw new Error(`unsafe relative path: ${relativePath}`);
-  const normalized = path.posix.normalize(relativePath.replaceAll(path.sep, '/'));
-  if (normalized === '..' || normalized.startsWith('../') || normalized.includes('/../')) throw new Error(`path traversal: ${relativePath}`);
-  return normalized.startsWith('./') ? normalized.slice(2) : normalized;
-}
-
-function assertSafePayloadPath(relativePath) {
-  if (relativePath.split('/').some((name) => forbiddenNames.has(name) || /(?:credential|secret|token|auth)/iu.test(name))) {
-    throw new Error(`credential-like path is not permitted in bundle: ${relativePath}`);
-  }
-}
-
-async function listRegularFiles(root, relative = '') {
-  const entries = [];
-  const directory = path.join(root, relative);
-  const items = (await fs.readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
-  for (const item of items) {
-    const childRelative = safeRelativePath(relative ? `${relative}/${item.name}` : item.name);
-    assertSafePayloadPath(childRelative);
-    const childPath = path.join(root, childRelative);
-    if (item.isSymbolicLink()) throw new Error(`symlink is not permitted: ${childRelative}`);
-    if (item.isDirectory()) entries.push(...await listRegularFiles(root, childRelative));
-    else if (item.isFile()) entries.push({ path: childRelative, bytes: (await fs.stat(childPath)).size, sha256: await sha256File(childPath) });
-    else throw new Error(`unsupported filesystem entry: ${childRelative}`);
-  }
-  return entries;
 }
 
 async function writeJson(filePath, value) {
   await fs.writeFile(filePath, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
 }
 
-function targetRequiredLocators(manifest) {
-  const packages = manifest.lockfile?.packages;
-  const snapshots = manifest.lockfile?.snapshots;
-  const inventory = manifest.platformSelection?.targetArtifactInventory;
-  if (!Array.isArray(packages) || !Array.isArray(snapshots) || !inventory || inventory.status !== 'LOCKFILE_DERIVED') throw new Error('manifest lacks a lockfile-derived target artifact inventory');
-  const required = packages.filter((entry) => entry.platform?.matchesTarget === true).map((entry) => entry.locator);
-  const optional = snapshots.filter((entry) => entry.optional === true).map((entry) => entry.locator);
-  const platformSpecific = packages.filter((entry) => entry.platform?.constrained === true).map((entry) => entry.locator);
-  const excluded = packages.filter((entry) => entry.platform?.matchesTarget === false).map((entry) => entry.locator);
-  for (const [name, expected] of Object.entries({ required, optional, platformSpecific, excluded })) {
-    const declared = inventory[`${name}Locators`];
-    const expectedSet = new Set(expected);
-    const declaredSet = Array.isArray(declared) ? new Set(declared) : new Set();
-    if (!Array.isArray(declared) || expectedSet.size !== expected.length || declaredSet.size !== declared.length || expectedSet.size !== declaredSet.size || [...expectedSet].some((locator) => !declaredSet.has(locator)) || inventory[`${name}Count`] !== expectedSet.size) {
-      throw new Error(`manifest target artifact inventory ${name} set does not match the pinned target graph`);
-    }
-  }
-  return new Set(required);
-}
-
 async function verifyArtifactIndex(indexPath, source, manifest) {
   const index = JSON.parse(await fs.readFile(indexPath, 'utf8'));
-  if (index.schemaVersion !== 1 || index.status !== 'VERIFIED' || !Array.isArray(index.entries) || index.entries.length === 0) {
-    throw new Error('artifact index must be a non-empty VERIFIED index');
+  if (index.schemaVersion !== 1 || index.status !== 'VERIFIED' || index.recordType !== 'EXP-01B-artifact-index' || !Array.isArray(index.entries) || index.entries.length === 0) {
+    throw new Error('artifact index must be a generated, non-empty VERIFIED index');
   }
   const packages = new Map((manifest.lockfile?.packages ?? []).map((entry) => [entry.locator, entry]));
-  const required = targetRequiredLocators(manifest);
+  const required = targetArtifactInventory(manifest).required;
+  const compatibility = dependencyCompatibility(manifest);
+  if (index.targetHostRole !== manifest.platformSelection?.target?.hostRole || index.compatibility?.lockfileSha256 !== compatibility.lockfileSha256) {
+    throw new Error('artifact index compatibility binding does not match the staged manifest');
+  }
   const indexed = new Set();
+  const indexedPaths = new Set();
   if (index.entries.length !== required.size) throw new Error(`artifact index covers ${index.entries.length} locators; ${required.size} are required for the target graph`);
   for (const entry of index.entries) {
     const relative = safeRelativePath(entry.path);
@@ -82,12 +39,16 @@ async function verifyArtifactIndex(indexPath, source, manifest) {
     const sourcePath = path.join(source, relative);
     const stat = await fs.lstat(sourcePath);
     if (!stat.isFile() || stat.isSymbolicLink()) throw new Error(`artifact index path is not a regular file: ${relative}`);
-    if (entry.bytes !== stat.size || entry.sha256 !== await sha256File(sourcePath)) throw new Error(`artifact index digest mismatch: ${relative}`);
+    if (indexed.has(entry.locator) || indexedPaths.has(relative)) throw new Error(`artifact index contains a duplicate locator or payload path: ${entry.locator ?? relative}`);
+    if (entry.bytes !== stat.size || entry.sha256 !== await sha256File(sourcePath) || entry.integrity !== await integrityForFile(sourcePath, entry.integrity)) throw new Error(`artifact index digest mismatch: ${relative}`);
     const packageRecord = packages.get(entry.locator);
     if (indexed.has(entry.locator) || !required.has(entry.locator) || !packageRecord || packageRecord.resolution?.integrity !== entry.integrity) throw new Error(`artifact index does not cover a unique target-required lockfile artifact: ${entry.locator}`);
     indexed.add(entry.locator);
+    indexedPaths.add(relative);
   }
   if (indexed.size !== required.size || [...required].some((locator) => !indexed.has(locator))) throw new Error('artifact index does not cover every target-required lockfile locator');
+  const sourceEntries = await listRegularFiles(source);
+  if (sourceEntries.length !== indexedPaths.size || sourceEntries.some((entry) => !indexedPaths.has(entry.path))) throw new Error('source contains an unindexed payload or artifact index references an absent payload');
   return index;
 }
 
@@ -105,6 +66,7 @@ async function stageBundle(options) {
   if (manifest.provenance?.credentialsIncluded !== false) throw new Error('manifest does not prove credential exclusion');
   if (manifest.platformSelection?.packageIntegrity?.status !== 'PASS') throw new Error('manifest does not prove lockfile package integrity metadata');
   if (!manifest.sourceRevision?.tooling?.sha256) throw new Error('manifest does not bind the portable tooling revision');
+  dependencyCompatibility(manifest);
   const sourceStat = await fs.lstat(source);
   if (!sourceStat.isDirectory() || sourceStat.isSymbolicLink()) throw new Error(`source is not a real directory: ${source}`);
   if (output === source || output.startsWith(`${source}${path.sep}`) || source.startsWith(`${output}${path.sep}`)) throw new Error('source and output must not contain one another');
@@ -114,11 +76,11 @@ async function stageBundle(options) {
   } catch (error) {
     if (error?.code !== 'ENOENT') throw error;
   }
+  const entries = await listRegularFiles(source);
+  const artifactIndex = await verifyArtifactIndex(path.resolve(options.artifactIndex), source, manifest);
   await fs.mkdir(output, { recursive: false, mode: 0o700 });
   const payloadRoot = path.join(output, 'payload');
   await fs.mkdir(payloadRoot, { mode: 0o700 });
-  const entries = await listRegularFiles(source);
-  const artifactIndex = await verifyArtifactIndex(path.resolve(options.artifactIndex), source, manifest);
   for (const entry of entries) {
     const destination = path.join(payloadRoot, safeRelativePath(entry.path));
     await fs.mkdir(path.dirname(destination), { recursive: true, mode: 0o700 });
@@ -145,6 +107,12 @@ async function stageBundle(options) {
     artifactIndexPath: 'artifact-index.json',
     artifactIndexEntries: artifactIndex.entries.length,
   };
+  manifest.bundleProvenance = {
+    sourceCommit: manifest.sourceCommit,
+    branch: manifest.branch,
+    packageJsonSha256: dependencyCompatibility(manifest).packageJsonSha256,
+    lockfileSha256: dependencyCompatibility(manifest).lockfileSha256,
+  };
   const outputManifestPath = path.join(output, 'bundle-manifest.json');
   await writeJson(outputManifestPath, manifest);
   await writeJson(path.join(output, 'provenance.json'), {
@@ -160,6 +128,8 @@ async function stageBundle(options) {
     transferPath: 'requires explicit company-approved registry/cache and transfer path acknowledgment',
     artifactProvenance: 'VERIFIED',
     artifactIndexEntries: artifactIndex.entries.length,
+    bundleSourceCommit: manifest.sourceCommit,
+    dependencyCompatibility: manifest.dependencyCompatibility,
   });
   await writeJson(path.join(output, 'artifact-index.json'), artifactIndex);
   const sums = [
@@ -179,7 +149,10 @@ async function selfTest() {
     const output = path.join(root, 'output');
     const manifestPath = path.join(root, 'manifest.json');
     await fs.mkdir(source, { mode: 0o700 });
-    await fs.writeFile(path.join(source, 'store-file'), 'synthetic package bytes\n', { mode: 0o600 });
+    const payload = Buffer.from('synthetic package bytes\n');
+    await fs.writeFile(path.join(source, 'store-file'), payload, { mode: 0o600 });
+    const integrity = `sha512-${createHash('sha512').update(payload).digest('base64')}`;
+    const lockfileSha256 = '3'.repeat(64);
     await writeJson(manifestPath, {
       schemaVersion: 2,
       recordType: 'EXP-01B-offline-dependency-bundle-preparation',
@@ -188,17 +161,19 @@ async function selfTest() {
       branch: 'synthetic',
       parser: { name: 'PyYAML', version: '5.4.1', api: 'yaml.safe_load_all' },
       toolchainAssumptions: { node: '24.22.3', pnpm: '12.16.1' },
-      sourceRevision: { tooling: { sha256: 'synthetic' } },
+      sourceRevision: { repositoryCommit: '0000000000000000000000000000000000000000', tooling: { sha256: '4'.repeat(64) } },
+      sourceFiles: { packageJson: { sha256: '2'.repeat(64) }, lockfile: { sha256: lockfileSha256 } },
+      dependencyCompatibility: { packageJsonSha256: '2'.repeat(64), lockfileSha256, graphSha256: '5'.repeat(64) },
       provenance: { credentialsIncluded: false, registryAccessPerformed: false },
-      platformSelection: { packageIntegrity: { status: 'PASS' }, targetArtifactInventory: { status: 'LOCKFILE_DERIVED', requiredLocators: ['synthetic@1.0.0'], requiredCount: 1, optionalLocators: [], optionalCount: 0, platformSpecificLocators: [], platformSpecificCount: 0, excludedLocators: [], excludedCount: 0 } },
-      lockfile: { packages: [{ locator: 'synthetic@1.0.0', resolution: { integrity: 'sha512-synthetic' }, platform: { matchesTarget: true } }], snapshots: [{ locator: 'synthetic@1.0.0' }] },
+      platformSelection: { target: { hostRole: 'synthetic' }, packageIntegrity: { status: 'PASS' }, targetArtifactInventory: { status: 'LOCKFILE_DERIVED', requiredLocators: ['synthetic@1.0.0'], requiredCount: 1, optionalLocators: [], optionalCount: 0, platformSpecificLocators: [], platformSpecificCount: 0, excludedLocators: [], excludedCount: 0 } },
+      lockfile: { packages: [{ locator: 'synthetic@1.0.0', resolution: { integrity }, platform: { matchesTarget: true, constrained: false } }], snapshots: [{ locator: 'synthetic@1.0.0' }] },
       bundle: { created: false },
     });
     const artifactIndex = path.join(root, 'artifact-index.json');
-    await writeJson(artifactIndex, { schemaVersion: 1, status: 'VERIFIED', entries: [{ locator: 'synthetic@1.0.0', path: 'store-file', bytes: 24, sha256: sha256(Buffer.from('synthetic package bytes\n')), integrity: 'sha512-synthetic' }] });
+    await writeJson(artifactIndex, { schemaVersion: 1, recordType: 'EXP-01B-artifact-index', status: 'VERIFIED', targetHostRole: 'synthetic', compatibility: { lockfileSha256 }, entries: [{ locator: 'synthetic@1.0.0', path: 'store-file', bytes: payload.length, sha256: sha256(payload), integrity }] });
     process.env.OFFLINE_BUNDLE_CREATE_AUTHORIZED = '1';
     const staged = await stageBundle({ source, output, manifest: manifestPath, artifactIndex, sourceCommit: '0000000000000000000000000000000000000000', branch: 'synthetic' });
-    if (staged.files !== 1 || staged.payloadBytes !== 24) throw new Error('synthetic stage self-test failed');
+    if (staged.files !== 1 || staged.payloadBytes !== payload.length) throw new Error('synthetic stage self-test failed');
     let rejected = false;
     try { safeRelativePath('../escape'); } catch { rejected = true; }
     if (!rejected) throw new Error('path traversal self-test failed');
@@ -217,7 +192,7 @@ const argv = process.argv.slice(2);
 if (argv.includes('--self-test')) {
   await selfTest();
 } else if (argv.includes('--stage')) {
-  console.log(JSON.stringify(await stageBundle({ source: option(argv, '--source'), output: option(argv, '--output'), manifest: option(argv, '--manifest'), sourceCommit: option(argv, '--source-commit'), branch: option(argv, '--branch') }), null, 2));
+    console.log(JSON.stringify(await stageBundle({ source: option(argv, '--source'), output: option(argv, '--output'), manifest: option(argv, '--manifest'), artifactIndex: option(argv, '--artifact-index'), sourceCommit: option(argv, '--source-commit'), branch: option(argv, '--branch') }), null, 2));
 } else {
   console.error('Manifest generation requires the pinned PyYAML generator: python3 scripts/dual-host/generate-offline-dependency-manifest.py --source-commit <sha> --branch <name>');
   console.error('Usage: node scripts/dual-host/create-offline-dependency-bundle.mjs --stage --source <pnpm-store> --output <new-bundle-dir> --manifest <verified-manifest> --artifact-index <verified-artifact-index.json> --source-commit <sha> --branch <name>');

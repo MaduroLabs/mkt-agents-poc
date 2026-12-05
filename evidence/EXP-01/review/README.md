@@ -107,3 +107,9 @@ Ubuntu X01-06 preflight. It records the dependency, exact-image, architecture
 and registry blockers, the child-output sandbox diagnosis, deterministic test
 results and an empty project-owned Docker inventory. No Gateway, provider,
 inference or project-owned Docker resource was started.
+
+`dual-host-tooling-correction-release.json` records RV-DH-01–04, the recovered
+Mac toolchain observation, focused public artifact-index workflow, readiness
+positive/adversarial tests, dependency-gated limitations and the bounded next
+execution prerequisites. It contains no credentials, raw logs, machine-local
+home paths or actual bundle payload.

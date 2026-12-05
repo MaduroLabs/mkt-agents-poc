@@ -954,3 +954,91 @@ SHA-256 `aaf887599b375eb838139843b95c43c83cacad11ab097e683bb3262b8bfafb53`.
 X01-06–17 remain `NOT_RUN`. No external provider calls or AI spending
 occurred. The Hard Budget Validation Gate remains open; no checkpoint
 advancement or merge is claimed.
+
+## EXP-01B dual-host tooling correction release — RV-DH-01–04
+
+This correction release starts from the synchronized `poc/exp-01` recovery
+head `60dbf508beba694ef70da16c22f562bacc81e06b`. The external-volume checkout
+was retained as the writable validation workspace after read-only inspection of
+the two internal alternatives; local changes in every checkout were preserved.
+Native Git fetch and fast-forward-only synchronization completed for `main`
+and `poc/exp-01`. No reset, discard, new branch, Gateway execution or merge
+was performed.
+
+### Correction scope
+
+- RV-DH-01: the staging CLI now passes the required `--artifact-index`
+  argument. The public generator → stage → verify → import workflow passed
+  end-to-end with a synthetic lockfile-derived artifact source.
+- RV-DH-02: `generate-artifact-index.mjs` requires explicit source records for
+  every target-required locator, recomputes lockfile SRI and SHA-256 values,
+  and rejects missing packages, duplicate locators or paths, unindexed files,
+  symlinks, incompatible targets and integrity mismatches. Staging and import
+  independently recheck the generated index; a self-declared `VERIFIED` flag
+  is not accepted as proof.
+- RV-DH-03: readiness now compares the actual pinned Node command output,
+  reports failed Git observations as failed, and requires current host,
+  platform, architecture, source commit, package/lockfile hashes, successful
+  commands, positive controls and matching evidence files before promoting a
+  dimension to `READY`. Positive and adversarial readiness tests passed.
+- RV-DH-04: hardcoded Ubuntu filesystem paths were removed. Mac ARM64 and
+  Ubuntu x86-64 target roles are explicit; bundle source provenance is
+  separate from package/lockfile compatibility, so a compatible bundle may be
+  reused across commits while actual test/runtime evidence remains bound to the
+  exact current source revision.
+
+### Recovered Mac observations
+
+The selected native toolchain was Node `v24.22.3` on Darwin ARM64 with pnpm
+`12.16.1`. The pinned OpenClaw packages are `2026.11.10`, with baseline
+commit `6ea542fd97e2876aa4c871ccc494ed5419a03c5c`. Docker reports client
+`28.2.2 darwin/arm64` in context `desktop-linux`, but daemon socket access was
+denied by the execution environment. A bounded offline relink did not produce
+usable project-root OpenClaw links; the pinned package directories remain in
+the local pnpm tree. No network retry, replacement parser, lifecycle install,
+bundle creation or cross-architecture copy was attempted.
+
+The corrected readiness observation is `BLOCKED`: exact toolchain detection is
+`READY`, dependency/build/full-test/runtime proof is absent, and source/evidence
+synchronization is not proven while the correction tree is dirty. The tracked
+operational record remains Mac `PENDING` and Ubuntu `BLOCKED`; neither host is
+claimed `READY`.
+
+### Verification
+
+| Check | Result |
+| --- | --- |
+| Focused dual-host tooling | `PASS`; 11/11 tests |
+| Public artifact-index workflow | `PASS`; generate → stage → verify → import |
+| Project deterministic tests | `BLOCKED`; 15 passed, 3 dependency-gated module-load failures |
+| Docker lifecycle/transport contract tests | `PASS`; 2 passed, 2 explicit runtime-smoke skips |
+| Node/shell/Python syntax | `PASS` |
+| `check:knowledge` | `PASS`; P0 and all eight knowledge hashes unchanged |
+| `git diff --check` | `PASS` |
+| Pinned manifest generation | `BLOCKED`; PyYAML `5.4.1` unavailable; no replacement installed |
+
+The three project failures were `@openclaw/gateway-client` resolution failures
+after the bounded offline relink, not test assertion failures. The ordinary
+`pnpm test` path was not retried after its supply-chain hook attempted registry
+access in the restricted environment. No Gateway, provider, model, Docker
+runtime, or unreleased X01 scenario ran.
+
+Sanitized correction evidence is
+[`dual-host-tooling-correction-release.json`](../../../evidence/EXP-01/review/dual-host-tooling-correction-release.json);
+the updated integration review is
+[`dual-host-tooling-integration-review.json`](../../../evidence/EXP-01/review/dual-host-tooling-integration-review.json).
+
+### Next bounded execution
+
+The next execution requires Coordinator approval and a native Ubuntu x86-64
+host with Node `24.22.3`, pnpm `12.16.1`, pinned PyYAML `5.4.1`, a clean
+checkout, and an authorized Linux amd64 package-artifact source. Its records
+must cover every target-required lockfile locator; the generator must recompute
+lockfile SRI and payload SHA-256 values before staging. Mac ARM64 and Ubuntu
+x86-64 stores remain separate, and `node_modules` must not cross architectures.
+The actual Linux bundle is not created or transferred in this correction
+release. Work stops at **Pending Coordinator Dual-Host Tooling Review**.
+
+X01-01–04 remain `PASS` within accepted scope; X01-05 remains `BLOCKED` with
+the six accepted scenarios; X01-06–17 remain `NOT_RUN`; and the Hard Budget
+Validation Gate remains `OPEN`.
