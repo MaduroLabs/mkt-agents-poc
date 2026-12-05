@@ -23,7 +23,7 @@ function requiredOption(argv, name) {
 
 async function command(bin, args, cwd, env = process.env) {
   try {
-    const result = await execFile(bin, args, { cwd, env, encoding: 'utf8', maxBuffer: 1024 * 1024 });
+    const result = await execFile(bin, args, { cwd, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
     return { ok: true, exitCode: 0, stdout: result.stdout.trim(), stderr: result.stderr.trim() };
   } catch (error) {
     return { ok: false, exitCode: Number.isInteger(error?.status) ? error.status : null, stdout: String(error?.stdout ?? '').trim(), stderr: String(error?.stderr ?? '').trim() };
