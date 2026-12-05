@@ -51,11 +51,11 @@
     "nodeSyntax": "PASS",
     "shellSyntax": "PASS",
     "pythonSyntax": "PASS",
-    "dependencyFreeToolingRegression": "PASS; 12/12 focused dual-host tests",
+    "dependencyFreeToolingRegression": "PASS; 13/13 focused dual-host tests, including authorized VERIFIED_OFFLINE_INSTALL hydration regression",
     "completeDeterministicSuite": "PASS; pnpm test 84/84 after pinned Mac dependency restoration",
     "cleanOfflineMacInstall": "PASS; fresh temporary workspace installed from populated Mac CAS and public imports passed 2/2",
     "initialOfflineStoreGap": "BLOCKED; clean offline attempt rejected missing @lydell/node-pty@1.2.0-beta.18 before authorized cache population",
-    "storeCompatibilityBoundary": "PASS_IN_CODE; archive-only staged bundles carry NOT_VERIFIED store status and hydration refuses them",
+    "storeCompatibilityBoundary": "PASS_IN_CODE; archive-only staged bundles carry NOT_VERIFIED store status and foundation-release hydration is unconditionally blocked before verifier/import/pnpm",
     "readinessProducerBoundary": "PASS_IN_CODE; no approved producer means complete synthetic/self-declared claims remain PENDING",
     "manifestInventoryBinding": "PASS_IN_CODE; incomplete lockfile inventories cannot bind readiness or pass archive generation/import",
     "manifestGeneration": "BLOCKED; pinned PyYAML 5.4.1 unavailable on recovered Mac; no replacement installed",
@@ -71,7 +71,12 @@
       "forgedReadyClaim": "PASS; remains PENDING without positive proof"
     },
     "knowledgeCheck": "PASS",
-    "gitDiffCheck": "PASS"
+    "gitDiffCheck": "PASS",
+    "deferredFoundationCapabilities": [
+      "actual bundle hydration",
+      "independent lockfile provenance verification",
+      "host readiness qualification"
+    ]
   },
   "actualReadiness": {
     "record": "docs/poc/dual-host-readiness.json",
@@ -90,7 +95,7 @@
     "gatewayOrProviderExecution": "NOT_RUN"
   },
   "nextExecution": {
-    "status": "PENDING COORDINATOR FINAL PR CLOSURE REVIEW",
+    "status": "PENDING COORDINATOR FINAL MERGE APPROVAL",
     "linuxAmd64Bundle": "NOT_CREATED_OR_TRANSFERRED",
     "requiredEvidence": "native Ubuntu x86-64 package-artifact source with reviewed records, recomputed lockfile SRI and payload SHA-256 checks",
     "architectureSeparation": "Mac ARM64 and Ubuntu x86-64 dependency stores remain separate; node_modules is not portable"

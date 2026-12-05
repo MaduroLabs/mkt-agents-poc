@@ -135,6 +135,24 @@
     },
     "gatewayExecution": "NOT_RUN"
   },
+  "finalMergeGateObservation": {
+    "recordType": "foundation-hydration-deferred-observation",
+    "sourceCommitBeforeCorrection": "2782a30625fe99070a621905942cc4a7c78e5e82",
+    "hydration": {
+      "status": "BLOCKED_UNCONDITIONALLY",
+      "authorization": "OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1 remains insufficient",
+      "manifestStatus": "VERIFIED_OFFLINE_INSTALL remains insufficient",
+      "executionBoundary": "Stops before verifier/import, Git observation and pnpm installation",
+      "regression": "PASS; complete synthetic 454-entry manifest and payload supplied, fake pnpm was not invoked, destination store was not created"
+    },
+    "deferred": [
+      "actual bundle hydration",
+      "independent lockfile provenance verification",
+      "host readiness qualification"
+    ],
+    "bundleTransfer": "NOT_RUN",
+    "gatewayExecution": "NOT_RUN"
+  },
   "policy": {
     "statusVocabulary": [
       "READY",

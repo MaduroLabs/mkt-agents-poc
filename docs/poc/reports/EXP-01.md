@@ -1115,3 +1115,32 @@ The next state is **Pending Coordinator Final PR Closure Review**. X01-01–04
 remain `PASS` within accepted scope; X01-05 remains `BLOCKED` with six accepted
 scenarios; X01-06–17 remain `NOT_RUN`; and the Hard Budget Validation Gate
 remains `OPEN`.
+
+## Final merge-gate correction — hydration deferred
+
+The foundation release now disables actual bundle hydration unconditionally.
+The gated hydration command stops before verifier/import or `pnpm install`,
+including when an authorized caller supplies a fully populated synthetic
+`VERIFIED_OFFLINE_INSTALL` manifest. The regression constructs the complete
+454-entry manifest and payload fixture, supplies
+`OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1`, and verifies that neither the fake
+`pnpm` command nor the destination store is touched.
+
+Preparation tooling remains available for archive indexing, staging and
+manifest-and-payload verification. Actual bundle hydration, independent
+lockfile provenance verification, and host readiness qualification are
+deferred to subsequent PRs; this correction does not implement them. The
+Mac CAS offline-install observation remains Mac-only and does not qualify a
+Linux amd64 bundle or cross-architecture store. No dependency bundle was
+created or transferred.
+
+Final verification for this correction is recorded in
+[`final-merge-gate-correction.json`](../../../evidence/EXP-01/review/final-merge-gate-correction.json).
+The full deterministic suite remains `84/84`; the dual-host tooling suite is
+now `13/13` after adding the authorized-manifest hydration regression;
+`check:knowledge` and `git diff --check` remain `PASS`.
+The official experiment state remains unchanged: X01-01–04 are `PASS` within
+accepted scope, X01-05 is `BLOCKED` with six accepted scenarios, X01-06–17 are
+`NOT_RUN`, and the Hard Budget Validation Gate is `OPEN`. No Gateway or
+provider scenario ran. The next state is **Pending Coordinator Final Merge
+Approval**.

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -eu
 
-# Draft only. It performs no fallback, registry access or lifecycle execution.
-# Actual hydration requires explicit owner authorization and a new disposable store.
+# Foundation release gate. It performs no fallback, registry access or lifecycle
+# execution. Actual hydration is deferred until a later release supplies
+# independently verified store compatibility and host-bound evidence.
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 PRIMARY_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd -P)
@@ -133,22 +134,15 @@ NODE
   printf '%s\n' '#!/usr/bin/env bash' 'if [ "$1" = --version ]; then echo 12.16.1; exit 0; fi' 'for ((i=1;i<=$#;i++)); do if [ "${!i}" = --store-dir ]; then j=$((i+1)); target=${!j}; fi; done' '[ -f "$target/synthetic-file" ] || exit 9' 'echo pnpm >> "$MOCK_LOG"' 'exit 0' > "$tmp/bin/pnpm"
   chmod 700 "$tmp/bin/git" "$tmp/bin/pnpm"
   test_pnpm="$tmp/bin/pnpm"
-  MOCK_HEAD="$mock_head" MOCK_LOG="$log" OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1 bash "$SCRIPT_DIR/hydrate-offline-dependencies-gated.sh" --workspace "$workspace" --bundle-dir "$bundle" --store-dir "$store" --expected-manifest-sha256 "$manifest_sha" --expected-payload-index-sha256 "$index_sha" --node-bin "$test_node" --pnpm-bin "$test_pnpm" --git-bin "$tmp/bin/git" >/dev/null
-  [ "$(sed -n '1p' "$log")" = pnpm ] && [ -f "$store/synthetic-file" ] || { echo '{"status":"FAIL","reason":"real verifier did not copy output before pnpm"}'; exit 1; }
-  : > "$tmp/invalid.log"
-  if MOCK_HEAD="$mock_head" MOCK_LOG="$tmp/invalid.log" OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1 bash "$SCRIPT_DIR/hydrate-offline-dependencies-gated.sh" --workspace "$workspace" --bundle-dir "$bundle" --store-dir "$tmp/invalid-store" --expected-manifest-sha256 "0000000000000000000000000000000000000000000000000000000000000000" --expected-payload-index-sha256 "$index_sha" --node-bin "$test_node" --pnpm-bin "$test_pnpm" --git-bin "$tmp/bin/git" >/dev/null 2>&1; then
-    echo '{"status":"FAIL","reason":"invalid manifest hash was accepted"}'; exit 1
+  deferred_output="$tmp/deferred-output.log"
+  if MOCK_HEAD="$mock_head" MOCK_LOG="$log" OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1 bash "$SCRIPT_DIR/hydrate-offline-dependencies-gated.sh" --workspace "$workspace" --bundle-dir "$bundle" --store-dir "$store" --expected-manifest-sha256 "$manifest_sha" --expected-payload-index-sha256 "$index_sha" --node-bin "$test_node" --pnpm-bin "$test_pnpm" --git-bin "$tmp/bin/git" >"$deferred_output" 2>&1; then
+    echo '{"status":"FAIL","reason":"authorized VERIFIED_OFFLINE_INSTALL hydration was not blocked"}'; exit 1
   fi
-  [ ! -s "$tmp/invalid.log" ] && [ ! -e "$tmp/invalid-store" ] || { echo '{"status":"FAIL","reason":"validation failure invoked a tool or populated the destination"}'; exit 1; }
-  printf 'corrupted\n' > "$bundle/payload/synthetic-file"
-  : > "$tmp/failure.log"
-  if MOCK_HEAD="$mock_head" MOCK_LOG="$tmp/failure.log" OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1 bash "$SCRIPT_DIR/hydrate-offline-dependencies-gated.sh" --workspace "$workspace" --bundle-dir "$bundle" --store-dir "$tmp/failure-store" --expected-manifest-sha256 "$manifest_sha" --expected-payload-index-sha256 "$index_sha" --node-bin "$test_node" --pnpm-bin "$test_pnpm" --git-bin "$tmp/bin/git" >/dev/null 2>&1; then
-    echo '{"status":"FAIL","reason":"real verifier rejected payload corruption but hydration reported success"}'; exit 1
-  fi
-  [ ! -s "$tmp/failure.log" ] && [ ! -e "$tmp/failure-store" ] || { echo '{"status":"FAIL","reason":"real verifier failure invoked pnpm or left the destination"}'; exit 1; }
+  grep -q 'actual offline dependency hydration is deferred beyond the foundation release' "$deferred_output" || { echo '{"status":"FAIL","reason":"hydration block did not identify the deferred foundation capability"}'; exit 1; }
+  [ ! -s "$log" ] && [ ! -e "$store" ] || { echo '{"status":"FAIL","reason":"deferred hydration invoked a tool or populated the destination"}'; exit 1; }
   trap - EXIT
   rm -rf "$tmp"
-  echo '{"status":"PASS","scope":"real JS verifier import before mocked pnpm, payload-corruption failure cleanup and no-invocation-on-invalid-input"}'
+  echo '{"status":"PASS","scope":"authorized fully populated VERIFIED_OFFLINE_INSTALL manifest remains blocked before verifier/import/pnpm"}'
 }
 
 while [ "$#" -gt 0 ]; do
@@ -168,6 +162,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ "${OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED:-}" = "1" ] || fail_blocked 'OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1 is required'
+fail_blocked 'actual offline dependency hydration is deferred beyond the foundation release; no manifest status can authorize installation'
 [ -n "$WORKSPACE" ] && [ -d "$WORKSPACE" ] || fail_blocked '--workspace must be an existing isolated checkout'
 [ -n "$BUNDLE_DIR" ] && [ -d "$BUNDLE_DIR" ] || fail_blocked '--bundle-dir must be an existing staged bundle directory'
 [ -n "$STORE_DIR" ] || fail_blocked '--store-dir is required'

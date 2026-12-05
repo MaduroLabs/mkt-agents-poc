@@ -119,3 +119,10 @@ Mac installation, the initial missing-CAS observation, the subsequent clean
 offline-install proof, the archive-versus-store boundary, the no-producer
 readiness rule and the remaining Linux/provenance limitations. It contains no
 credentials, raw logs, machine-local home paths or dependency bundle payload.
+
+`final-merge-gate-correction.json` records the unconditional foundation
+release hydration block, the authorized fully populated
+`VERIFIED_OFFLINE_INSTALL` synthetic regression, the retained archive-only
+preparation boundary, and the deferred actual hydration, independent lockfile
+provenance verification and host readiness qualification. It contains no
+credentials, raw logs, machine-local home paths or dependency bundle payload.

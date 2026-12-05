@@ -79,6 +79,12 @@ test('all promoted tools pass dependency-free self-tests', () => {
   }
 });
 
+test('foundation release blocks authorized hydration with a fully verified-offline manifest', () => {
+  const result = run('bash', [path.join(tools, 'hydrate-offline-dependencies-gated.sh'), '--self-test']);
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  assert.match(result.stdout, /authorized fully populated VERIFIED_OFFLINE_INSTALL manifest remains blocked before verifier\/import\/pnpm/u);
+});
+
 test('bundle verifier accepts a bound synthetic payload', () => {
   const role = hostRole();
   assert.ok(role, 'test host must be native macOS ARM64 or Ubuntu x86-64');

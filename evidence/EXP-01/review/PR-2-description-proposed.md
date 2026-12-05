@@ -20,8 +20,10 @@ Historical evidence and official dispositions are preserved:
   changed and lifecycle scripts were disabled.
 - RV-DH-05 boundary: verified package archives are explicitly distinct from a
   usable pnpm content-addressable store. Archive-only staged bundles carry
-  `storeCompatibility: NOT_VERIFIED`; gated hydration refuses them until a
-  separate `VERIFIED_OFFLINE_INSTALL` result exists.
+  `storeCompatibility: NOT_VERIFIED`; actual bundle hydration is now
+  unconditionally disabled in this foundation release. No authorization flag
+  or self-declared `VERIFIED_OFFLINE_INSTALL` manifest can enable package
+  installation.
 - RV-DH-06 boundary: no approved actual-host evidence producer exists in this
   release. Synthetic, failed-observation and self-declared readiness claims
   remain `PENDING` or `BLOCKED`.
@@ -33,10 +35,14 @@ Historical evidence and official dispositions are preserved:
 ## Verification
 
 - `pnpm test`: **84/84 PASS**.
-- `pnpm test:dual-host-tooling`: **12/12 PASS**.
+- `pnpm test:dual-host-tooling`: **13/13 PASS**.
 - Clean temporary Mac workspace: authorized cache population followed by
   `pnpm install --offline --frozen-lockfile --ignore-scripts`; public SDK
   imports **2/2 PASS**.
+- Hydration regression: a fully populated synthetic
+  `VERIFIED_OFFLINE_INSTALL` manifest with explicit authorization is blocked
+  before verifier/import or `pnpm`; the fake installer is not invoked and no
+  destination store is created.
 - Docker lifecycle contract tests: **2 PASS, 1 explicit runtime-smoke skip**.
 - `pnpm check:knowledge`: **PASS**; P0 and all eight knowledge inputs unchanged.
 - `git diff --check`: **PASS**.
@@ -50,6 +56,8 @@ Mac CAS only; it does not validate a Linux amd64 store or dependency bundle.
 
 - No Gateway, provider, inference, Docker runtime or X01-05–17 execution.
 - No Linux amd64 dependency bundle creation or transfer.
+- Actual bundle hydration, independent lockfile provenance verification and
+  host readiness qualification are deferred to subsequent PRs.
 - No production installer, managed provisioning, runtime evidence producer or
   final platform qualification.
 - Pinned PyYAML `5.4.1` remains unavailable on Mac, so no new repository
@@ -60,7 +68,8 @@ Mac CAS only; it does not validate a Linux amd64 store or dependency bundle.
 - `docs/poc/reports/EXP-01.md`
 - `docs/poc/dual-host-readiness.json`
 - `evidence/EXP-01/review/foundation-closure-preparation.json`
+- `evidence/EXP-01/review/final-merge-gate-correction.json`
 - `evidence/EXP-01/review/dual-host-tooling-integration-review.json`
 
-The next state is **Pending Coordinator Final PR Closure Review**. This PR
-does not merge itself or advance any experiment checkpoint.
+The next state is **Pending Coordinator Final Merge Approval**. This PR does
+not merge itself or advance any experiment checkpoint.
