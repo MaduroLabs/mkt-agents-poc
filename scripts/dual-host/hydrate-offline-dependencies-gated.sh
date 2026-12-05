@@ -179,7 +179,8 @@ case "$WORKSPACE/" in "$PRIMARY_ROOT/"*) fail_blocked 'primary checkout cannot b
 [ -f "$WORKSPACE/.poc-offline-hydration-isolated" ] || fail_blocked 'workspace isolation marker is required'
 WORKSPACE_COMMIT=$("$GIT_BIN" -C "$WORKSPACE" rev-parse HEAD 2>/dev/null) || fail_blocked 'workspace Git revision could not be verified'
 [ -n "$WORKSPACE_COMMIT" ] || fail_blocked 'workspace Git revision is empty'
-[ -z "$("$GIT_BIN" -C "$WORKSPACE" status --porcelain -- 2>/dev/null)" ] || fail_blocked 'workspace has uncommitted changes'
+WORKSPACE_STATUS=$("$GIT_BIN" -C "$WORKSPACE" status --porcelain -- . ':(exclude).poc-offline-hydration-isolated' 2>/dev/null) || fail_blocked 'workspace status could not be verified'
+[ -z "$WORKSPACE_STATUS" ] || fail_blocked 'workspace has uncommitted changes'
 BUNDLE_DIR=$(canonical_dir "$BUNDLE_DIR")
 case "$BUNDLE_DIR/" in "$PRIMARY_ROOT/"*) fail_blocked 'bundle must be outside the primary checkout';; esac
 reject_primary_or_overlap "$BUNDLE_DIR" "$WORKSPACE"
