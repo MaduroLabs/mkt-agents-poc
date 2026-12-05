@@ -1229,3 +1229,41 @@ provisioning, corporate transfer or merge was performed. X01-01–04 remain
 `PASS`, X01-05 remains `BLOCKED` with six accepted scenarios, X01-06–17 remain
 `NOT_RUN`, and the Hard Budget Validation Gate remains `OPEN`. The next state
 is **Final Coordinator PR #3 Review**.
+
+## PR #3 final closure corrections — RV-DH-10 and RV-DH-11
+
+The producer proof no longer declares a network mode. It records only the
+offline resolver command (`pnpm --offline --frozen-lockfile --ignore-scripts`)
+and explicitly leaves network-boundary observation to the target verifier.
+The retained bundle was not regenerated, and its manifest and archive hashes
+are unchanged.
+
+The direct verifier now requires a successful Git root observation, an exact
+HEAD match to `--source-commit`, and clean tracked, untracked and ignored
+source status. The only excluded path is the approved
+`.poc-offline-hydration-isolated` marker. Git command failures, dirty tracked
+files and untracked source files are rejected before archive extraction or
+installation. Focused dual-host coverage is `17/17 PASS`, including these
+clean-checkout and failed-Git regressions.
+
+The final verifier run used target revision
+`eb43566cf21bc4a56c11b1eee64d838818dccfaf` in a separate Linux amd64
+container with Docker networking disabled. Kernel isolation, the independent
+manifest digest, archive hashes and sizes, store/cache inventories, network
+negative control, offline frozen installation with lifecycle scripts disabled,
+public SDK imports and `pnpm test`, `pnpm test:dual-host-tooling` and
+`pnpm check:knowledge` all passed. The complete deterministic suite on the
+Mac development checkout passed `84/84`; `check:knowledge` and
+`git diff --check` passed.
+
+The durable retained-bundle handoff is
+[`offline-provisioning-handoff.md`](../../../evidence/EXP-01/review/offline-provisioning-handoff.md).
+It records `/private/tmp/mkt-dual-host-offline-provisioning.95AguZ/bundle-v10`,
+the exact manifest, archive and `SHA256SUMS` digests, the pinned Linux
+bootstrap prerequisites, and the exact Ubuntu verifier command. No corporate
+transfer, native Ubuntu qualification, Gateway runtime or X01-06–17 execution
+was performed. Mac ARM64 and Linux amd64 stores remain separate. The official
+experiment disposition is unchanged: X01-01–04 remain `PASS`, X01-05 remains
+`BLOCKED` with six accepted scenarios, X01-06–17 remain `NOT_RUN`, and the
+Hard Budget Validation Gate remains `OPEN`. The next state is **Final
+Coordinator Merge Approval**.

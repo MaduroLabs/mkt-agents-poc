@@ -6,7 +6,7 @@
   "repository": "MaduroLabs/mkt-agents-poc",
   "branch": "poc/dual-host-offline-provisioning",
   "bundleProducerRevision": "374e66ddb5f54e92ec8a73b47fed89a40a7bfc5f",
-  "testedTargetRevision": "aea9b0a1407b11ba063106d88702ce3cb96e8546",
+  "testedTargetRevision": "eb43566cf21bc4a56c11b1eee64d838818dccfaf",
   "scope": {
     "targetHostRole": "ubuntu-x64",
     "targetOs": "linux",
@@ -83,6 +83,13 @@
   },
   "independentVerifier": {
     "cleanLinuxAmd64Container": true,
+    "targetCheckout": {
+      "rootObserved": true,
+      "headObserved": "eb43566cf21bc4a56c11b1eee64d838818dccfaf",
+      "statusObserved": "CLEAN",
+      "ignoredMarkerExcluded": ".poc-offline-hydration-isolated",
+      "trackedOrUntrackedSourceChanges": "REJECTED"
+    },
     "targetPlatform": {
       "os": "linux",
       "architecture": "x64"
@@ -138,7 +145,7 @@
     "node": "v24.22.3 ARM64",
     "pnpm": "12.16.1",
     "projectTests": "84/84 PASS",
-    "dualHostToolingTests": "16/16 PASS",
+    "dualHostToolingTests": "17/17 PASS",
     "dockerLifecycleTests": "3/3 PASS",
     "checkKnowledge": "PASS",
     "gitDiffCheck": "PASS",
@@ -154,6 +161,12 @@
       "Run the gated verifier with a clean isolated checkout and new store and metadata-cache destinations outside the checkout.",
       "Keep Linux amd64 stores separate from Mac ARM64 stores and never copy node_modules across architectures."
     ]
+  },
+  "durableHandoff": {
+    "path": "evidence/EXP-01/review/offline-provisioning-handoff.md",
+    "retainedBundlePath": "/private/tmp/mkt-dual-host-offline-provisioning.95AguZ/bundle-v10",
+    "bundleRegenerated": false,
+    "corporateTransfer": "NOT_PERFORMED"
   },
   "deferred": [
     "Native physical Ubuntu qualification",
