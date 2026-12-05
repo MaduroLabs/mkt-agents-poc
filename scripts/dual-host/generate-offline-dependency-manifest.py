@@ -73,10 +73,11 @@ def sorted_value(value):
 
 
 def locator_parts(locator: str) -> tuple[str, str | None]:
-    at = locator.rfind("@")
+    base_locator = locator.split("(", 1)[0]
+    at = base_locator.rfind("@")
     if at <= 0:
-        return locator, None
-    return locator[:at], locator[at + 1 :].split("(", 1)[0]
+        return base_locator, None
+    return base_locator[:at], base_locator[at + 1 :]
 
 
 def as_list(value):
@@ -116,6 +117,7 @@ def normalize_entry(document: int, locator, metadata, kind: str) -> dict:
         "document": document,
         "kind": kind,
         "locator": locator,
+        "packageLocator": locator.split("(", 1)[0] if kind == "snapshot" else None,
         "name": name,
         "version": version,
         "rawMetadata": sorted_value(metadata),

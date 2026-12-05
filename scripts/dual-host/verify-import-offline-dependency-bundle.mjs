@@ -113,7 +113,7 @@ function assertTargetArtifactInventory(manifest) {
     if (typeof entry.platform?.matchesTarget !== 'boolean') throw new Error(`package target compatibility is missing: ${entry.locator}`);
   }
   const snapshotLocators = new Set(snapshots.map((entry) => entry.locator));
-  if (snapshotLocators.size !== snapshots.length || snapshots.some((entry) => !packageLocators.has(entry.locator))) throw new Error('snapshot inventory is not bound to the package graph');
+  if (snapshotLocators.size !== snapshots.length || snapshots.some((entry) => !packageLocators.has(entry.packageLocator ?? entry.locator))) throw new Error('snapshot inventory is not bound to the package graph');
   const required = new Set(packages.filter((entry) => entry.platform.matchesTarget === true).map((entry) => entry.locator));
   const optional = new Set(snapshots.filter((entry) => entry.optional === true).map((entry) => entry.locator));
   const platformSpecific = new Set(packages.filter((entry) => entry.platform.constrained === true).map((entry) => entry.locator));
