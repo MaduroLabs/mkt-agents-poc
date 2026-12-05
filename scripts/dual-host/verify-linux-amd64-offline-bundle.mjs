@@ -61,7 +61,7 @@ function validateTarVerboseListing(listing, pathValidator, label) {
   for (const line of listing.split('\n').map((value) => value.trimEnd()).filter(Boolean)) {
     const type = line[0];
     if (!['-', 'd'].includes(type)) throw new Error(`${label} contains an unsafe tar entry type: ${line}`);
-    const match = line.match(/^[^\s]+(?:\s+[^\s]+){2}\s+\d+\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+(.+)$/u)
+    const match = line.match(/^[^\s]+(?:\s+[^\s]+){2}\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+(.+)$/u)
       ?? line.match(/^[^\s]+(?:\s+[^\s]+){7}\s+(.+)$/u);
     if (!match) throw new Error(`${label} verbose listing could not be parsed safely: ${line}`);
     const normalized = pathValidator(match[1]);
