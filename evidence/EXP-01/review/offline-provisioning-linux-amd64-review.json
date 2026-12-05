@@ -1,0 +1,143 @@
+{
+  "schemaVersion": 1,
+  "recordType": "EXP-01B-linux-amd64-offline-provisioning-review",
+  "status": "PASS_SCOPED_EMULATED_LINUX_AMD64",
+  "observedAt": "2026-12-05",
+  "repository": "MaduroLabs/mkt-agents-poc",
+  "branch": "poc/dual-host-offline-provisioning",
+  "sourceCommit": "374e66ddb5f54e92ec8a73b47fed89a40a7bfc5f",
+  "scope": {
+    "targetHostRole": "ubuntu-x64",
+    "targetOs": "linux",
+    "targetCpu": "x64",
+    "targetLibc": "glibc",
+    "producerDistribution": "debian-12",
+    "emulated": true,
+    "nativeUbuntuReadiness": "PENDING",
+    "corporateTransfer": "NOT_PERFORMED",
+    "gatewayRuntimeScenarios": "NOT_RUN"
+  },
+  "macProducer": {
+    "hostOs": "darwin",
+    "hostCpu": "arm64",
+    "node": "v24.22.3",
+    "pnpm": "12.16.1",
+    "dockerContext": "desktop-linux",
+    "dockerDesktop": "4.42.0",
+    "dockerEngine": "28.2.2",
+    "dockerServer": "linux/arm64",
+    "amd64Execution": "PASS",
+    "nodeImage": "node:24.22.3-bookworm-slim@sha256:e0e989b967dacc279681ed81774b2ce9eeebbb0efb8e0c427573235bebf1eda1",
+    "manifestImage": "python:3.9-slim-bullseye@sha256:2d9d670c924fc332b15d9565e24a2b76ba781e51ea3eb8305ccbf7c86f3f88be"
+  },
+  "dependencyCompatibility": {
+    "lockfileSha256": "31f614c6029dd028cf77f10c9d9af83a2d8dd0e39ca539765bb478efb770694d",
+    "packageJsonSha256": "8862ec3b37d5f92afeb7b69912f55aed07d9404ae3b41c7a97ea0ec7e74f1c1c",
+    "graphSha256": "1fd34993ed74752938dd1490b3cd8b5a5dfa0422a6583ee439839f20fe71e325",
+    "lockfileDocuments": 2,
+    "importers": 2,
+    "packages": 454,
+    "snapshots": 454,
+    "requiredTargetArtifacts": 366,
+    "missingPackageIntegrity": 0,
+    "packageIntegrity": "PASS",
+    "openclaw": "2026.11.10",
+    "gatewayClient": "2026.11.10",
+    "gatewayProtocol": "2026.11.10"
+  },
+  "bundle": {
+    "location": "private temporary staging outside Git; not transferred",
+    "totalBytes": 695340257,
+    "store": {
+      "format": "pnpm-v11-content-addressable-store",
+      "contentBytes": 580431153,
+      "archiveBytes": 653127680,
+      "archiveSha256": "b199ed06519c1d088fd5365ad4ef2de8f87ab5cf91dec51624f00180c1497d09",
+      "entryCount": 40233
+    },
+    "metadataCache": {
+      "format": "pnpm-v12-metadata-cache",
+      "contentBytes": 33277589,
+      "archiveBytes": 33617920,
+      "archiveSha256": "a5ea4bc69032041e4f50f6da66531465ddd391d9a81582b451d9206abcd254d7",
+      "entryCount": 422
+    },
+    "bundleManifestSha256": "699f840e98b9e4c53358996be2cae329cb1c7caecdd9b3fbc0c9d8148b811580",
+    "sha256SumsSha256": "bd4deec3bc1fa67228dff084258c860e3850209df39f52a626d2d3df9ec52ac9",
+    "credentialsIncluded": false,
+    "archiveOnly": false,
+    "hostLocalPnpmProjectsExcluded": true
+  },
+  "producerProof": {
+    "populationMode": "authorized-registry",
+    "registryAccess": "authorized and completed in isolated amd64 container",
+    "lifecycleScripts": "disabled with --ignore-scripts",
+    "offlineInstall": "PASS",
+    "offlineInstallExitCode": 0,
+    "offlineNetworkMode": "none",
+    "cleanWorkspace": true,
+    "publicSdkImports": "PASS",
+    "publicSdkImportedSymbols": 7,
+    "pnpmStoreStatus": "PASS"
+  },
+  "independentVerifier": {
+    "cleanLinuxAmd64Container": true,
+    "networkMode": "none",
+    "networkNegativeControl": "PASS",
+    "offlineFrozenInstall": "PASS",
+    "offlineInstallExitCode": 0,
+    "lifecycleScripts": "disabled",
+    "publicSdkImports": "PASS",
+    "deterministicCommands": [
+      "pnpm test",
+      "pnpm test:dual-host-tooling",
+      "pnpm check:knowledge"
+    ],
+    "deterministicResult": "PASS"
+  },
+  "gatedHydrationSmoke": {
+    "status": "PASS",
+    "authorizedCaller": true,
+    "isolatedWorkspace": true,
+    "freshStoreDestination": true,
+    "freshMetadataCacheDestination": true,
+    "actualVerifierInvoked": true,
+    "hydratedStoreObserved": true,
+    "installedTargetTreeObserved": true
+  },
+  "macVerification": {
+    "node": "v24.22.3 ARM64",
+    "pnpm": "12.16.1",
+    "projectTests": "84/84 PASS",
+    "dualHostToolingTests": "13/13 PASS",
+    "dockerLifecycleTests": "3/3 PASS",
+    "checkKnowledge": "PASS",
+    "gitDiffCheck": "PASS",
+    "syntaxChecks": "PASS"
+  },
+  "transferInstructions": {
+    "approvedPathRequired": true,
+    "corporateTransfer": "deferred",
+    "steps": [
+      "Transfer the complete bundle directory only through an approved company path.",
+      "Run sha256sum -c SHA256SUMS before use.",
+      "Use Node v24.22.3 and pnpm 12.16.1.",
+      "Run the gated verifier with a clean isolated checkout and new store and metadata-cache destinations outside the checkout.",
+      "Keep Linux amd64 stores separate from Mac ARM64 stores and never copy node_modules across architectures."
+    ]
+  },
+  "deferred": [
+    "Native physical Ubuntu qualification",
+    "Independent lockfile provenance verification on the target host",
+    "Approved corporate transfer",
+    "Gateway runtime scenarios X01-05 through X01-17",
+    "Production provisioning or architecture work"
+  ],
+  "officialExperimentDisposition": {
+    "X01-01–04": "PASS",
+    "X01-05": "BLOCKED; six accepted scenarios",
+    "X01-06–17": "NOT_RUN",
+    "hardBudgetValidationGate": "OPEN",
+    "windowsFirstStrategy": "UNCHANGED"
+  }
+}

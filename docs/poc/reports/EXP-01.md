@@ -1144,3 +1144,45 @@ accepted scope, X01-05 is `BLOCKED` with six accepted scenarios, X01-06–17 are
 `NOT_RUN`, and the Hard Budget Validation Gate is `OPEN`. No Gateway or
 provider scenario ran. The next state is **Pending Coordinator Final Merge
 Approval**.
+
+## EXP-01B actual Linux amd64 offline provisioning — scoped emulated result
+
+This increment produces the first real reusable Linux amd64 pnpm dependency
+bundle. The producer and verifier ran in isolated `linux/amd64` containers on
+the Mac ARM64 Docker host, using Node `v24.22.3`, pnpm `12.16.1`, OpenClaw
+`2026.11.10`, the pinned lockfile and authorized registry access. This is
+eligible evidence for Linux amd64 artifact preparation and scoped offline
+installation only; it is not native Ubuntu qualification.
+
+The bundle contains a genuine pnpm v11 content-addressable store and the pnpm
+v12 metadata cache required by the offline resolver. The lockfile-derived
+inventory bound 454 packages, 454 snapshots, two importers and 366 required
+Linux amd64 target artifacts, with no missing package-integrity records. The
+store archive contains 40,233 files and 580,431,153 content bytes; the metadata
+cache contains 422 files and 33,277,589 content bytes. The complete staged
+bundle is 695,340,257 bytes. It remains outside Git and was not transferred
+into the corporate environment.
+
+The producer proof passed a clean offline frozen-lockfile installation with
+`--ignore-scripts`, public SDK imports and `pnpm store status`. A separate clean
+Linux amd64 container with networking disabled independently verified checksums,
+store/cache inventories, network denial, offline installation, public SDK
+imports and the deterministic project/tooling/knowledge commands. The public
+gated hydration path also passed against new store and metadata-cache
+destinations. The complete sanitized record, including archive checksums and
+exact source binding, is [`offline-provisioning-linux-amd64-review.json`](../../../evidence/EXP-01/review/offline-provisioning-linux-amd64-review.json).
+
+Mac ARM64 readiness is recorded independently: native Node `v24.22.3`, pnpm
+`12.16.1`, 84/84 project tests, 13/13 dual-host tooling tests, 3/3 Docker
+lifecycle tests, `check:knowledge` and `git diff --check` all passed. Native
+Ubuntu readiness remains `PENDING` until the physical Ubuntu host is qualified.
+No dependency stores were copied across architectures, and no Gateway runtime
+scenario ran.
+
+The next execution requires an approved transfer path, checksum verification,
+the exact pinned toolchain, a clean physical Ubuntu x86-64 checkout, separate
+new store/cache destinations, and independent target-host verification. The
+official experiment disposition is unchanged: X01-01–04 remain `PASS`, X01-05
+remains `BLOCKED` with six accepted scenarios, X01-06–17 remain `NOT_RUN`, and
+the Hard Budget Validation Gate remains `OPEN`. The next state is **Pending
+Coordinator Offline Provisioning Review**.
