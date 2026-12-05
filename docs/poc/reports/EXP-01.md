@@ -1267,3 +1267,44 @@ experiment disposition is unchanged: X01-01–04 remain `PASS`, X01-05 remains
 `BLOCKED` with six accepted scenarios, X01-06–17 remain `NOT_RUN`, and the
 Hard Budget Validation Gate remains `OPEN`. The next state is **Final
 Coordinator Merge Approval**.
+
+## EXP-01 X01-06 least-privilege runtime validation — bounded attempt
+
+The Mac verification environment was restored with Node `v24.22.3`, pnpm
+`12.16.1`, OpenClaw `2026.11.10`, and the existing Docker lifecycle layers. The
+retained Linux amd64 bundle was copied to
+`/private/tmp/mkt-exp01-x0106-offline-provisioning/bundle-v10` outside Git;
+all entries in `SHA256SUMS` passed after the copy. The accepted bundle was not
+regenerated and no cross-architecture dependency store or `node_modules` was
+copied.
+
+The current-source runtime image was requalified as
+`mkt-agents-exp01b:node-24.22.3-pnpm-12.16.1` with image ID
+`sha256:4527b05cdbfa6ff96139737b8465c3449c42822edc0fc5de0ae5ea8968b12bae`.
+Verify-only, transport smoke, and a fresh isolation probe passed. The Docker
+evidence is scoped Linux ARM64 evidence on the Mac Docker host, not native
+Ubuntu qualification.
+
+Exactly one standalone X01-06 attempt ran:
+`x01-06-1796465240213`. Authentication and readiness passed with protocol 4,
+the least-privileged operator identity and `operator.read`/`operator.write`
+scopes; a separate admin identity gate also passed. Advertised health,
+`agents.list`, `sessions.list`, `models.list`, `sessions.create`, `config.get`,
+and `config.patch` methods were observed, and the read-only contract checks
+passed. The attempt then failed closed at the `sessions.create` write positive
+control: the response contract was invalid and the subsequent list had no
+owned session row. No provider request occurred and owned-resource cleanup
+completed.
+
+Because the positive control failed, the guarded forbidden `config.patch`,
+malformed-parameter rejection, and independent configuration-integrity checks
+were not run. The runtime attempt was not retried. This is a scoped `FAIL`
+attempt, not an X01-06 acceptance claim; the official experiment disposition
+remains `NOT_RUN` pending Coordinator review. The sanitized record is
+[`x0106-least-privilege-runtime-review.json`](../../../evidence/EXP-01/review/x0106-least-privilege-runtime-review.json).
+
+The official dispositions remain unchanged: X01-01–04 are `PASS` within
+accepted scope, X01-05 is `BLOCKED` with six accepted scenarios, X01-07–17 are
+`NOT_RUN`, and the Hard Budget Validation Gate remains `OPEN`. No X01-05 retry,
+later experiment scenario, corporate transfer, native Ubuntu qualification or
+merge was performed. The next state is **Pending Coordinator X01-06 Review**.
