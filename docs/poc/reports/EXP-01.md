@@ -1186,3 +1186,46 @@ official experiment disposition is unchanged: X01-01–04 remain `PASS`, X01-05
 remains `BLOCKED` with six accepted scenarios, X01-06–17 remain `NOT_RUN`, and
 the Hard Budget Validation Gate remains `OPEN`. The next state is **Pending
 Coordinator Offline Provisioning Review**.
+
+## PR #3 final corrections — direct verifier and archive-bound evidence
+
+The retained bundle was not regenerated. The direct Linux verifier now requires
+`OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1`, an independently supplied
+`--expected-manifest-sha256`, and an exact `--source-commit` for the tested
+target checkout. Before installation or public-import tests it independently
+observes the Linux kernel network namespace: all non-loopback interfaces are
+down, IPv4 route count is zero, and every observed IPv6 route is loopback-only.
+The CLI argument, environment label and failed registry request are not used
+as substitutes for that boundary.
+
+Both retained archive SHA-256 values and byte sizes are now required in and
+checked against the verified bundle manifest before extraction. Tar listings
+are checked in both GNU and BSD formats, and unsafe entry types, traversal and
+duplicate canonical paths fail closed before extraction. Focused dual-host
+coverage is now `16/16 PASS`, including authorization, independent-digest,
+archive-type, traversal, duplicate and archive-drift adversarial cases.
+
+The final clean Linux amd64 run used the retained bundle manifest digest
+`699f840e98b9e4c53358996be2cae329cb1c7caecdd9b3fbc0c9d8148b811580`. The
+bundle producer revision is `374e66ddb5f54e92ec8a73b47fed89a40a7bfc5f`, while
+the tested target revision is `aea9b0a1407b11ba063106d88702ce3cb96e8546`;
+their package, lockfile and graph compatibility hashes agree. The target
+observed Linux/x64 platform, kernel isolation, network negative control,
+checksum and archive inventories, offline frozen install with lifecycle
+scripts disabled, public SDK imports and deterministic commands all passed.
+The public gated wrapper also passed with separate clean workspace, store and
+metadata-cache destinations.
+
+The retained bundle remains outside Git and was not transferred. Physical
+Ubuntu qualification remains `PENDING`. Offline bootstrap still requires a
+Linux x64 Node `v24.22.3` runtime or approved base image, a Linux-compatible
+pnpm `12.16.1` executable or complete Corepack payload, Git, tar and
+`sha256sum`, plus an approved transfer path. Mac ARM64 stores and
+`node_modules` must remain separate. The sanitized correction record is
+[`offline-provisioning-linux-amd64-review.json`](../../../evidence/EXP-01/review/offline-provisioning-linux-amd64-review.json).
+
+No native Ubuntu qualification, Gateway runtime, X01-06–17, production
+provisioning, corporate transfer or merge was performed. X01-01–04 remain
+`PASS`, X01-05 remains `BLOCKED` with six accepted scenarios, X01-06–17 remain
+`NOT_RUN`, and the Hard Budget Validation Gate remains `OPEN`. The next state
+is **Final Coordinator PR #3 Review**.

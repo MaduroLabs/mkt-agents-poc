@@ -5,14 +5,14 @@
   "observedAt": "2026-12-05",
   "repository": "MaduroLabs/mkt-agents-poc",
   "branch": "poc/dual-host-offline-provisioning",
-  "sourceCommit": "374e66ddb5f54e92ec8a73b47fed89a40a7bfc5f",
+  "bundleProducerRevision": "374e66ddb5f54e92ec8a73b47fed89a40a7bfc5f",
+  "testedTargetRevision": "aea9b0a1407b11ba063106d88702ce3cb96e8546",
   "scope": {
     "targetHostRole": "ubuntu-x64",
     "targetOs": "linux",
     "targetCpu": "x64",
     "targetLibc": "glibc",
     "producerDistribution": "debian-12",
-    "emulated": true,
     "nativeUbuntuReadiness": "PENDING",
     "corporateTransfer": "NOT_PERFORMED",
     "gatewayRuntimeScenarios": "NOT_RUN"
@@ -74,7 +74,8 @@
     "lifecycleScripts": "disabled with --ignore-scripts",
     "offlineInstall": "PASS",
     "offlineInstallExitCode": 0,
-    "offlineNetworkMode": "none",
+    "offlineResolver": "pnpm --offline --frozen-lockfile --ignore-scripts",
+    "networkIsolation": "not claimed by producer; independently observed by target verifier",
     "cleanWorkspace": true,
     "publicSdkImports": "PASS",
     "publicSdkImportedSymbols": 7,
@@ -82,7 +83,18 @@
   },
   "independentVerifier": {
     "cleanLinuxAmd64Container": true,
-    "networkMode": "none",
+    "targetPlatform": {
+      "os": "linux",
+      "architecture": "x64"
+    },
+    "networkIsolation": {
+      "status": "PASS",
+      "mechanism": "kernel-network-namespace",
+      "ipv4RouteCount": 0,
+      "ipv6RouteCount": 3,
+      "activeNonLoopbackInterfaces": []
+    },
+    "independentlySuppliedManifestDigest": "699f840e98b9e4c53358996be2cae329cb1c7caecdd9b3fbc0c9d8148b811580",
     "networkNegativeControl": "PASS",
     "offlineFrozenInstall": "PASS",
     "offlineInstallExitCode": 0,
@@ -105,11 +117,28 @@
     "hydratedStoreObserved": true,
     "installedTargetTreeObserved": true
   },
+  "ubuntuBootstrap": {
+    "toolchainIndependentlyAvailable": "NOT_QUALIFIED_ON_PHYSICAL_UBUNTU",
+    "observedInVerifier": {
+      "node": "v24.22.3",
+      "pnpm": "12.16.1",
+      "git": "available",
+      "tar": "available",
+      "checksumUtility": "required"
+    },
+    "remainingArtifacts": [
+      "Linux x64 Node v24.22.3 runtime or approved offline base image",
+      "Linux-compatible pnpm 12.16.1 executable or complete Corepack payload",
+      "Git, tar and sha256sum on the physical Ubuntu target",
+      "Approved transfer path for the retained bundle and bootstrap artifacts"
+    ],
+    "architectureRule": "Do not copy Mac ARM64 node_modules or dependency stores to Ubuntu x86-64"
+  },
   "macVerification": {
     "node": "v24.22.3 ARM64",
     "pnpm": "12.16.1",
     "projectTests": "84/84 PASS",
-    "dualHostToolingTests": "13/13 PASS",
+    "dualHostToolingTests": "16/16 PASS",
     "dockerLifecycleTests": "3/3 PASS",
     "checkKnowledge": "PASS",
     "gitDiffCheck": "PASS",
