@@ -140,11 +140,12 @@ async function provision(argv) {
   const storePath = await requireCommand('pnpm', ['store', 'path', '--store-dir', storeRoot], workspace, 'pnpm store path');
   const normalizedStorePath = path.resolve(storePath);
   if (path.basename(normalizedStorePath) !== STORE_VERSION || path.dirname(normalizedStorePath) !== storeRoot) throw new Error(`expected pnpm ${STORE_VERSION} store below --store-dir; found ${normalizedStorePath}`);
-  const storeEntries = await inventory(normalizedStorePath);
+  let storeEntries = await inventory(normalizedStorePath);
   if (storeEntries.length === 0) throw new Error('pnpm content-addressable store is empty');
   const metadataEntries = await inventory(metadataRoot);
   if (!metadataEntries.some((entry) => entry.path.startsWith('v12/metadata/'))) throw new Error('pnpm metadata cache is empty or not from v12');
   const proof = await cleanOfflineProof({ workspace, storeRoot, metadataRoot });
+  storeEntries = await inventory(normalizedStorePath);
   await fs.mkdir(output, { recursive: false, mode: 0o700 });
   const archive = path.join(output, 'pnpm-store.tar');
   const tar = await command('tar', ['-cf', archive, '--exclude', `${STORE_VERSION}/projects`, '-C', storeRoot, STORE_VERSION], workspace);
