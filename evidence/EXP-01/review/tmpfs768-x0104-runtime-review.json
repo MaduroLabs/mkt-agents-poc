@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "recordType": "exp-01b-tmpfs-capacity-correction",
+  "workspace": "/Users/maduro/Developer/mkt-agents-poc",
+  "branch": "poc/exp-01",
+  "approvedDeviation": {
+    "path": "/tmp",
+    "previousSize": "64m",
+    "approvedSize": "768m",
+    "otherLimitsChanged": false,
+    "securityFlagsPreserved": true
+  },
+  "policyInspection": {
+    "tmpfs": {
+      "/tmp": "rw,noexec,nosuid,nodev,size=768m,uid=10001,gid=10001,mode=700",
+      "/run": "rw,noexec,nosuid,nodev,size=16m,uid=10001,gid=10001,mode=700",
+      "/workspace/.poc-local": "rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=700",
+      "/workspace/evidence/EXP-01": "rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=700"
+    },
+    "memory": 2147483648,
+    "memorySwap": 3221225472,
+    "nanoCpus": 2000000000,
+    "pidsLimit": 256,
+    "networkMode": "none",
+    "readOnlyRootfs": true,
+    "user": "10001:10001",
+    "capDrop": ["ALL"],
+    "securityOptions": ["no-new-privileges:true"],
+    "logConfig": {"type": "json-file", "max-size": "5m", "max-file": "2"},
+    "restart": "no",
+    "hostMounts": []
+  },
+  "verification": {
+    "deterministicTests": "71/71 PASS",
+    "knowledge": "PASS",
+    "diffCheck": "PASS",
+    "initialProbeAttempt": {
+      "runId": "probe-only-1796231050401",
+      "status": "BLOCKED_FAIL_CLOSED",
+      "reason": "valid probe evidence was returned without a probe-only status/exit code, so the host launcher returned 78; no Gateway ran"
+    },
+    "correctedProbeAttempt": {
+      "runId": "probe-only-1796231112999",
+      "status": "PASS",
+      "exitCode": 0,
+      "proofValid": true,
+      "mandatoryProbesPassed": true,
+      "ownedContainersAfter": 0,
+      "ownedVolumesAfter": 0
+    }
+  },
+  "imageRequalification": {
+    "previousProjectImageId": "sha256:3a3d012ea398e8efaf61b0016a969341c0ed372820842b3007a7c0249297fa77",
+    "qualifiedProjectImageId": "sha256:4591619995ac672b3724617170590cc46760f274f8b30a4d6e20efcd56597e6e",
+    "baseImageDigest": "sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530",
+    "architecture": "arm64",
+    "os": "linux",
+    "sizeBytes": 418651088,
+    "change": "Layered only the reviewed runtime-boundary policy file onto the existing qualified image; dependencies and package versions were reused."
+  },
+  "x0104Attempt": {
+    "runId": "x01-04-1796231151194",
+    "status": "BLOCKED_BEFORE_GATEWAY_STARTUP",
+    "hostExitCode": 78,
+    "runtimeExitCode": 78,
+    "imageIdUsed": "sha256:3a3d012ea398e8efaf61b0016a969341c0ed372820842b3007a7c0249297fa77",
+    "freshProofValid": true,
+    "failure": "The reused image contained the prior runtime-boundary.json, while the host proof digest represented the newly edited policy template. Runtime correctly rejected the stale profile proof before Gateway startup.",
+    "gatewayStarted": false,
+    "gatewayPid": null,
+    "providerRequests": 0,
+    "cleanup": {
+      "containerRemoved": true,
+      "ownedContainersAfter": 0,
+      "ownedVolumesAfter": 0,
+      "inventorySuccessful": true
+    },
+    "automaticRetry": false
+  },
+  "x0105": {
+    "status": "NOT_RUN",
+    "reason": "X01-04 did not reach Gateway startup and automatic retries are prohibited."
+  },
+  "x0106": {
+    "status": "NOT_RUN",
+    "reason": "The X01-05 conditional exception does not apply; the observed blocker was stale image/profile binding, not an unsupported authentication scenario."
+  },
+  "runtimeCapacityAfterCorrection": {
+    "status": "NOT_VERIFIED",
+    "reason": "No second Gateway attempt was made, so absence of the prior plugin source-capture error was not claimed."
+  },
+  "dockerAfterState": {
+    "images": 3,
+    "activeContainers": 0,
+    "volumes": 0,
+    "buildCache": "5.257GB",
+    "hostAvailableDisk": "58GiB"
+  },
+  "prohibitedActions": {
+    "dockerDesktopSettingsChanged": false,
+    "externalProviderCalls": 0,
+    "aiSpending": 0,
+    "gatewayRetry": false,
+    "x0105OrX0106Execution": false
+  }
+}

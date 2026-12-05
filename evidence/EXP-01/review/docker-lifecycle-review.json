@@ -1,0 +1,119 @@
+{
+  "recordType": "reviewed-docker-execution-boundary-corrections",
+  "experiment": "EXP-01B",
+  "reviewedHead": "f87a60ce34b2a53e744d912afb806a9146a57819",
+  "scope": [
+    "RV-EXP01-10",
+    "RV-EXP01-11",
+    "RV-EXP01-12",
+    "RV-EXP01-13",
+    "RV-EXP01-14"
+  ],
+  "status": "PREPARED_NOT_EXECUTED",
+  "gatewayExecuted": false,
+  "inferenceExecuted": false,
+  "projectImage": {
+    "reference": "mkt-agents-exp01b:node-24.22.3-pnpm-12.16.1",
+    "id": "sha256:354ffa527459e72bd72932a7d7d258ca05409c43fde28fb0a1d283fe5b7978b6",
+    "repoDigest": "mkt-agents-exp01b@sha256:354ffa527459e72bd72932a7d7d258ca05409c43fde28fb0a1d283fe5b7978b6",
+    "os": "linux",
+    "architecture": "arm64",
+    "baseImage": "node:24.22.3-bookworm-slim",
+    "baseDigest": "sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530",
+    "sizeBytes": 418569660
+  },
+  "profile": {
+    "template": "docker/exp-01b/runtime-boundary.json",
+    "sha256": "a7da7dcf00cc26d9f1e1967bc0e3a7b7c85eae775cc2487942d0c6f902e1f350"
+  },
+  "resourcePolicy": {
+    "memory": "2g",
+    "memorySwap": "3g",
+    "cpus": "2",
+    "pidsLimit": 256,
+    "logDriver": "json-file",
+    "logOptions": { "max-size": "5m", "max-file": "2" },
+    "restart": "no",
+    "network": "none",
+    "publishedPorts": false,
+    "hostMounts": false,
+    "user": "10001:10001",
+    "readOnlyRoot": true,
+    "capDrop": "ALL",
+    "noNewPrivileges": true,
+    "tmpfsTargets": [
+      "/tmp",
+      "/run",
+      "/workspace/.poc-local",
+      "/workspace/evidence/EXP-01"
+    ],
+    "implicitPull": false
+  },
+  "currentAttempt": {
+    "runId": "lifecycle-smoke-1796138707915",
+    "attemptId": "docker-lifecycle-9da7a3d3-e095-48ee-8f0a-996829210eaf",
+    "status": "PASS",
+    "proofAccepted": true,
+    "probeExitCode": 0,
+    "probeResults": {
+      "loopbackTcp": true,
+      "privateUnixIpc": true,
+      "filesystemNotifications": true,
+      "workerDescendantCommunication": true,
+      "noNonLoopbackInterfaces": true,
+      "noDefaultRoute": true,
+      "ownedPathPositiveControl": true,
+      "hostCredentialPathsAbsent": true,
+      "protectedFixturePolicyDenied": true,
+      "socketPathWithinLimit": true
+    },
+    "nonLoopbackObservation": "ENETUNREACH under network-none with no configured non-loopback address or route",
+    "protectedFixtureObservation": "EACCES",
+    "socketPathBytes": 57,
+    "socketPathMarginBytes": 46,
+    "evidenceExportedBeforeContainerExit": true,
+    "successFixtureExitCode": 0,
+    "failureFixtureExitCode": 23,
+    "containerExitCode": 0,
+    "timedOut": false,
+    "capturedLogBytes": 2317
+  },
+  "priorCorrectionObservation": {
+    "status": "BLOCKED_FAIL_CLOSED",
+    "reason": "Initial smoke wrapper used a different fallback attempt ID than the launcher",
+    "gatewayExecuted": false,
+    "cleanupVerified": true,
+    "notReusedAsSuccess": true
+  },
+  "cleanup": {
+    "ownedContainerRemoved": true,
+    "remainingOwnedContainers": 0,
+    "remainingOwnedVolumes": 0,
+    "projectImageRetained": true,
+    "globalPruneExecuted": false
+  },
+  "resourceObservation": {
+    "dockerContext": "desktop-linux",
+    "dockerVersion": "28.2.2",
+    "engine": "linux/aarch64",
+    "projectImageSize": "1.84GB reported by Docker",
+    "containerSample": "0.00% CPU and 0B post-exit memory sample; the synthetic process completed before the stats sample stabilized",
+    "buildCache": "6.746GB observed before and after; retained because ownership is not established",
+    "beforeAndAfterOwnedInventory": "one project image, zero containers, zero volumes"
+  },
+  "verification": {
+    "node": "v24.22.3 ARM64",
+    "pnpm": "12.16.1",
+    "hostDeterministicTests": "35/35 PASS",
+    "containerBuildVerification": "34 PASS, 0 FAIL, 1 SKIP (macOS-only launcher guard)",
+    "knowledge": "PASS",
+    "gitDiffCheck": "PASS"
+  },
+  "limitations": [
+    "No OpenClaw Gateway startup, authenticated hello, provider request or inference was executed.",
+    "This is Linux ARM64 container evidence, not native macOS, Windows or Ubuntu compatibility evidence.",
+    "X01-04 remains unreleased; X01-05–17 remain NOT_RUN.",
+    "The raw per-run Docker state remains ignored; this record is the reviewed sanitized summary."
+  ],
+  "rawEvidenceSummary": "evidence/EXP-01/docker/lifecycle-smoke-1796138707915/docker-preparation.json"
+}

@@ -1,0 +1,22 @@
+(version 1)
+
+; Candidate EXP-01B profile retained for historical analysis only. It is not a
+; qualified fail-closed execution boundary: allow-default leaves unspecified
+; resources permitted, and the explicit rules below do not establish default
+; inbound/bind or filesystem confinement. The launcher must reject this file.
+; A dedicated isolated execution environment is required before Gateway launch.
+(allow default)
+(deny network-outbound)
+(allow network-outbound (remote ip "localhost:*"))
+(allow network-bind (local ip "localhost:*"))
+(allow network-inbound (local ip "localhost:*"))
+(allow network-bind
+  (local unix-socket (subpath (param "ISOLATED_ROOT"))))
+(allow network-outbound
+  (remote unix-socket (subpath (param "ISOLATED_ROOT"))))
+
+; The only protected-file denial used by the probe is a synthetic fixture
+; created for this attempt. These profile parameters are never broad paths.
+(deny file-read* (subpath (param "PROTECTED_ROOT")))
+(deny file-read* (subpath (param "USER_OPENCLAW_ROOT")))
+(deny file-read* (subpath (param "USER_KEYCHAIN_ROOT")))

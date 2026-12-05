@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "recordType": "EXP-01-dual-host-tooling-integration-review",
+  "reviewedBaseline": "60dbf508beba694ef70da16c22f562bacc81e06b",
+  "branch": "poc/exp-01",
+  "scope": [
+    "RV-DH-01 public CLI artifact-index staging, verification and import",
+    "RV-DH-02 lockfile-derived target artifact coverage and package-content integrity",
+    "RV-DH-03 fail-closed host-bound readiness evidence",
+    "RV-DH-04 Mac ARM64 and Ubuntu x86-64 portability and compatible-commit reuse",
+    "RV-DH-05 package archives versus usable pnpm content-addressable store",
+    "RV-DH-06 synthetic/self-declared readiness prevention",
+    "RV-DH-07 independent lockfile-bound provenance claims"
+  ],
+  "promotedTooling": [
+    "scripts/dual-host/generate-offline-dependency-manifest.py",
+    "scripts/dual-host/create-offline-dependency-bundle.mjs",
+    "scripts/dual-host/verify-import-offline-dependency-bundle.mjs",
+    "scripts/dual-host/artifact-index.mjs",
+    "scripts/dual-host/generate-artifact-index.mjs",
+    "scripts/dual-host/hydrate-offline-dependencies-gated.sh",
+    "scripts/dual-host/check-readiness.mjs",
+    "scripts/dual-host/README.md",
+    "test/dual-host-tooling.test.mjs",
+    "docs/poc/dual-host-readiness.json"
+  ],
+  "portableContract": {
+    "hostRoles": [
+      "mac-arm64",
+      "ubuntu-x64"
+    ],
+    "node": "24.22.3",
+    "pnpm": "12.16.1",
+    "openclaw": "2026.11.10",
+    "manifestBindings": [
+      "repository commit",
+      "package.json SHA-256",
+      "pnpm-lock.yaml SHA-256",
+      "generator source SHA-256",
+      "target OS/CPU/libc",
+      "lockfile package integrity",
+      "verified artifact index and payload checksums"
+    ],
+    "authorizationGuards": [
+      "OFFLINE_BUNDLE_CREATE_AUTHORIZED=1",
+      "OFFLINE_BUNDLE_IMPORT_AUTHORIZED=1",
+      "OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1"
+    ]
+  },
+  "verification": {
+    "nodeSyntax": "PASS",
+    "shellSyntax": "PASS",
+    "pythonSyntax": "PASS",
+    "dependencyFreeToolingRegression": "PASS; 13/13 focused dual-host tests, including authorized VERIFIED_OFFLINE_INSTALL hydration regression",
+    "completeDeterministicSuite": "PASS; pnpm test 84/84 after pinned Mac dependency restoration",
+    "cleanOfflineMacInstall": "PASS; fresh temporary workspace installed from populated Mac CAS and public imports passed 2/2",
+    "initialOfflineStoreGap": "BLOCKED; clean offline attempt rejected missing @lydell/node-pty@1.2.0-beta.18 before authorized cache population",
+    "storeCompatibilityBoundary": "PASS_IN_CODE; archive-only staged bundles carry NOT_VERIFIED store status and foundation-release hydration is unconditionally blocked before verifier/import/pnpm",
+    "readinessProducerBoundary": "PASS_IN_CODE; no approved producer means complete synthetic/self-declared claims remain PENDING",
+    "manifestInventoryBinding": "PASS_IN_CODE; incomplete lockfile inventories cannot bind readiness or pass archive generation/import",
+    "manifestGeneration": "BLOCKED; pinned PyYAML 5.4.1 unavailable on recovered Mac; no replacement installed",
+    "manifestOnlyVerification": "NOT_RUN; actual manifest generation is parser-gated; synthetic public workflow passed",
+    "negativeControls": {
+      "missingArtifactIndex": "PASS; rejected",
+      "corruptedPayloadChecksum": "PASS; rejected",
+      "incompatiblePlatform": "PASS; rejected",
+      "mismatchedLockfileBinding": "PASS; readiness remained BLOCKED",
+      "partialArtifactIndex": "PASS; rejected",
+      "unindexedPayload": "PASS; rejected by staging/import coverage checks",
+      "failedGitObservation": "PASS; cannot produce clean or READY",
+      "forgedReadyClaim": "PASS; remains PENDING without positive proof"
+    },
+    "knowledgeCheck": "PASS",
+    "gitDiffCheck": "PASS",
+    "deferredFoundationCapabilities": [
+      "actual bundle hydration",
+      "independent lockfile provenance verification",
+      "host readiness qualification"
+    ]
+  },
+  "actualReadiness": {
+    "record": "docs/poc/dual-host-readiness.json",
+    "mac-arm64": "PENDING",
+    "ubuntu-x64": "BLOCKED",
+    "preparationDoesNotEstablishReadiness": true
+  },
+  "macRecoveryObservation": {
+    "hostRole": "mac-arm64",
+    "node": "v24.22.3 ARM64",
+    "pnpm": "12.16.1",
+    "dockerClient": "28.2.2 darwin/arm64",
+    "dockerDaemon": "BLOCKED; daemon socket access denied",
+    "checkReadiness": "BLOCKED; toolchain observed, dependency/build/test/runtime proof absent and source synchronization not proven",
+    "rootDependencyLinks": "ABSENT after bounded offline relink; no network retry",
+    "gatewayOrProviderExecution": "NOT_RUN"
+  },
+  "nextExecution": {
+    "status": "PENDING COORDINATOR FINAL MERGE APPROVAL",
+    "linuxAmd64Bundle": "NOT_CREATED_OR_TRANSFERRED",
+    "requiredEvidence": "native Ubuntu x86-64 package-artifact source with reviewed records, recomputed lockfile SRI and payload SHA-256 checks",
+    "architectureSeparation": "Mac ARM64 and Ubuntu x86-64 dependency stores remain separate; node_modules is not portable"
+  },
+  "limitations": [
+    "No dependency installation, build, Gateway, provider, model, Docker runtime, or unreleased X01 scenario was executed.",
+    "The local generated manifest and observations remain ignored preparation state and are not committed evidence.",
+    "Package registry tarball provenance and native installed-tree integrity remain unverified until an authorized host supplies a bound artifact index and installation evidence."
+  ],
+  "experimentState": {
+    "x0101_x0104": "PASS within accepted scope",
+    "x0105": "BLOCKED; six accepted authentication scenarios",
+    "x0106_x0117": "NOT_RUN",
+    "hardBudgetValidationGate": "OPEN"
+  }
+}

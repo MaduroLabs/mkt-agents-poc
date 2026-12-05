@@ -1,0 +1,111 @@
+{
+  "recordType": "reviewed-docker-final-corrections-and-runtime-attempt",
+  "experiment": "EXP-01B",
+  "reviewedHead": "64b73fd36a7e37e982bb6e209b282021f6a717bf",
+  "scope": [
+    "RV-EXP01-15",
+    "RV-EXP01-16",
+    "RV-EXP01-17",
+    "X01-04 conditional release"
+  ],
+  "corrections": {
+    "RV-EXP01-15": "PASS within tested scope",
+    "RV-EXP01-16": "PASS within tested scope",
+    "RV-EXP01-17": "PASS within tested scope",
+    "deterministicTests": "35/35 PASS",
+    "lifecycleTests": "3/3 PASS",
+    "knowledge": "PASS",
+    "imageReplacementRequired": true,
+    "replacementReason": "RV-EXP01-17 runtime-entrypoint probe-exit gate had to be included in the qualified image",
+    "replacementImageQualified": true
+  },
+  "qualifiedProjectImage": {
+    "reference": "mkt-agents-exp01b:node-24.22.3-pnpm-12.16.1",
+    "id": "sha256:d376d3d7bc6a551c1b442810319ce63527775c762fab14908a9c72cbc3d10c31",
+    "repoDigest": "mkt-agents-exp01b@sha256:d376d3d7bc6a551c1b442810319ce63527775c762fab14908a9c72cbc3d10c31",
+    "sizeBytes": 418571141,
+    "os": "linux",
+    "architecture": "arm64",
+    "baseImage": "node:24.22.3-bookworm-slim",
+    "baseDigest": "sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530",
+    "pullPolicy": "never"
+  },
+  "resourcePolicy": {
+    "memory": "2g",
+    "memorySwap": "3g",
+    "cpus": "2",
+    "pidsLimit": 256,
+    "network": "none",
+    "user": "10001:10001",
+    "readOnlyRoot": true,
+    "hostMounts": false,
+    "publishedPorts": false,
+    "logDriver": "json-file",
+    "logOptions": { "max-size": "5m", "max-file": "2" },
+    "restart": "no"
+  },
+  "executionLock": {
+    "mechanism": "atomic private lock directory",
+    "concurrencyRegression": "PASS"
+  },
+  "negativeLifecycle": {
+    "hostLauncherExitCode": 78,
+    "syntheticContainerExitCode": 23,
+    "missingEvidence": "rejected",
+    "malformedEvidence": "rejected",
+    "truncatedEvidence": "rejected",
+    "cleanup": "verified"
+  },
+  "x0104Attempt": {
+    "runId": "x01-04-1796142018065",
+    "attemptId": "docker-x01-04-c50ccbe7-4ee6-4fad-8bb3-eeb1b521d0a3",
+    "status": "BLOCKED_BEFORE_GATEWAY_STARTUP",
+    "containerExitCode": 78,
+    "probeExitCode": 0,
+    "proofValid": true,
+    "runtimeStarted": false,
+    "gatewayPid": null,
+    "boundAddress": null,
+    "authenticatedHello": null,
+    "readiness": null,
+    "mockProviderRequests": 0,
+    "blocker": "OpenClaw package lifecycle is incomplete; --help refused under the read-only root with EROFS and reported that package scripts must be enabled before retry",
+    "unreviewedLifecycleScriptsExecuted": false,
+    "startupElapsedMs": null,
+    "evidenceOutputBytes": 2974,
+    "evidenceOutputTruncated": false
+  },
+  "cleanup": {
+    "inventoryQueriesSuccessful": true,
+    "ownedContainerRemoved": true,
+    "remainingOwnedContainers": 0,
+    "remainingOwnedVolumes": 0,
+    "projectImageRetained": true,
+    "globalPruneExecuted": false
+  },
+  "resourceObservation": {
+    "dockerContext": "desktop-linux",
+    "dockerVersion": "28.2.2",
+    "engine": "linux/aarch64",
+    "containerCpuSample": "0.00%",
+    "containerMemorySample": "0B / 2GiB",
+    "containerPidsSample": 0,
+    "containerSampleLimitation": "The runtime stopped during the pre-Gateway lifecycle check; these are not Gateway utilization measurements.",
+    "projectImageSize": "1.84GB reported by Docker",
+    "hostFilesystemAvailable": "58Gi",
+    "buildCache": "5.255GB observed after the replacement build; not pruned because ownership is not established",
+    "ownedImagesAfter": 1,
+    "ownedContainersAfter": 0,
+    "ownedVolumesAfter": 0
+  },
+  "evidence": {
+    "rawAttemptSummary": "evidence/EXP-01/docker/x01-04-1796142018065/docker-preparation.json",
+    "sanitizedRecord": "evidence/EXP-01/review/docker-final-corrections-review.json"
+  },
+  "limitations": [
+    "No Gateway process was started, so no protocol-v4 hello, readiness, listener, CPU/RAM Gateway measurement or provider dispatch exists.",
+    "X01-04 is BLOCKED before Gateway startup by the installed package lifecycle prerequisite.",
+    "X01-05–17 remain NOT_RUN.",
+    "No unreviewed lifecycle script was executed and no automatic retry was attempted."
+  ]
+}

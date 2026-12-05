@@ -1,0 +1,194 @@
+{
+  "recordType": "EXP-01B-structured-evidence-transport-final-review",
+  "reviewFindings": ["RV-EXP01-40", "RV-EXP01-41", "RV-EXP01-42"],
+  "baseline": "a356f4ed5bfcdd134b378484fb94851ad99466b9",
+  "workspace": "$HOME/Developer/mkt-agents-poc",
+  "branch": "poc/exp-01",
+  "correction": {
+    "hostCollector": {
+      "drainBoundary": "docker logs close event after docker wait; bounded 5000 ms drain deadline; fail closed on timeout",
+      "diagnosticCaptureBytes": 49152,
+      "stdoutRemainderLimitBytes": 65536,
+      "structuredTransportLimitBytes": 786432,
+      "structuredTransportUnaffectedByOversizedDiagnosticLine": true,
+      "childOutputDrain": "runtime entrypoint waits for child close and pending stdout/stderr writes before framing runtime-result.json"
+    },
+    "endToEndFixture": {
+      "writer": "docker/exp-01b/evidence-writer-fixture.mjs",
+      "pathBinding": "repository-relative attempt path shared by writer, entrypoint and host parser",
+      "gatewayStarted": false,
+      "providerRequests": 0,
+      "diagnosticFixture": "stdout oversized line plus stderr diagnostics exceeding 48 KiB"
+    }
+  },
+  "imageQualification": {
+    "context": "desktop-linux",
+    "server": "28.2.2",
+    "projectImageId": "sha256:825afa748ca5e90e8a676116c4ab53bef929bdf5cdf8a451f47bc112856f33db",
+    "projectImageReference": "mkt-agents-exp01b:node-24.22.3-pnpm-12.16.1",
+    "baseImageDigest": "sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530",
+    "platform": "linux/arm64",
+    "node": "v24.22.3",
+    "pnpm": "12.16.1",
+    "packages": {
+      "openclaw": "2026.11.10",
+      "@openclaw/gateway-client": "2026.11.10",
+      "@openclaw/gateway-protocol": "2026.11.10"
+    },
+    "runtimeBoundarySha256": {
+      "host": "ba630d3d6581a109c42ad7a1a7596c929a8ad963a008fc3dfb0fd756cd2d7cda",
+      "inImage": "ba630d3d6581a109c42ad7a1a7596c929a8ad963a008fc3dfb0fd756cd2d7cda"
+    },
+    "limits": "memory 2g; memory+swap 3g; cpus 2; pids 256; network none; read-only root; non-root 10001:10001; capabilities ALL dropped; no-new-privileges; json-file 5m x 2; restart no; /tmp 768m; /run 16m; state/evidence 256m",
+    "dependencyRebuild": false
+  },
+  "verification": {
+    "hostTests": "73/73 PASS",
+    "dockerVerifyOnly": { "runId": "verify-only-1796251078100", "status": "PASS", "gatewayExecuted": false },
+    "transportSmoke": {
+      "runId": "transport-smoke-1796251085675",
+      "status": "PASS",
+      "gatewayExecuted": false,
+      "success": {
+        "containerExit": 0,
+        "outputDrainComplete": true,
+        "diagnosticOutputBytes": 383095,
+        "diagnosticOutputTruncated": true,
+        "diagnosticStdoutRemainderTruncated": true,
+        "structuredTransportValid": true,
+        "structuredTransportTruncated": false,
+        "cleanupComplete": true
+      },
+      "failure": {
+        "containerExit": 78,
+        "outputDrainComplete": true,
+        "diagnosticOutputBytes": 383100,
+        "diagnosticOutputTruncated": true,
+        "diagnosticStdoutRemainderTruncated": true,
+        "structuredTransportValid": true,
+        "structuredTransportTruncated": false,
+        "cleanupComplete": true
+      }
+    },
+    "freshIsolationProbe": {
+      "runId": "probe-only-1796251095455",
+      "status": "PASS",
+      "exitCode": 0,
+      "proofAndCleanup": "complete",
+      "ownedContainersAfterCleanup": 0,
+      "ownedVolumesAfterCleanup": 0
+    },
+    "knowledge": "PASS",
+    "diffCheck": "PASS"
+  },
+  "x0105": {
+    "runId": "x01-05-1796250724171",
+    "hostExitCode": 78,
+    "containerExitCode": 78,
+    "structuredTransport": {
+      "valid": true,
+      "bytes": 69493,
+      "chunkCount": 8,
+      "sha256": "82ef85603c0b74874cd093d3359fbf0583cdd913bd2bfea9361771bc6e019cde"
+    },
+    "runtimeStatus": "FAIL",
+    "operationComplete": true,
+    "providerRequestCount": 0,
+    "cleanupComplete": true,
+    "ownedContainersAfterCleanup": 0,
+    "ownedVolumesAfterCleanup": 0,
+    "resourceSample": {
+      "memory": "310.8MiB / 2GiB",
+      "cpu": "146.24%",
+      "pids": 43,
+      "networkIo": "0B / 0B"
+    },
+    "authenticationCases": [
+      {
+        "caseId": "invalid-bootstrap",
+        "status": "FAIL",
+        "classification": "explicit rejection",
+        "errorCode": "AUTH_BOOTSTRAP_TOKEN_INVALID",
+        "authenticatedHello": false,
+        "providerRequests": 0,
+        "unauthorizedRpcCount": 1
+      },
+      {
+        "caseId": "incompatible-protocol",
+        "status": "FAIL",
+        "classification": "explicit rejection",
+        "errorCode": "PROTOCOL_MISMATCH",
+        "authenticatedHello": false,
+        "providerRequests": 0,
+        "unauthorizedRpcCount": 1
+      },
+      {
+        "caseId": "invalid-signature",
+        "status": "FAIL",
+        "classification": "explicit rejection",
+        "errorCode": "DEVICE_AUTH_SIGNATURE_INVALID",
+        "authenticatedHello": false,
+        "providerRequests": 0,
+        "unauthorizedRpcCount": 1
+      },
+      {
+        "caseId": "challenge-replay",
+        "status": "FAIL",
+        "classification": "ambiguous transport timeout with unexpected authenticated hello",
+        "authenticatedHello": true,
+        "unexpectedAuthenticatedHello": true,
+        "replayAttempted": false,
+        "effectiveAuthority": "operator/operator.read,operator.write",
+        "providerRequests": 0,
+        "unauthorizedRpcCount": 1
+      },
+      {
+        "caseId": "unpaired-device",
+        "status": "FAIL",
+        "classification": "ambiguous transport timeout with unexpected authenticated hello",
+        "authenticatedHello": true,
+        "unexpectedAuthenticatedHello": true,
+        "effectiveAuthority": "operator/operator.read,operator.write",
+        "providerRequests": 0,
+        "unauthorizedRpcCount": 1
+      },
+      {
+        "caseId": "revoked-device",
+        "status": "FAIL",
+        "classification": "explicit rejection with token mismatch",
+        "errorCode": "AUTH_DEVICE_TOKEN_MISMATCH",
+        "revocationAccepted": true,
+        "revokedDeviceTokenCaptured": true,
+        "reconnectedWithRevokedToken": true,
+        "authenticatedHello": false,
+        "providerRequests": 0,
+        "unauthorizedRpcCount": 1
+      },
+      {
+        "caseId": "synthetic-pairing",
+        "status": "FAIL",
+        "classification": "supported pairing path did not pair or reconnect",
+        "supported": true,
+        "paired": false,
+        "reconnected": false,
+        "helloObserved": true,
+        "identityDistinct": true,
+        "effectiveAuthority": "operator/operator.read,operator.write",
+        "providerRequests": 0,
+        "unauthorizedRpcCount": 0
+      }
+    ],
+    "limitation": "The persisted pre-RV-EXP01-40 X01-05 envelope did not serialize outputDrainComplete, so this record does not retroactively claim that field for the runtime attempt. The final collector/transport drain behavior is proven by the subsequent no-Gateway end-to-end smoke."
+  },
+  "disposition": {
+    "RV_EXP01_40": "PASS within deterministic and Docker-fixture scope",
+    "RV_EXP01_41": "PASS within deterministic Docker-fixture scope",
+    "RV_EXP01_42": "PASS within deterministic and Docker-fixture scope",
+    "X01-04": "PASS within previously accepted observed scope",
+    "X01-05": "BLOCKED; one bounded attempt completed with explicit/ambiguous authentication failures and no provider dispatch",
+    "X01-06_X01-17": "NOT_RUN",
+    "externalProviderCalls": 0,
+    "aiSpending": 0,
+    "hardBudgetValidationGate": "OPEN"
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "recordType": "sanitized-historical-execution-review",
+  "experiment": "EXP-01B",
+  "reviewStatus": "historical-observations-preserved",
+  "scope": "Minimum sanitized record for independently reviewing the prior Checkpoint B claims; no raw runtime state, credentials, device keys or personal profile data is included.",
+  "records": [
+    {
+      "execution": "retry-x01b",
+      "sourceReferences": [
+        "evidence/EXP-01/retry-x01b/isolation-probe.json",
+        "evidence/EXP-01/retry-x01b/recovery-result.json"
+      ],
+      "reportedStatus": "BLOCKED",
+      "reportedObservations": [
+        "Standalone sandboxed descendant probes reported loopback success, private IPC, filesystem notifications, worker communication and explicit EPERM for the controlled non-loopback endpoint.",
+        "The owned Gateway opened a listener but did not produce authenticated SDK hello or readiness.",
+        "The retry was blocked by the long temporary path causing OpenClaw broker-socket fallback outside the approved profile root.",
+        "Mock-provider request count was reported as zero and no external-provider contact was reported. This is not proof of impossible egress."
+      ],
+      "disposition": {
+        "X01-04": "BLOCKED",
+        "X01-05-17": "NOT_RUN"
+      },
+      "limitations": [
+        "The earlier probe result did not qualify the later runtime context.",
+        "The pre-correction timing record exceeded the startup budget and was not treated as compliant."
+      ]
+    },
+    {
+      "execution": "retry-x01c",
+      "sourceReferences": [
+        "evidence/EXP-01/retry-x01c/socket-path-correction.json",
+        "evidence/EXP-01/retry-x01c/runtime-attempt.json",
+        "evidence/EXP-01/retry-x01c/deadline-verification.json"
+      ],
+      "reportedStatus": "BLOCKED",
+      "reportedObservations": [
+        "The corrected broker socket path was reported as 79 UTF-8 bytes with no fallback and a 24-byte margin.",
+        "The Gateway listener opened, but the intended SDK hello was not recorded because the observed device state was silent pairing rather than a pending request.",
+        "Mock-provider request count was reported as zero; no Gateway X01-05-09 work was released."
+      ],
+      "disposition": {
+        "X01-04": "BLOCKED",
+        "X01-05-17": "NOT_RUN"
+      },
+      "limitations": [
+        "The historical end-to-end duration was not separable into startup, authentication and cleanup phases with sufficient confidence."
+      ]
+    },
+    {
+      "execution": "retry-x01d",
+      "sourceReferences": [
+        "evidence/EXP-01/retry-x01d/auth-correction.json",
+        "evidence/EXP-01/retry-x01d/preflight-attempt.json",
+        "evidence/EXP-01/retry-x01d/runtime-attempt.json",
+        "evidence/EXP-01/retry-x01d/test-results.json"
+      ],
+      "reportedStatus": "BLOCKED_BEFORE_GATEWAY_START",
+      "reportedObservations": [
+        "Authentication state-machine regression tests were reported as passing.",
+        "The outer Codex execution sandbox rejected nested sandbox-exec with Operation not permitted before Gateway startup.",
+        "No Gateway process, provider request or credential access was reported for this execution."
+      ],
+      "disposition": {
+        "X01-04": "BLOCKED",
+        "X01-05-17": "NOT_RUN"
+      },
+      "limitations": [
+        "This execution did not reproduce a same-context isolation proof and did not qualify the candidate profile."
+      ]
+    }
+  ],
+  "currentCorrection": {
+    "profileDisposition": "BLOCKED_NOT_QUALIFIED",
+    "reason": "The tracked candidate contains allow-default and lacks default inbound, bind and fail-closed filesystem rules. The non-loopback fixture is now refused before it can bind a host interface.",
+    "nextApprovedEnvironment": "A separately reviewed dedicated isolated execution environment; no Docker or VM was started by this change."
+  },
+  "sensitiveData": "none",
+  "rawEvidencePolicy": "Raw and unreviewed execution directories remain ignored and are not part of this tracked review record."
+}

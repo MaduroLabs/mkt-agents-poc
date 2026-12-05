@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "recordType": "sanitized-dual-host-tooling-correction-release",
+  "correctionBase": "60dbf508beba694ef70da16c22f562bacc81e06b",
+  "branch": "poc/exp-01",
+  "findings": {
+    "RV-DH-01": "PASS within synthetic public CLI staging, verification and import workflow",
+    "RV-DH-02": "PASS for fail-closed lockfile-derived coverage and recomputed package integrity controls; actual target bundle remains NOT_RUN",
+    "RV-DH-03": "PASS in code and regression tests; arbitrary READY labels and failed Git observations remain non-ready",
+    "RV-DH-04": "PASS for portable role selection and separate bundle provenance/compatibility bindings; native Linux execution remains NOT_RUN"
+  },
+  "macObservation": {
+    "hostRole": "mac-arm64",
+    "platform": "darwin",
+    "architecture": "arm64",
+    "nodeVersion": "v24.22.3",
+    "pnpmVersion": "12.16.1",
+    "openclawVersion": "2026.11.10",
+    "openclawCommit": "6ea542fd97e2876aa4c871ccc494ed5419a03c5c",
+    "dockerClient": "28.2.2 darwin/arm64",
+    "dockerContext": "desktop-linux",
+    "dockerDaemon": "BLOCKED; daemon socket access was denied by the execution environment",
+    "readiness": "BLOCKED; toolchain observed, dependency/build/test/runtime proof absent, source synchronization not proven while the correction tree was dirty",
+    "dependencyObservation": "The bounded offline relink did not produce a usable pnpm installation; pinned package content remains present under the local pnpm tree but project root links are absent. No network retry or replacement installation was attempted."
+  },
+  "verification": {
+    "dualHostToolingTests": {
+      "command": "node --test test/dual-host-tooling.test.mjs",
+      "status": "PASS",
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0
+    },
+    "projectDeterministicTests": {
+      "command": "node --test test/knowledge-baseline.test.mjs test/exp-01-public-imports.test.mjs test/exp-01-harness-safety.test.mjs test/exp-01-docker-boundary.test.mjs test/exp-01-checkpoint-b-operations.test.mjs test/exp-01-runtime-finalization.test.mjs",
+      "status": "BLOCKED at module load for three dependency-gated files",
+      "passed": 15,
+      "failed": 3,
+      "failureReason": "@openclaw/gateway-client root links are unavailable after the bounded offline relink"
+    },
+    "dockerLifecycleAndTransportContracts": {
+      "status": "PASS",
+      "passed": 2,
+      "skipped": 2,
+      "skippedReason": "runtime smoke and transport smoke require explicit execution authorization"
+    },
+    "syntax": "PASS",
+    "checkKnowledge": "PASS; P0 and all eight knowledge hashes unchanged",
+    "gitDiffCheck": "PASS",
+    "manifestGeneration": "BLOCKED; pinned PyYAML 5.4.1 is unavailable and no replacement was installed",
+    "gatewayOrProviderExecution": "NOT_RUN"
+  },
+  "readinessRecord": {
+    "path": "docs/poc/dual-host-readiness.json",
+    "mac-arm64": "PENDING",
+    "ubuntu-x64": "BLOCKED",
+    "hardBudgetValidationGate": "OPEN",
+    "x0101_x0104": "PASS within accepted scope",
+    "x0105": "BLOCKED; six accepted authentication scenarios",
+    "x0106_x0117": "NOT_RUN"
+  },
+  "nextExecution": {
+    "status": "PENDING COORDINATOR DUAL-HOST TOOLING REVIEW",
+    "linuxBundle": "Do not create or transfer in this correction release",
+    "requiredHost": "native Ubuntu x86-64",
+    "requiredInputs": [
+      "clean checkout at the approved source revision",
+      "Node v24.22.3 and pnpm 12.16.1",
+      "pinned PyYAML 5.4.1 parser",
+      "authorized Linux amd64 package-artifact source",
+      "reviewed artifact-source records covering every target-required locator",
+      "independent lockfile SRI and payload SHA-256 verification"
+    ],
+    "architectureRule": "Keep Mac ARM64 and Linux amd64 stores separate; never copy node_modules across architectures"
+  },
+  "sensitiveData": "none"
+}

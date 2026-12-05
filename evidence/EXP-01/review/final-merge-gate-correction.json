@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "recordType": "EXP-01B-final-merge-gate-correction",
+  "deliveryBoundary": "Runtime Foundation and Environment Tooling Preparation",
+  "sourceCommitBeforeCorrection": "2782a30625fe99070a621905942cc4a7c78e5e82",
+  "correction": {
+    "rule": "Actual bundle hydration is unconditionally disabled in this foundation release.",
+    "authorizedManifestCannotEnableHydration": true,
+    "requiredAuthorizationObserved": "OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1",
+    "manifestStatusObserved": "VERIFIED_OFFLINE_INSTALL",
+    "executionBoundary": "The normal hydration path exits before verifier/import, Git observation and pnpm installation.",
+    "preparationToolingRetained": [
+      "artifact-index generation",
+      "archive-only bundle staging",
+      "manifest-and-payload archive verification/import"
+    ]
+  },
+  "regression": {
+    "status": "PASS",
+    "fixture": "Complete synthetic 454-entry manifest, payload, artifact index, archive provenance and SHA-256 records",
+    "caller": "Authorized synthetic caller with OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1",
+    "expectedExit": 2,
+    "observed": [
+      "Foundation hydration-deferred block was emitted",
+      "Fake pnpm invocation log remained empty",
+      "Destination store was not created"
+    ],
+    "test": "foundation release blocks authorized hydration with a fully verified-offline manifest"
+  },
+  "verification": {
+    "fullDeterministicSuite": "PASS; 84/84",
+    "dualHostToolingSuite": "PASS; 13/13",
+    "dockerLifecycleContracts": "PASS; 2 passed, 1 explicit runtime-smoke skip",
+    "knowledgeCheck": "PASS; protected P0 and eight knowledge hashes unchanged",
+    "gitDiffCheck": "PASS",
+    "syntaxChecks": "PASS",
+    "gatewayProviderAndExperimentRuntime": "NOT_RUN"
+  },
+  "deferredSubsequentPRs": [
+    "actual bundle hydration",
+    "independent lockfile provenance verification",
+    "host readiness qualification"
+  ],
+  "bundleDisposition": {
+    "linuxAmd64Bundle": "NOT_CREATED_OR_TRANSFERRED",
+    "macArm64AndUbuntuX8664Stores": "SEPARATE",
+    "nodeModulesCrossArchitectureCopy": "NOT_USED"
+  },
+  "experimentState": {
+    "x0101_x0104": "PASS within accepted scope",
+    "x0105": "BLOCKED; six accepted authentication scenarios",
+    "x0106_x0117": "NOT_RUN",
+    "hardBudgetValidationGate": "OPEN"
+  },
+  "nextState": "Pending Coordinator Final Merge Approval"
+}

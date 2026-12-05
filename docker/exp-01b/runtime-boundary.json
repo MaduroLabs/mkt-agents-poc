@@ -1,0 +1,42 @@
+{
+  "recordType": "reviewed-docker-runtime-boundary",
+  "experiment": "EXP-01B",
+  "status": "PREPARED_NOT_EXECUTED",
+  "platform": "linux/arm64 container on Docker Desktop",
+  "networkMode": "none",
+  "loopbackAllowed": true,
+  "externalNetworkAllowed": false,
+  "publishedPorts": false,
+  "hostNetworking": false,
+  "privileged": false,
+  "user": "10001:10001",
+  "capDrop": ["ALL"],
+  "securityOptions": ["no-new-privileges:true"],
+  "readOnlyRootFilesystem": true,
+  "memory": "2g",
+  "memorySwap": "3g",
+  "cpus": "2",
+  "pidsLimit": 256,
+  "logDriver": "json-file",
+  "logOptions": {
+    "max-size": "5m",
+    "max-file": "2"
+  },
+  "restart": "no",
+  "temporaryPaths": [
+    "/tmp",
+    "/run",
+    "/workspace/.poc-local",
+    "/workspace/evidence/EXP-01"
+  ],
+  "temporaryPathOptions": {
+    "/tmp": "rw,noexec,nosuid,nodev,size=768m,uid=10001,gid=10001,mode=700",
+    "/run": "rw,noexec,nosuid,nodev,size=16m,uid=10001,gid=10001,mode=700",
+    "/workspace/.poc-local": "rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=700",
+    "/workspace/evidence/EXP-01": "rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001,mode=700"
+  },
+  "hostMounts": [],
+  "credentials": "none",
+  "gatewayExecution": "not executed during preparation",
+  "sensitiveData": "none"
+}

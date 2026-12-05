@@ -1,0 +1,56 @@
+{
+  "recordType": "reviewed-sanitized-profile-template",
+  "experiment": "EXP-01B",
+  "reviewStatus": "BLOCKED_NOT_QUALIFIED",
+  "mechanism": "/usr/bin/sandbox-exec",
+  "template": "experiments/exp-01/loopback-local-ipc.sb.template",
+  "templateSha256": "f69678a663e6f61e59782cffe08ccab9e8400f391ced5b7f66b54e990a1e4e04",
+  "runtimeParameters": [
+    "ISOLATED_ROOT",
+    "PROTECTED_ROOT",
+    "USER_OPENCLAW_ROOT",
+    "USER_KEYCHAIN_ROOT"
+  ],
+  "candidateRulesOnly": [
+    "loopback TCP bind/inbound/outbound",
+    "private Unix socket bind/connect below ISOLATED_ROOT"
+  ],
+  "candidateDenialsOnly": [
+    "non-loopback outbound by default"
+  ],
+  "protectedReadFixtures": [
+    "PROTECTED_ROOT",
+    "USER_OPENCLAW_ROOT",
+    "USER_KEYCHAIN_ROOT"
+  ],
+  "reviewedProbeRequirements": [
+    "loopback TCP positive control",
+    "private Unix IPC positive control",
+    "filesystem notification positive control",
+    "descendant worker communication",
+    "controlled non-loopback endpoint positive control plus explicit policy denial",
+    "existing synthetic protected fixture positive control plus explicit policy denial",
+    "owned-path positive control",
+    "Darwin broker socket path margin"
+  ],
+  "boundaryFindings": [
+    "allow-default leaves unspecified resources permitted",
+    "no default network-inbound denial",
+    "no default network-bind denial",
+    "filesystem access is not fail-closed",
+    "the non-loopback fixture is refused because a host-interface listener could be reachable by other devices"
+  ],
+  "supportedSemanticsReviewed": [
+    "sandbox-exec(1) documents profile-file execution and parameter substitution",
+    "sandbox(7) documents inherited restrictions and resource-acquisition enforcement",
+    "sandbox_init(3) and sandbox-exec(1) are deprecated; no installed documentation establishes this candidate as a comprehensive least-privilege profile"
+  ],
+  "launchDisposition": "refuse before probe or Gateway startup; use a separately approved dedicated isolated execution environment",
+  "historicalEvidenceReferences": [
+    "evidence/EXP-01/retry-x01b/isolation-probe.json",
+    "evidence/EXP-01/retry-x01b/recovery-result.json",
+    "evidence/EXP-01/retry-x01d/preflight-attempt.json"
+  ],
+  "executionNote": "This revised review record supersedes the prior static qualification claim. It documents why the candidate is not a safe runtime boundary. No Gateway or integration probe was executed for this correction.",
+  "sensitiveData": "none"
+}

@@ -1,0 +1,46 @@
+{
+  "recordType": "sanitized-correction-verification",
+  "experiment": "EXP-01B",
+  "reviewedBase": "2c4ce1a5c19ad146c22aaac00b11f003b3cfe968",
+  "node": {
+    "executable": "/Users/maduro/.nvm/versions/node/v24.22.3/bin/node",
+    "version": "v24.22.3",
+    "arch": "arm64"
+  },
+  "pnpm": "12.16.1",
+  "commands": [
+    {
+      "command": "pnpm test",
+      "result": "PASS",
+      "tests": 31,
+      "passed": 31,
+      "failed": 0
+    },
+    {
+      "command": "pnpm check:knowledge",
+      "result": "PASS",
+      "approvedP0Sha256": "6c77065a32ccf4b5ecf86219d02d22d4ebb9c9eca478a3a82aace9aba0666238",
+      "knowledgeFiles": 8
+    },
+    {
+      "command": "git diff --check",
+      "result": "PASS"
+    }
+  ],
+  "runtimeExecution": {
+    "gatewayStarted": false,
+    "integrationLauncherStarted": false,
+    "providerRequests": 0,
+    "externalProviders": false,
+    "modelsDownloaded": false
+  },
+  "disposition": {
+    "RV-EXP01-06": "RESOLVED_IN_CODE",
+    "RV-EXP01-07": "BLOCKED_FAIL_CLOSED",
+    "RV-EXP01-08": "RESOLVED_IN_CODE_RUNTIME_PENDING",
+    "RV-EXP01-09": "RESOLVED_IN_REVIEW_RECORD",
+    "X01-04": "BLOCKED",
+    "X01-05-17": "NOT_RUN"
+  },
+  "sensitiveData": "none"
+}
