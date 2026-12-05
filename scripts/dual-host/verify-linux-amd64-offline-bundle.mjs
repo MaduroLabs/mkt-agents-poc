@@ -169,7 +169,19 @@ async function verifyMetadataArchive(bundleRoot, cacheRoot, manifest) {
   return { archivePath: archive, archiveEntries: paths.length, archiveBytes: archiveBinding.bytes, archiveSha256: archiveBinding.sha256, cacheFiles: actual.length, cacheBytes: actual.reduce((sum, entry) => sum + entry.bytes, 0) };
 }
 
-async function assertManifest(manifestPath, workspace, expectedSourceCommit) {
+async function assertCleanTargetCheckout(workspace, expectedSourceCommit, gitBin = 'git') {
+  const repositoryRoot = await fs.realpath(path.resolve(await requireCommand(gitBin, ['-C', workspace, 'rev-parse', '--show-toplevel'], workspace, 'target workspace Git root')));
+  const workspaceRoot = await fs.realpath(workspace);
+  if (repositoryRoot !== workspaceRoot) throw new Error('target workspace Git root does not match the requested checkout');
+  const sourceCommit = await requireCommand(gitBin, ['-C', workspace, 'rev-parse', 'HEAD'], workspace, 'target workspace source revision');
+  if (sourceCommit !== expectedSourceCommit) throw new Error('target workspace source revision does not match the requested evidence revision');
+  const status = await command(gitBin, ['-C', workspace, 'status', '--porcelain=v1', '--untracked-files=all', '--ignored=matching', '--', '.', ':(exclude).poc-offline-hydration-isolated'], workspace);
+  if (!status.ok) throw new Error('target workspace Git status observation failed with exit ' + (status.exitCode ?? 'unknown') + ': ' + (status.stderr || status.stdout));
+  if (status.stdout) throw new Error('target workspace has uncommitted tracked or untracked source files: ' + status.stdout);
+  return sourceCommit;
+}
+
+async function assertManifest(manifestPath, workspace) {
   const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
   assertVerifiedManifest(manifest);
   if (manifest.status !== 'STAGED_OFFLINE_STORE' || manifest.bundle?.created !== true || manifest.bundle?.artifactClass !== 'PNPM_CONTENT_ADDRESSABLE_STORE') throw new Error('bundle is not a staged content-addressable pnpm store');
@@ -180,10 +192,6 @@ async function assertManifest(manifestPath, workspace, expectedSourceCommit) {
   if (proof.nodeVersion !== PINNED_NODE || proof.pnpmVersion !== PINNED_PNPM) throw new Error('bundle proof toolchain pins do not match');
   const compatibility = manifest.dependencyCompatibility;
   if (await sha256File(path.join(workspace, 'package.json')) !== compatibility.packageJsonSha256 || await sha256File(path.join(workspace, 'pnpm-lock.yaml')) !== compatibility.lockfileSha256) throw new Error('target workspace dependency files do not match the bundle compatibility hashes');
-  if (expectedSourceCommit) {
-    const sourceCommit = await requireCommand('git', ['rev-parse', 'HEAD'], workspace, 'target workspace source revision');
-    if (sourceCommit !== expectedSourceCommit) throw new Error('target workspace source revision does not match the requested evidence revision');
-  }
   return { manifest, compatibility };
 }
 
@@ -199,10 +207,12 @@ async function verify(argv) {
   const cacheRoot = path.resolve(requiredOption(argv, '--cache-dir'));
   const expectedSourceCommit = requiredOption(argv, '--source-commit');
   const pnpmBin = option(argv, '--pnpm-bin') ?? 'pnpm';
+  const gitBin = option(argv, '--git-bin') ?? 'git';
   if (await fs.lstat(path.join(workspace, 'node_modules')).then(() => true).catch(() => false)) throw new Error('target workspace must be clean before offline installation');
   if (!(await fs.lstat(path.join(workspace, '.poc-offline-hydration-isolated')).then(() => true).catch(() => false))) throw new Error('target workspace isolation marker is required');
+  const targetSourceCommit = await assertCleanTargetCheckout(workspace, expectedSourceCommit, gitBin);
   if (await sha256File(manifestPath) !== expectedManifestSha256.toLowerCase()) throw new Error('bundle manifest SHA-256 does not match the independently supplied digest');
-  const { manifest } = await assertManifest(manifestPath, workspace, expectedSourceCommit);
+  const { manifest } = await assertManifest(manifestPath, workspace);
   if (process.version !== PINNED_NODE) throw new Error('Node ' + PINNED_NODE + ' is required; found ' + process.version);
   if (await requireCommand(pnpmBin, ['--version'], workspace, 'pnpm version') !== PINNED_PNPM) throw new Error('target pnpm version is not pinned to 12.16.1');
   if (process.platform !== 'linux' || process.arch !== 'x64') throw new Error('offline bundle verification requires a Linux amd64 target container');
@@ -218,7 +228,6 @@ async function verify(argv) {
   if (!install.ok) throw new Error('offline frozen-lockfile installation failed with exit ' + (install.exitCode ?? 'unknown') + ': ' + (install.stderr || install.stdout));
   const imports = await command(process.execPath, ['--test', 'test/exp-01-public-imports.test.mjs'], workspace);
   if (!imports.ok) throw new Error('public SDK import tests failed with exit ' + (imports.exitCode ?? 'unknown') + ': ' + (imports.stderr || imports.stdout));
-  const targetSourceCommit = await requireCommand('git', ['rev-parse', 'HEAD'], workspace, 'target workspace source revision');
   const result = { status: 'PASS', mode: 'linux-amd64-offline-install', targetPlatform: { os: process.platform, architecture: process.arch }, bundleProducer: { sourceCommit: manifest.sourceCommit, producerEnvironment: manifest.provenance?.producerEnvironment ?? manifest.storeCompatibility?.producerEnvironment ?? null }, testedTarget: { sourceCommit: targetSourceCommit, dependencyCompatibility: manifest.dependencyCompatibility }, networkIsolation, networkNegativeControl: 'PASS', store, metadataCache, offlineInstall: { command: installArgs, exitCode: install.exitCode, lifecycleScripts: 'disabled' }, publicSdkImports: { status: 'PASS', test: 'test/exp-01-public-imports.test.mjs' } };
   if (argv.includes('--run-deterministic-tests')) {
     for (const args of [['test'], ['run', 'test:dual-host-tooling'], ['run', 'check:knowledge']]) {
@@ -233,7 +242,7 @@ async function verify(argv) {
 }
 
 const argv = process.argv.slice(2);
-export { assertArchiveBinding, observeNetworkIsolationBoundary, safeArchivePath, safeMetadataArchivePath, validateTarVerboseListing };
+export { assertArchiveBinding, assertCleanTargetCheckout, observeNetworkIsolationBoundary, safeArchivePath, safeMetadataArchivePath, validateTarVerboseListing };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (argv.includes('--self-test')) console.log(JSON.stringify({ status: 'PASS', scope: 'argument surface only; actual bundle verification requires authorization, a Linux amd64 kernel isolation boundary and a real store' }));

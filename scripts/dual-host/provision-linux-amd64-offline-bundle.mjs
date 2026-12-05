@@ -99,7 +99,8 @@ async function cleanOfflineProof({ workspace, storeRoot, metadataRoot }) {
     return {
       recordType: 'EXP-01B-linux-amd64-offline-install-proof',
       status: 'PASS',
-      networkMode: 'none',
+      offlineResolver: 'pnpm --offline --frozen-lockfile --ignore-scripts',
+      networkIsolation: 'not observed by producer; target verifier must prove the enforced boundary',
       nodeVersion: process.version,
       pnpmVersion: PINNED_PNPM,
       command: { argv: ['pnpm', ...installArgs], exitCode: install.exitCode },

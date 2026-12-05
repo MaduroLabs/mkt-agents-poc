@@ -6,7 +6,7 @@ import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync 
 import os from 'node:os';
 import path from 'node:path';
 import { evaluate as evaluateReadiness, hostRoleFor, verifiedDimension } from '../scripts/dual-host/check-readiness.mjs';
-import { assertArchiveBinding, safeArchivePath, validateTarVerboseListing } from '../scripts/dual-host/verify-linux-amd64-offline-bundle.mjs';
+import { assertArchiveBinding, assertCleanTargetCheckout, safeArchivePath, validateTarVerboseListing } from '../scripts/dual-host/verify-linux-amd64-offline-bundle.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const tools = path.join(root, 'scripts/dual-host');
@@ -99,6 +99,43 @@ test('direct Linux verifier requires authorization and an independent manifest d
   const missingDigest = run(node, [verifier, '--network-mode', 'none'], { ...process.env, OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED: '1' });
   assert.notEqual(missingDigest.status, 0);
   assert.match(`${missingDigest.stdout}${missingDigest.stderr}`, /--expected-manifest-sha256 is required/u);
+  const temp = mkdtempSync(path.join(os.tmpdir(), 'mkt-dual-host-verifier-git-gate-'));
+  try {
+    const workspace = path.join(temp, 'workspace');
+    const bundle = path.join(temp, 'bundle');
+    mkdirSync(workspace);
+    mkdirSync(bundle);
+    writeFileSync(path.join(workspace, '.poc-offline-hydration-isolated'), '');
+    const missingGit = run(node, [verifier, '--expected-manifest-sha256', '0'.repeat(64), '--bundle', bundle, '--workspace', workspace, '--store', path.join(temp, 'store'), '--cache-dir', path.join(temp, 'cache'), '--network-mode', 'none', '--source-commit', '1'.repeat(40)], { ...process.env, OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED: '1' });
+    assert.notEqual(missingGit.status, 0);
+    assert.match(`${missingGit.stdout}${missingGit.stderr}`, /target workspace Git root/u);
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+});
+
+test('clean target checkout gate rejects Git failures and tracked or untracked source changes', async () => {
+  const temp = mkdtempSync(path.join(os.tmpdir(), 'mkt-dual-host-clean-checkout-'));
+  try {
+    const workspace = path.join(temp, 'workspace');
+    mkdirSync(workspace);
+    writeFileSync(path.join(workspace, 'package.json'), '{}\n');
+    writeFileSync(path.join(workspace, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n');
+    writeFileSync(path.join(workspace, '.poc-offline-hydration-isolated'), '');
+    await assert.rejects(() => assertCleanTargetCheckout(workspace, '1'.repeat(40)), /Git root/u);
+    execFileSync('git', ['init', '--initial-branch=poc/dual-host-offline-provisioning', workspace], { stdio: 'ignore' });
+    execFileSync('git', ['-C', workspace, 'config', 'user.email', 'synthetic@example.invalid'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', workspace, 'config', 'user.name', 'Synthetic Evidence'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', workspace, 'add', 'package.json', 'pnpm-lock.yaml'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', workspace, 'commit', '-m', 'clean target baseline'], { stdio: 'ignore' });
+    const head = execFileSync('git', ['-C', workspace, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    assert.equal(await assertCleanTargetCheckout(workspace, head), head);
+    writeFileSync(path.join(workspace, 'package.json'), '{"dirty":true}\n');
+    await assert.rejects(() => assertCleanTargetCheckout(workspace, head), /uncommitted tracked or untracked source files/u);
+    writeFileSync(path.join(workspace, 'package.json'), '{}\n');
+    writeFileSync(path.join(workspace, 'untracked-source.mjs'), 'export const dirty = true;\n');
+    await assert.rejects(() => assertCleanTargetCheckout(workspace, head), /uncommitted tracked or untracked source files/u);
+    rmSync(path.join(workspace, 'untracked-source.mjs'));
+    assert.equal(await assertCleanTargetCheckout(workspace, head), head);
+  } finally { rmSync(temp, { recursive: true, force: true }); }
 });
 
 test('archive validation rejects unsafe types, traversal and duplicate entries before extraction', () => {

@@ -133,12 +133,12 @@ fs.writeFileSync(path.join(bundle, 'SHA256SUMS'), sums);
 NODE
   manifest_sha=$(hash_file "$bundle/bundle-manifest.json")
   index_sha=$(hash_file "$bundle/payload-index.json")
-  printf '%s\n' '#!/usr/bin/env bash' 'if [ "$3" = rev-parse ] && [ "$4" = HEAD ]; then echo "$MOCK_HEAD"; elif [ "$3" = status ] && [ "$4" = "--porcelain" ]; then exit 0; fi' > "$tmp/bin/git"
+  printf '%s\n' '#!/usr/bin/env bash' 'if [ "$3" = rev-parse ] && [ "$4" = --show-toplevel ]; then echo "$MOCK_WORKSPACE"; elif [ "$3" = rev-parse ] && [ "$4" = HEAD ]; then echo "$MOCK_HEAD"; elif [ "$3" = status ] && [[ "$4" = --porcelain* ]]; then exit 0; fi' > "$tmp/bin/git"
   printf '%s\n' '#!/usr/bin/env bash' 'if [ "$1" = --version ]; then echo 12.16.1; exit 0; fi' 'for ((i=1;i<=$#;i++)); do if [ "${!i}" = --store-dir ]; then j=$((i+1)); target=${!j}; fi; done' '[ -f "$target/synthetic-file" ] || exit 9' 'echo pnpm >> "$MOCK_LOG"' 'exit 0' > "$tmp/bin/pnpm"
   chmod 700 "$tmp/bin/git" "$tmp/bin/pnpm"
   test_pnpm="$tmp/bin/pnpm"
   deferred_output="$tmp/deferred-output.log"
-  if MOCK_HEAD="$mock_head" MOCK_LOG="$log" OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1 bash "$SCRIPT_DIR/hydrate-offline-dependencies-gated.sh" --workspace "$workspace" --bundle-dir "$bundle" --store-dir "$store" --metadata-cache "$metadata_cache" --expected-manifest-sha256 "$manifest_sha" --expected-payload-index-sha256 "$index_sha" --node-bin "$test_node" --pnpm-bin "$test_pnpm" --git-bin "$tmp/bin/git" >"$deferred_output" 2>&1; then
+  if MOCK_HEAD="$mock_head" MOCK_WORKSPACE="$workspace" MOCK_LOG="$log" OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1 bash "$SCRIPT_DIR/hydrate-offline-dependencies-gated.sh" --workspace "$workspace" --bundle-dir "$bundle" --store-dir "$store" --metadata-cache "$metadata_cache" --expected-manifest-sha256 "$manifest_sha" --expected-payload-index-sha256 "$index_sha" --node-bin "$test_node" --pnpm-bin "$test_pnpm" --git-bin "$tmp/bin/git" >"$deferred_output" 2>&1; then
     echo '{"status":"FAIL","reason":"authorized VERIFIED_OFFLINE_INSTALL hydration was not blocked"}'; exit 1
   fi
   grep -q 'bundle is not a staged content-addressable pnpm store' "$deferred_output" || { echo '{"status":"FAIL","reason":"archive-only or self-declared store status was not rejected"}'; exit 1; }
@@ -200,4 +200,4 @@ BUNDLE_MANIFEST="$BUNDLE_DIR/bundle-manifest.json"
 [ "$(hash_file "$BUNDLE_MANIFEST")" = "$EXPECTED_MANIFEST_SHA256" ] || fail_blocked 'bundle manifest SHA-256 does not match the independently supplied digest'
 [ -n "$EXPECTED_PAYLOAD_INDEX_SHA256" ] && valid_digest "$EXPECTED_PAYLOAD_INDEX_SHA256" || true
 export OFFLINE_PROVISIONING_NETWORK=none
-"$NODE_BIN" "$STORE_VERIFIER_BIN" --bundle "$BUNDLE_DIR" --workspace "$WORKSPACE" --store "$STORE_DIR" --cache-dir "$METADATA_CACHE_DIR" --network-mode none --pnpm-bin "$PNPM_BIN" --source-commit "$WORKSPACE_COMMIT" --expected-manifest-sha256 "$EXPECTED_MANIFEST_SHA256"
+"$NODE_BIN" "$STORE_VERIFIER_BIN" --bundle "$BUNDLE_DIR" --workspace "$WORKSPACE" --store "$STORE_DIR" --cache-dir "$METADATA_CACHE_DIR" --network-mode none --pnpm-bin "$PNPM_BIN" --git-bin "$GIT_BIN" --source-commit "$WORKSPACE_COMMIT" --expected-manifest-sha256 "$EXPECTED_MANIFEST_SHA256"
