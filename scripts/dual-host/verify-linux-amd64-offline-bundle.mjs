@@ -84,7 +84,11 @@ async function assertArchiveBinding(archive, expectedSha256, expectedBytes, labe
 
 async function observeNetworkIsolationBoundary() {
   if (process.platform !== 'linux' || process.arch !== 'x64') throw new Error('offline bundle verification requires a Linux amd64 target container');
-  const interfaces = (await fs.readdir('/sys/class/net')).sort();
+  const interfaceCandidates = (await fs.readdir('/sys/class/net')).sort();
+  const interfaces = [];
+  for (const name of interfaceCandidates) {
+    if ((await fs.stat(`/sys/class/net/${name}`)).isDirectory()) interfaces.push(name);
+  }
   const states = await Promise.all(interfaces.map(async (name) => ({ name, operstate: (await fs.readFile(`/sys/class/net/${name}/operstate`, 'utf8')).trim() })));
   const activeNonLoopback = states.filter(({ name, operstate }) => name !== 'lo' && operstate !== 'down');
   if (activeNonLoopback.length > 0) throw new Error(`network isolation boundary has active non-loopback interfaces: ${activeNonLoopback.map(({ name, operstate }) => `${name}:${operstate}`).join(',')}`);
