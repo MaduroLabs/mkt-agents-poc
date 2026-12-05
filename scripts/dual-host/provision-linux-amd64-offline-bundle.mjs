@@ -55,6 +55,7 @@ async function inventory(root, relative = '') {
   for (const item of (await fs.readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
     const child = relative ? `${relative}/${item.name}` : item.name;
     const childPath = path.join(root, child);
+    if (!relative && item.name === 'projects') continue;
     if (item.isSymbolicLink()) throw new Error(`pnpm store contains a symlink: ${child}`);
     if (item.isDirectory()) entries.push(...await inventory(root, child));
     else if (item.isFile()) {
@@ -142,7 +143,7 @@ async function provision(argv) {
   const proof = await cleanOfflineProof({ workspace, storeRoot });
   await fs.mkdir(output, { recursive: false, mode: 0o700 });
   const archive = path.join(output, 'pnpm-store.tar');
-  const tar = await command('tar', ['-cf', archive, '-C', storeRoot, STORE_VERSION], workspace);
+  const tar = await command('tar', ['-cf', archive, '--exclude', `${STORE_VERSION}/projects`, '-C', storeRoot, STORE_VERSION], workspace);
   if (!tar.ok) throw new Error(`pnpm store archive creation failed: ${tar.stderr || tar.stdout}`);
   const archiveStat = await fs.stat(archive);
   const archiveSha256 = await sha256File(archive);
