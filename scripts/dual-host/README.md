@@ -46,6 +46,7 @@ python3 scripts/dual-host/generate-offline-dependency-manifest.py \
 node scripts/dual-host/provision-linux-amd64-offline-bundle.mjs \
   --workspace /isolated/source-checkout \
   --store /isolated/pnpm-store \
+  --metadata-cache /isolated/pnpm-cache \
   --manifest /isolated/manifest.json \
   --output /isolated/linux-amd64-bundle \
   --source-commit "$(git rev-parse HEAD)" \
@@ -54,27 +55,28 @@ node scripts/dual-host/provision-linux-amd64-offline-bundle.mjs \
 ```
 
 The separate target container verifies `SHA256SUMS`, rejects unsafe archive
-paths, extracts a new store, proves network denial, and runs the real offline
-install and public-import tests:
+paths, extracts a new store and the pinned pnpm v12 metadata cache, proves
+network denial, and runs the real offline install and public-import tests:
 
 ```sh
 node scripts/dual-host/verify-linux-amd64-offline-bundle.mjs \
   --bundle /isolated/linux-amd64-bundle \
   --workspace /isolated/clean-target-checkout \
   --store /isolated/new-store \
+  --cache-dir /isolated/new-pnpm-cache \
   --network-mode none \
   --source-commit "$(git rev-parse HEAD)" \
   --run-deterministic-tests \
   --proof-output /isolated/linux-offline-install-proof.json
 ```
 
-Bundle staging and archive verification/import remain explicitly authorized operations. The actual store producer and verifier additionally require `OFFLINE_BUNDLE_CREATE_AUTHORIZED=1` or `OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1`, exact Node/pnpm pins, an isolated workspace and the real executed offline-install proof. No command in this directory reads credentials or personal profiles.
+Bundle staging and archive verification/import remain explicitly authorized operations. The actual store producer and verifier additionally require `OFFLINE_BUNDLE_CREATE_AUTHORIZED=1` or `OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1`, exact Node/pnpm pins, an isolated workspace, a separate pnpm metadata-cache destination and the real executed offline-install proof. No command in this directory reads credentials or personal profiles.
 
 The generator requires the supplied commit to equal the checkout HEAD and refuses uncommitted `package.json` or `pnpm-lock.yaml` changes. Manifests bind the repository commit, package and lockfile SHA-256 values, and the generator source hash. They record lockfile package-integrity metadata, target OS/CPU/libc constraints, and artifact-index provenance. A staged bundle must include a verified artifact index whose entries bind package locators and lockfile integrity to payload bytes. Missing, malformed, corrupted, incompatible, stale, or unproven artifacts fail closed.
 
 `generate-artifact-index.mjs` is the artifact-index producer. Its records file has schema `EXP-01B-artifact-source-records`, `artifactSourceKind: "package-archives"`, `targetHostRole`, the manifest `lockfileSha256`, and one `{locator,path}` entry for every target-required package. The source directory must contain exactly those regular package archives; the producer recomputes the lockfile's SRI digest and SHA-256 for every file. A `VERIFIED` label without those recomputed checks is rejected by staging and import. Do not use a macOS `node_modules` tree as a Linux artifact source.
 
-The archive index is not a pnpm content-addressable store proof. Archive-only staging records `artifactProvenance: "VERIFIED_PACKAGE_ARCHIVES"` and `storeCompatibility.status: "NOT_VERIFIED"`; the hydration wrapper rejects that class. The Linux producer records `artifactClass: "PNPM_CONTENT_ADDRESSABLE_STORE"` only after the real clean offline install, public SDK imports and store status pass. The separate verifier independently checks the archive, store inventory, network denial, frozen offline installation and imports before reporting hydration success. Emulated Linux amd64 evidence qualifies bundle preparation and scoped installation only; native Ubuntu readiness remains `PENDING`.
+The archive index is not a pnpm content-addressable store proof. Archive-only staging records `artifactProvenance: "VERIFIED_PACKAGE_ARCHIVES"` and `storeCompatibility.status: "NOT_VERIFIED"`; the hydration wrapper rejects that class. The Linux producer records `artifactClass: "PNPM_CONTENT_ADDRESSABLE_STORE"` only after the real clean offline install, public SDK imports, store status and pnpm metadata-cache proof pass. The separate verifier independently checks both archives and inventories, network denial, frozen offline installation and imports before reporting hydration success. Emulated Linux amd64 evidence qualifies bundle preparation and scoped installation only; native Ubuntu readiness remains `PENDING`.
 
 The records file is intentionally explicit and reviewable:
 

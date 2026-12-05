@@ -10,6 +10,7 @@ PRIMARY_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd -P)
 WORKSPACE=""
 BUNDLE_DIR=""
 STORE_DIR=""
+METADATA_CACHE_DIR=""
 EXPECTED_MANIFEST_SHA256=""
 EXPECTED_PAYLOAD_INDEX_SHA256=""
 NODE_BIN="node"
@@ -59,7 +60,7 @@ valid_digest() {
 }
 
 self_test() {
-  local tmp test_node workspace bundle store log manifest_sha index_sha mock_head lock_sha package_sha test_host_role
+  local tmp test_node workspace bundle store metadata_cache log manifest_sha index_sha mock_head lock_sha package_sha test_host_role
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/mkt-offline-hydration-selftest.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
   test_node=$(command -v node 2>/dev/null || true)
@@ -72,6 +73,7 @@ self_test() {
   workspace="$tmp/workspace"
   bundle="$tmp/bundle"
   store="$tmp/store"
+  metadata_cache="$tmp/metadata-cache"
   log="$tmp/invocation.log"
   mkdir -p "$workspace/scripts/dual-host" "$bundle/payload" "$tmp/bin"
   printf 'synthetic-lock\n' > "$workspace/pnpm-lock.yaml"
@@ -136,7 +138,7 @@ NODE
   chmod 700 "$tmp/bin/git" "$tmp/bin/pnpm"
   test_pnpm="$tmp/bin/pnpm"
   deferred_output="$tmp/deferred-output.log"
-  if MOCK_HEAD="$mock_head" MOCK_LOG="$log" OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1 bash "$SCRIPT_DIR/hydrate-offline-dependencies-gated.sh" --workspace "$workspace" --bundle-dir "$bundle" --store-dir "$store" --expected-manifest-sha256 "$manifest_sha" --expected-payload-index-sha256 "$index_sha" --node-bin "$test_node" --pnpm-bin "$test_pnpm" --git-bin "$tmp/bin/git" >"$deferred_output" 2>&1; then
+  if MOCK_HEAD="$mock_head" MOCK_LOG="$log" OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1 bash "$SCRIPT_DIR/hydrate-offline-dependencies-gated.sh" --workspace "$workspace" --bundle-dir "$bundle" --store-dir "$store" --metadata-cache "$metadata_cache" --expected-manifest-sha256 "$manifest_sha" --expected-payload-index-sha256 "$index_sha" --node-bin "$test_node" --pnpm-bin "$test_pnpm" --git-bin "$tmp/bin/git" >"$deferred_output" 2>&1; then
     echo '{"status":"FAIL","reason":"authorized VERIFIED_OFFLINE_INSTALL hydration was not blocked"}'; exit 1
   fi
   grep -q 'bundle is not a staged content-addressable pnpm store' "$deferred_output" || { echo '{"status":"FAIL","reason":"archive-only or self-declared store status was not rejected"}'; exit 1; }
@@ -152,6 +154,7 @@ while [ "$#" -gt 0 ]; do
     --workspace) WORKSPACE=${2:-}; shift 2 ;;
     --bundle-dir) BUNDLE_DIR=${2:-}; shift 2 ;;
     --store-dir) STORE_DIR=${2:-}; shift 2 ;;
+    --metadata-cache) METADATA_CACHE_DIR=${2:-}; shift 2 ;;
     --expected-manifest-sha256) EXPECTED_MANIFEST_SHA256=${2:-}; shift 2 ;;
     --expected-payload-index-sha256) EXPECTED_PAYLOAD_INDEX_SHA256=${2:-}; shift 2 ;;
     --node-bin) NODE_BIN=${2:-}; shift 2 ;;
@@ -166,6 +169,7 @@ done
 [ -n "$WORKSPACE" ] && [ -d "$WORKSPACE" ] || fail_blocked '--workspace must be an existing isolated checkout'
 [ -n "$BUNDLE_DIR" ] && [ -d "$BUNDLE_DIR" ] || fail_blocked '--bundle-dir must be an existing staged bundle directory'
 [ -n "$STORE_DIR" ] || fail_blocked '--store-dir is required'
+[ -n "$METADATA_CACHE_DIR" ] || fail_blocked '--metadata-cache is required'
 [ -n "$EXPECTED_MANIFEST_SHA256" ] && valid_digest "$EXPECTED_MANIFEST_SHA256" || fail_blocked '--expected-manifest-sha256 must be a 64-hex digest'
 [ -f "$WORKSPACE/pnpm-lock.yaml" ] && [ -f "$WORKSPACE/package.json" ] || fail_blocked 'workspace lockfile and package manifest are required'
 [ -f "$STORE_VERIFIER_BIN" ] && [ ! -L "$STORE_VERIFIER_BIN" ] || fail_blocked 'Linux store verifier is missing or symlinked'
@@ -183,6 +187,11 @@ STORE_DIR=$(new_destination "$STORE_DIR")
 case "$STORE_DIR/" in "$PRIMARY_ROOT/"*) fail_blocked 'store must be outside the primary checkout';; esac
 reject_primary_or_overlap "$STORE_DIR" "$WORKSPACE"
 reject_primary_or_overlap "$STORE_DIR" "$BUNDLE_DIR"
+METADATA_CACHE_DIR=$(new_destination "$METADATA_CACHE_DIR")
+case "$METADATA_CACHE_DIR/" in "$PRIMARY_ROOT/"*) fail_blocked 'pnpm metadata cache must be outside the primary checkout';; esac
+reject_primary_or_overlap "$METADATA_CACHE_DIR" "$WORKSPACE"
+reject_primary_or_overlap "$METADATA_CACHE_DIR" "$BUNDLE_DIR"
+reject_primary_or_overlap "$METADATA_CACHE_DIR" "$STORE_DIR"
 
 BUNDLE_MANIFEST="$BUNDLE_DIR/bundle-manifest.json"
 [ -f "$BUNDLE_MANIFEST" ] && [ ! -L "$BUNDLE_MANIFEST" ] || fail_blocked 'bundle-manifest.json is missing or symlinked'
@@ -190,4 +199,4 @@ BUNDLE_MANIFEST="$BUNDLE_DIR/bundle-manifest.json"
 [ "$(hash_file "$BUNDLE_MANIFEST")" = "$EXPECTED_MANIFEST_SHA256" ] || fail_blocked 'bundle manifest SHA-256 does not match the independently supplied digest'
 [ -n "$EXPECTED_PAYLOAD_INDEX_SHA256" ] && valid_digest "$EXPECTED_PAYLOAD_INDEX_SHA256" || true
 export OFFLINE_PROVISIONING_NETWORK=none
-"$NODE_BIN" "$STORE_VERIFIER_BIN" --bundle "$BUNDLE_DIR" --workspace "$WORKSPACE" --store "$STORE_DIR" --network-mode none --pnpm-bin "$PNPM_BIN" --source-commit "$WORKSPACE_COMMIT" --expected-manifest-sha256 "$EXPECTED_MANIFEST_SHA256"
+"$NODE_BIN" "$STORE_VERIFIER_BIN" --bundle "$BUNDLE_DIR" --workspace "$WORKSPACE" --store "$STORE_DIR" --cache-dir "$METADATA_CACHE_DIR" --network-mode none --pnpm-bin "$PNPM_BIN" --source-commit "$WORKSPACE_COMMIT" --expected-manifest-sha256 "$EXPECTED_MANIFEST_SHA256"

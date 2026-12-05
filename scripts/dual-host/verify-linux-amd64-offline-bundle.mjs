@@ -8,7 +8,7 @@ const execFile = promisify(execFileCallback);
 const PINNED_NODE = 'v24.22.3';
 const PINNED_PNPM = '12.16.1';
 const STORE_VERSION = 'v11';
-const CHECKSUM_FILES = ['bundle-manifest.json', 'provenance.json', 'store-index.json', 'pnpm-store.tar', 'TRANSFER-INSTRUCTIONS.txt'];
+const CHECKSUM_FILES = ['bundle-manifest.json', 'provenance.json', 'store-index.json', 'metadata-index.json', 'pnpm-store.tar', 'pnpm-metadata-cache.tar', 'TRANSFER-INSTRUCTIONS.txt'];
 
 function option(argv, name) {
   const index = argv.indexOf(name);
@@ -42,6 +42,15 @@ function safeArchivePath(value) {
   if (normalized === '..' || normalized.startsWith('../') || normalized.includes('/../')) throw new Error('store archive path traversal: ' + value);
   if (normalized !== STORE_VERSION && !normalized.startsWith(STORE_VERSION + '/')) throw new Error('store archive contains an unexpected root: ' + value);
   if (/(?:\.npmrc|\.pnpmrc|\.yarnrc(?:\.yml)?|credentials\.json|auth\.json|token\.json)$/iu.test(normalized)) throw new Error('credential-like store archive path: ' + value);
+  return normalized;
+}
+
+function safeMetadataArchivePath(value) {
+  if (!value || value.includes('\0') || path.posix.isAbsolute(value) || value.includes('\\')) throw new Error('unsafe pnpm metadata archive path: ' + value);
+  const normalized = path.posix.normalize(value);
+  if (normalized === '..' || normalized.startsWith('../') || normalized.includes('/../')) throw new Error('pnpm metadata archive path traversal: ' + value);
+  if (normalized !== 'pnpm' && !normalized.startsWith('pnpm/')) throw new Error('pnpm metadata archive contains an unexpected root: ' + value);
+  if (/(?:\.npmrc|\.pnpmrc|\.yarnrc(?:\.yml)?|credentials\.json|auth\.json|token\.json)$/iu.test(normalized)) throw new Error('credential-like pnpm metadata archive path: ' + value);
   return normalized;
 }
 
@@ -91,13 +100,33 @@ async function verifyArchive(bundleRoot, storeRoot) {
   return { archivePath: archive, archiveEntries: paths.length, storeFiles: actual.length, storeBytes: actual.reduce((sum, entry) => sum + entry.bytes, 0) };
 }
 
+async function verifyMetadataArchive(bundleRoot, cacheRoot) {
+  const archive = path.join(bundleRoot, 'pnpm-metadata-cache.tar');
+  const listing = await requireCommand('tar', ['-tf', archive], bundleRoot, 'pnpm metadata cache archive listing');
+  const paths = listing.split('\n').map((value) => value.trim()).filter(Boolean).map(safeMetadataArchivePath);
+  if (!paths.some((value) => value === 'pnpm/' || value === 'pnpm')) throw new Error('pnpm metadata archive does not contain the pnpm cache root');
+  const destination = path.resolve(cacheRoot);
+  try { await fs.lstat(destination); throw new Error('refusing to overwrite existing pnpm cache destination: ' + destination); } catch (error) { if (error?.code !== 'ENOENT') throw error; }
+  await fs.mkdir(destination, { recursive: false, mode: 0o700 });
+  const extraction = await command('tar', ['-xf', archive, '-C', destination, '--no-same-owner', '--no-same-permissions', '--no-overwrite-dir'], bundleRoot);
+  if (!extraction.ok) throw new Error('pnpm metadata cache archive extraction failed: ' + (extraction.stderr || extraction.stdout));
+  const extractedRoot = path.join(destination, 'pnpm');
+  const actual = await inventory(extractedRoot);
+  const index = JSON.parse(await fs.readFile(path.join(bundleRoot, 'metadata-index.json'), 'utf8'));
+  if (index.schemaVersion !== 1 || index.recordType !== 'EXP-01B-pnpm-metadata-cache-inventory' || index.cacheVersion !== 'v12' || index.fileCount !== actual.length || index.contentBytes !== actual.reduce((sum, entry) => sum + entry.bytes, 0)) throw new Error('extracted pnpm metadata cache does not match its independent inventory');
+  const expected = [...index.files].sort((a, b) => a.path.localeCompare(b.path));
+  const observed = [...actual].sort((a, b) => a.path.localeCompare(b.path));
+  if (JSON.stringify(expected) !== JSON.stringify(observed)) throw new Error('extracted pnpm metadata cache differs from the provisioned inventory');
+  return { archivePath: archive, archiveEntries: paths.length, cacheFiles: actual.length, cacheBytes: actual.reduce((sum, entry) => sum + entry.bytes, 0) };
+}
+
 async function assertManifest(manifestPath, workspace, expectedSourceCommit) {
   const manifest = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
   assertVerifiedManifest(manifest);
   if (manifest.status !== 'STAGED_OFFLINE_STORE' || manifest.bundle?.created !== true || manifest.bundle?.artifactClass !== 'PNPM_CONTENT_ADDRESSABLE_STORE') throw new Error('bundle is not a staged content-addressable pnpm store');
   if (manifest.provenance?.artifactProvenance !== 'VERIFIED_PNPM_CONTENT_ADDRESSABLE_STORE' || manifest.provenance?.artifactClass !== 'PNPM_CONTENT_ADDRESSABLE_STORE' || manifest.provenance?.credentialsIncluded !== false) throw new Error('bundle provenance does not prove a pnpm content-addressable store without credentials');
   const proof = manifest.storeCompatibility?.proof;
-  if (manifest.storeCompatibility?.status !== 'VERIFIED_OFFLINE_INSTALL' || proof?.recordType !== 'EXP-01B-linux-amd64-offline-install-proof' || proof.status !== 'PASS' || proof.offlineInstall?.exitCode !== 0 || proof.networkMode !== 'none') throw new Error('bundle lacks executed offline-install proof');
+  if (manifest.storeCompatibility?.status !== 'VERIFIED_OFFLINE_INSTALL' || manifest.storeCompatibility?.metadataCache?.status !== 'VERIFIED_PNPM_METADATA_CACHE' || proof?.recordType !== 'EXP-01B-linux-amd64-offline-install-proof' || proof.status !== 'PASS' || proof.offlineInstall?.exitCode !== 0 || proof.networkMode !== 'none') throw new Error('bundle lacks executed offline-install proof and pnpm metadata cache binding');
   if (proof.nodeVersion !== PINNED_NODE || proof.pnpmVersion !== PINNED_PNPM) throw new Error('bundle proof toolchain pins do not match');
   const compatibility = manifest.dependencyCompatibility;
   if (await sha256File(path.join(workspace, 'package.json')) !== compatibility.packageJsonSha256 || await sha256File(path.join(workspace, 'pnpm-lock.yaml')) !== compatibility.lockfileSha256) throw new Error('target workspace dependency files do not match the bundle compatibility hashes');
@@ -114,6 +143,7 @@ async function verify(argv) {
   const manifestPath = path.join(bundleRoot, 'bundle-manifest.json');
   const workspace = path.resolve(requiredOption(argv, '--workspace'));
   const storeRoot = path.resolve(requiredOption(argv, '--store'));
+  const cacheRoot = path.resolve(requiredOption(argv, '--cache-dir'));
   const expectedSourceCommit = option(argv, '--source-commit');
   const expectedManifestSha256 = option(argv, '--expected-manifest-sha256');
   const pnpmBin = option(argv, '--pnpm-bin') ?? 'pnpm';
@@ -126,17 +156,19 @@ async function verify(argv) {
   if (process.platform !== 'linux' || process.arch !== 'x64') throw new Error('offline bundle verification requires a Linux amd64 target container');
   await verifyChecksums(bundleRoot);
   const store = await verifyArchive(bundleRoot, storeRoot);
+  const metadataCache = await verifyMetadataArchive(bundleRoot, cacheRoot);
+  const pnpmEnvironment = { ...process.env, XDG_CACHE_HOME: cacheRoot, npm_config_lifecycle: 'ignore' };
   const networkProbe = await command(process.execPath, ['--input-type=module', '-e', "try { await fetch('https://registry.npmjs.org/'); process.exit(2); } catch { console.log('network-denied'); }"], workspace);
   if (!networkProbe.ok || networkProbe.stdout !== 'network-denied') throw new Error('network-disabled negative control did not prove denial');
   const installArgs = ['install', '--offline', '--frozen-lockfile', '--ignore-scripts', '--store-dir', storeRoot];
-  const install = await command(pnpmBin, installArgs, workspace, { ...process.env, npm_config_lifecycle: 'ignore' });
+  const install = await command(pnpmBin, installArgs, workspace, pnpmEnvironment);
   if (!install.ok) throw new Error('offline frozen-lockfile installation failed with exit ' + (install.exitCode ?? 'unknown') + ': ' + (install.stderr || install.stdout));
   const imports = await command(process.execPath, ['--test', 'test/exp-01-public-imports.test.mjs'], workspace);
   if (!imports.ok) throw new Error('public SDK import tests failed with exit ' + (imports.exitCode ?? 'unknown') + ': ' + (imports.stderr || imports.stdout));
-  const result = { status: 'PASS', mode: 'linux-amd64-offline-install', targetHostRole: 'ubuntu-x64', emulated: true, sourceCommit: manifest.sourceCommit, dependencyCompatibility: manifest.dependencyCompatibility, network: { mode: 'none', negativeControl: 'PASS' }, store, offlineInstall: { command: installArgs, exitCode: install.exitCode, lifecycleScripts: 'disabled' }, publicSdkImports: { status: 'PASS', test: 'test/exp-01-public-imports.test.mjs' } };
+  const result = { status: 'PASS', mode: 'linux-amd64-offline-install', targetHostRole: 'ubuntu-x64', emulated: true, sourceCommit: manifest.sourceCommit, dependencyCompatibility: manifest.dependencyCompatibility, network: { mode: 'none', negativeControl: 'PASS' }, store, metadataCache, offlineInstall: { command: installArgs, exitCode: install.exitCode, lifecycleScripts: 'disabled' }, publicSdkImports: { status: 'PASS', test: 'test/exp-01-public-imports.test.mjs' } };
   if (argv.includes('--run-deterministic-tests')) {
     for (const args of [['test'], ['run', 'test:dual-host-tooling'], ['run', 'check:knowledge']]) {
-      const check = await command(pnpmBin, args, workspace, { ...process.env, npm_config_lifecycle: 'ignore' });
+      const check = await command(pnpmBin, args, workspace, pnpmEnvironment);
       if (!check.ok) throw new Error('deterministic command ' + args.join(' ') + ' failed with exit ' + (check.exitCode ?? 'unknown') + ': ' + (check.stderr || check.stdout));
     }
     result.deterministicTests = { status: 'PASS', commands: ['pnpm test', 'pnpm test:dual-host-tooling', 'pnpm check:knowledge'] };
