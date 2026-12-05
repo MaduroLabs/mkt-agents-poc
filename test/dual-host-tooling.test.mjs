@@ -64,25 +64,28 @@ function writeBundle(bundle, role, mutate = () => {}) {
 }
 
 test('all promoted tools pass dependency-free self-tests', () => {
+  const provisioningEnv = { ...process.env, OFFLINE_BUNDLE_CREATE_AUTHORIZED: '1' };
   const cases = [
     ['python3', [path.join(tools, 'generate-offline-dependency-manifest.py'), '--self-test']],
     [node, [path.join(tools, 'create-offline-dependency-bundle.mjs'), '--self-test']],
     [node, [path.join(tools, 'generate-artifact-index.mjs'), '--self-test']],
     [node, [path.join(tools, 'verify-import-offline-dependency-bundle.mjs'), '--self-test']],
+    [node, [path.join(tools, 'provision-linux-amd64-offline-bundle.mjs'), '--self-test'], provisioningEnv],
+    [node, [path.join(tools, 'verify-linux-amd64-offline-bundle.mjs'), '--self-test']],
     ['bash', [path.join(tools, 'hydrate-offline-dependencies-gated.sh'), '--self-test']],
     [node, [path.join(tools, 'check-readiness.mjs'), '--self-test']],
   ];
-  for (const [file, args] of cases) {
-    const result = run(file, args);
+  for (const [file, args, env] of cases) {
+    const result = run(file, args, env ?? process.env);
     if (file === 'python3' && result.status !== 0 && /PyYAML is unavailable/u.test(`${result.stdout}${result.stderr}`)) continue;
     assert.equal(result.status, 0, `${file}\n${result.stdout}\n${result.stderr}`);
   }
 });
 
-test('foundation release blocks authorized hydration with a fully verified-offline manifest', () => {
+test('archive-only or self-declared store status cannot enable hydration', () => {
   const result = run('bash', [path.join(tools, 'hydrate-offline-dependencies-gated.sh'), '--self-test']);
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-  assert.match(result.stdout, /authorized fully populated VERIFIED_OFFLINE_INSTALL manifest remains blocked before verifier\/import\/pnpm/u);
+  assert.match(result.stdout, /archive-only or self-declared store status remains blocked/u);
 });
 
 test('bundle verifier accepts a bound synthetic payload', () => {

@@ -42,17 +42,18 @@ def graph_sha256(packages: list[dict], snapshots: list[dict]) -> str:
     return sha256_bytes(graph)
 
 
-def actual_target() -> dict:
+def actual_target(allow_emulated_linux_amd64: bool = False) -> tuple[dict, dict]:
     system = platform.system()
     machine = platform.machine().lower()
     if system == "Darwin" and machine in {"arm64", "aarch64"}:
-        return {"hostRole": "mac-arm64", "os": "darwin", "cpu": "arm64", "libc": None}
+        return {"hostRole": "mac-arm64", "os": "darwin", "cpu": "arm64", "libc": None}, {"platform": "darwin", "architecture": "arm64", "distribution": "macos", "emulated": False}
     if system == "Linux" and machine in {"x86_64", "amd64"}:
         release = Path("/etc/os-release")
         release_text = release.read_text(encoding="utf-8") if release.is_file() else ""
-        if 'ID=ubuntu' not in release_text and 'ID="ubuntu"' not in release_text:
+        is_ubuntu = 'ID=ubuntu' in release_text or 'ID="ubuntu"' in release_text
+        if not is_ubuntu and not allow_emulated_linux_amd64:
             raise SystemExit("BLOCKED: only native Ubuntu x86-64 is supported for the Linux target")
-        return {"hostRole": "ubuntu-x64", "os": "linux", "cpu": "x64", "libc": "glibc"}
+        return {"hostRole": "ubuntu-x64", "os": "linux", "cpu": "x64", "libc": "glibc"}, {"platform": "linux", "architecture": "x64", "distribution": "ubuntu" if is_ubuntu else "emulated-linux", "emulated": not is_ubuntu}
     raise SystemExit(f"BLOCKED: unsupported host for dual-host tooling: {system}/{machine}")
 
 
@@ -180,7 +181,7 @@ def load_lockfile():
     return document_inventory, importers, packages, snapshots
 
 
-def generate(source_commit: str, branch: str, target: dict) -> dict:
+def generate(source_commit: str, branch: str, target: dict, producer_environment: dict) -> dict:
     if len(source_commit) != 40 or any(character not in "0123456789abcdefABCDEF" for character in source_commit):
         raise SystemExit("--source-commit must be a 40-character hexadecimal commit")
     if not branch:
@@ -228,6 +229,7 @@ def generate(source_commit: str, branch: str, target: dict) -> dict:
         "branch": branch,
         "parser": {"name": "PyYAML", "version": REQUIRED_PYYAML, "api": "yaml.safe_load_all"},
         "toolchainAssumptions": {"node": "24.22.3", "pnpm": "12.16.1", "hostPlatform": target["hostRole"], "targetLibc": target["libc"]},
+        "producerEnvironment": producer_environment,
         "sourceRevision": {
             "repositoryCommit": source_commit,
             "tooling": {
@@ -364,16 +366,17 @@ def main() -> None:
     parser.add_argument("--source-commit")
     parser.add_argument("--branch")
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT))
-    parser.add_argument("--target-host", choices=("mac-arm64", "ubuntu-x64"), help="must match the detected native host")
+    parser.add_argument("--target-host", choices=("mac-arm64", "ubuntu-x64"), help="must match the detected host or the explicit emulated Linux amd64 mode")
+    parser.add_argument("--allow-emulated-linux-amd64", action="store_true", help="allow a Linux x86-64 container that is not Ubuntu to prepare the Ubuntu-compatible target bundle")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
         self_test()
         return
-    target = actual_target()
+    target, producer_environment = actual_target(args.allow_emulated_linux_amd64)
     if args.target_host and args.target_host != target["hostRole"]:
         raise SystemExit(f"BLOCKED: --target-host {args.target_host} does not match detected host {target['hostRole']}")
-    manifest = generate(args.source_commit or "", args.branch or "", target)
+    manifest = generate(args.source_commit or "", args.branch or "", target, producer_environment)
     output = Path(args.output).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     write_json(output, manifest)
