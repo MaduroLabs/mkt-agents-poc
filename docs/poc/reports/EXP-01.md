@@ -1144,3 +1144,126 @@ accepted scope, X01-05 is `BLOCKED` with six accepted scenarios, X01-06–17 are
 `NOT_RUN`, and the Hard Budget Validation Gate is `OPEN`. No Gateway or
 provider scenario ran. The next state is **Pending Coordinator Final Merge
 Approval**.
+
+## EXP-01B actual Linux amd64 offline provisioning — scoped emulated result
+
+This increment produces the first real reusable Linux amd64 pnpm dependency
+bundle. The producer and verifier ran in isolated `linux/amd64` containers on
+the Mac ARM64 Docker host, using Node `v24.22.3`, pnpm `12.16.1`, OpenClaw
+`2026.11.10`, the pinned lockfile and authorized registry access. This is
+eligible evidence for Linux amd64 artifact preparation and scoped offline
+installation only; it is not native Ubuntu qualification.
+
+The bundle contains a genuine pnpm v11 content-addressable store and the pnpm
+v12 metadata cache required by the offline resolver. The lockfile-derived
+inventory bound 454 packages, 454 snapshots, two importers and 366 required
+Linux amd64 target artifacts, with no missing package-integrity records. The
+store archive contains 40,233 files and 580,431,153 content bytes; the metadata
+cache contains 422 files and 33,277,589 content bytes. The complete staged
+bundle is 695,340,257 bytes. It remains outside Git and was not transferred
+into the corporate environment.
+
+The producer proof passed a clean offline frozen-lockfile installation with
+`--ignore-scripts`, public SDK imports and `pnpm store status`. A separate clean
+Linux amd64 container with networking disabled independently verified checksums,
+store/cache inventories, network denial, offline installation, public SDK
+imports and the deterministic project/tooling/knowledge commands. The public
+gated hydration path also passed against new store and metadata-cache
+destinations. The complete sanitized record, including archive checksums and
+exact source binding, is [`offline-provisioning-linux-amd64-review.json`](../../../evidence/EXP-01/review/offline-provisioning-linux-amd64-review.json).
+
+Mac ARM64 readiness is recorded independently: native Node `v24.22.3`, pnpm
+`12.16.1`, 84/84 project tests, 13/13 dual-host tooling tests, 3/3 Docker
+lifecycle tests, `check:knowledge` and `git diff --check` all passed. Native
+Ubuntu readiness remains `PENDING` until the physical Ubuntu host is qualified.
+No dependency stores were copied across architectures, and no Gateway runtime
+scenario ran.
+
+The next execution requires an approved transfer path, checksum verification,
+the exact pinned toolchain, a clean physical Ubuntu x86-64 checkout, separate
+new store/cache destinations, and independent target-host verification. The
+official experiment disposition is unchanged: X01-01–04 remain `PASS`, X01-05
+remains `BLOCKED` with six accepted scenarios, X01-06–17 remain `NOT_RUN`, and
+the Hard Budget Validation Gate remains `OPEN`. The next state is **Pending
+Coordinator Offline Provisioning Review**.
+
+## PR #3 final corrections — direct verifier and archive-bound evidence
+
+The retained bundle was not regenerated. The direct Linux verifier now requires
+`OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1`, an independently supplied
+`--expected-manifest-sha256`, and an exact `--source-commit` for the tested
+target checkout. Before installation or public-import tests it independently
+observes the Linux kernel network namespace: all non-loopback interfaces are
+down, IPv4 route count is zero, and every observed IPv6 route is loopback-only.
+The CLI argument, environment label and failed registry request are not used
+as substitutes for that boundary.
+
+Both retained archive SHA-256 values and byte sizes are now required in and
+checked against the verified bundle manifest before extraction. Tar listings
+are checked in both GNU and BSD formats, and unsafe entry types, traversal and
+duplicate canonical paths fail closed before extraction. Focused dual-host
+coverage is now `16/16 PASS`, including authorization, independent-digest,
+archive-type, traversal, duplicate and archive-drift adversarial cases.
+
+The final clean Linux amd64 run used the retained bundle manifest digest
+`699f840e98b9e4c53358996be2cae329cb1c7caecdd9b3fbc0c9d8148b811580`. The
+bundle producer revision is `374e66ddb5f54e92ec8a73b47fed89a40a7bfc5f`, while
+the tested target revision is `aea9b0a1407b11ba063106d88702ce3cb96e8546`;
+their package, lockfile and graph compatibility hashes agree. The target
+observed Linux/x64 platform, kernel isolation, network negative control,
+checksum and archive inventories, offline frozen install with lifecycle
+scripts disabled, public SDK imports and deterministic commands all passed.
+The public gated wrapper also passed with separate clean workspace, store and
+metadata-cache destinations.
+
+The retained bundle remains outside Git and was not transferred. Physical
+Ubuntu qualification remains `PENDING`. Offline bootstrap still requires a
+Linux x64 Node `v24.22.3` runtime or approved base image, a Linux-compatible
+pnpm `12.16.1` executable or complete Corepack payload, Git, tar and
+`sha256sum`, plus an approved transfer path. Mac ARM64 stores and
+`node_modules` must remain separate. The sanitized correction record is
+[`offline-provisioning-linux-amd64-review.json`](../../../evidence/EXP-01/review/offline-provisioning-linux-amd64-review.json).
+
+No native Ubuntu qualification, Gateway runtime, X01-06–17, production
+provisioning, corporate transfer or merge was performed. X01-01–04 remain
+`PASS`, X01-05 remains `BLOCKED` with six accepted scenarios, X01-06–17 remain
+`NOT_RUN`, and the Hard Budget Validation Gate remains `OPEN`. The next state
+is **Final Coordinator PR #3 Review**.
+
+## PR #3 final closure corrections — RV-DH-10 and RV-DH-11
+
+The producer proof no longer declares a network mode. It records only the
+offline resolver command (`pnpm --offline --frozen-lockfile --ignore-scripts`)
+and explicitly leaves network-boundary observation to the target verifier.
+The retained bundle was not regenerated, and its manifest and archive hashes
+are unchanged.
+
+The direct verifier now requires a successful Git root observation, an exact
+HEAD match to `--source-commit`, and clean tracked, untracked and ignored
+source status. The only excluded path is the approved
+`.poc-offline-hydration-isolated` marker. Git command failures, dirty tracked
+files and untracked source files are rejected before archive extraction or
+installation. Focused dual-host coverage is `17/17 PASS`, including these
+clean-checkout and failed-Git regressions.
+
+The final verifier run used target revision
+`eb43566cf21bc4a56c11b1eee64d838818dccfaf` in a separate Linux amd64
+container with Docker networking disabled. Kernel isolation, the independent
+manifest digest, archive hashes and sizes, store/cache inventories, network
+negative control, offline frozen installation with lifecycle scripts disabled,
+public SDK imports and `pnpm test`, `pnpm test:dual-host-tooling` and
+`pnpm check:knowledge` all passed. The complete deterministic suite on the
+Mac development checkout passed `84/84`; `check:knowledge` and
+`git diff --check` passed.
+
+The durable retained-bundle handoff is
+[`offline-provisioning-handoff.md`](../../../evidence/EXP-01/review/offline-provisioning-handoff.md).
+It records `/private/tmp/mkt-dual-host-offline-provisioning.95AguZ/bundle-v10`,
+the exact manifest, archive and `SHA256SUMS` digests, the pinned Linux
+bootstrap prerequisites, and the exact Ubuntu verifier command. No corporate
+transfer, native Ubuntu qualification, Gateway runtime or X01-06–17 execution
+was performed. Mac ARM64 and Linux amd64 stores remain separate. The official
+experiment disposition is unchanged: X01-01–04 remain `PASS`, X01-05 remains
+`BLOCKED` with six accepted scenarios, X01-06–17 remain `NOT_RUN`, and the
+Hard Budget Validation Gate remains `OPEN`. The next state is **Final
+Coordinator Merge Approval**.

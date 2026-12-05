@@ -6,6 +6,7 @@ import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync 
 import os from 'node:os';
 import path from 'node:path';
 import { evaluate as evaluateReadiness, hostRoleFor, verifiedDimension } from '../scripts/dual-host/check-readiness.mjs';
+import { assertArchiveBinding, assertCleanTargetCheckout, safeArchivePath, validateTarVerboseListing } from '../scripts/dual-host/verify-linux-amd64-offline-bundle.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const tools = path.join(root, 'scripts/dual-host');
@@ -64,25 +65,98 @@ function writeBundle(bundle, role, mutate = () => {}) {
 }
 
 test('all promoted tools pass dependency-free self-tests', () => {
+  const provisioningEnv = { ...process.env, OFFLINE_BUNDLE_CREATE_AUTHORIZED: '1' };
   const cases = [
     ['python3', [path.join(tools, 'generate-offline-dependency-manifest.py'), '--self-test']],
     [node, [path.join(tools, 'create-offline-dependency-bundle.mjs'), '--self-test']],
     [node, [path.join(tools, 'generate-artifact-index.mjs'), '--self-test']],
     [node, [path.join(tools, 'verify-import-offline-dependency-bundle.mjs'), '--self-test']],
+    [node, [path.join(tools, 'provision-linux-amd64-offline-bundle.mjs'), '--self-test'], provisioningEnv],
+    [node, [path.join(tools, 'verify-linux-amd64-offline-bundle.mjs'), '--self-test']],
     ['bash', [path.join(tools, 'hydrate-offline-dependencies-gated.sh'), '--self-test']],
     [node, [path.join(tools, 'check-readiness.mjs'), '--self-test']],
   ];
-  for (const [file, args] of cases) {
-    const result = run(file, args);
+  for (const [file, args, env] of cases) {
+    const result = run(file, args, env ?? process.env);
     if (file === 'python3' && result.status !== 0 && /PyYAML is unavailable/u.test(`${result.stdout}${result.stderr}`)) continue;
     assert.equal(result.status, 0, `${file}\n${result.stdout}\n${result.stderr}`);
   }
 });
 
-test('foundation release blocks authorized hydration with a fully verified-offline manifest', () => {
+test('archive-only or self-declared store status cannot enable hydration', () => {
   const result = run('bash', [path.join(tools, 'hydrate-offline-dependencies-gated.sh'), '--self-test']);
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
-  assert.match(result.stdout, /authorized fully populated VERIFIED_OFFLINE_INSTALL manifest remains blocked before verifier\/import\/pnpm/u);
+  assert.match(result.stdout, /archive-only or self-declared store status remains blocked/u);
+});
+
+test('direct Linux verifier requires authorization and an independent manifest digest', () => {
+  const verifier = path.join(tools, 'verify-linux-amd64-offline-bundle.mjs');
+  const unauthorizedEnv = { ...process.env };
+  delete unauthorizedEnv.OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED;
+  const unauthorized = run(node, [verifier], unauthorizedEnv);
+  assert.notEqual(unauthorized.status, 0);
+  assert.match(`${unauthorized.stdout}${unauthorized.stderr}`, /OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1 is required at the direct verifier entrypoint/u);
+  const missingDigest = run(node, [verifier, '--network-mode', 'none'], { ...process.env, OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED: '1' });
+  assert.notEqual(missingDigest.status, 0);
+  assert.match(`${missingDigest.stdout}${missingDigest.stderr}`, /--expected-manifest-sha256 is required/u);
+  const temp = mkdtempSync(path.join(os.tmpdir(), 'mkt-dual-host-verifier-git-gate-'));
+  try {
+    const workspace = path.join(temp, 'workspace');
+    const bundle = path.join(temp, 'bundle');
+    mkdirSync(workspace);
+    mkdirSync(bundle);
+    writeFileSync(path.join(workspace, '.poc-offline-hydration-isolated'), '');
+    const missingGit = run(node, [verifier, '--expected-manifest-sha256', '0'.repeat(64), '--bundle', bundle, '--workspace', workspace, '--store', path.join(temp, 'store'), '--cache-dir', path.join(temp, 'cache'), '--network-mode', 'none', '--source-commit', '1'.repeat(40)], { ...process.env, OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED: '1' });
+    assert.notEqual(missingGit.status, 0);
+    assert.match(`${missingGit.stdout}${missingGit.stderr}`, /target workspace Git root/u);
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+});
+
+test('clean target checkout gate rejects Git failures and tracked or untracked source changes', async () => {
+  const temp = mkdtempSync(path.join(os.tmpdir(), 'mkt-dual-host-clean-checkout-'));
+  try {
+    const workspace = path.join(temp, 'workspace');
+    mkdirSync(workspace);
+    writeFileSync(path.join(workspace, 'package.json'), '{}\n');
+    writeFileSync(path.join(workspace, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n');
+    writeFileSync(path.join(workspace, '.poc-offline-hydration-isolated'), '');
+    await assert.rejects(() => assertCleanTargetCheckout(workspace, '1'.repeat(40)), /Git root/u);
+    execFileSync('git', ['init', '--initial-branch=poc/dual-host-offline-provisioning', workspace], { stdio: 'ignore' });
+    execFileSync('git', ['-C', workspace, 'config', 'user.email', 'synthetic@example.invalid'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', workspace, 'config', 'user.name', 'Synthetic Evidence'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', workspace, 'add', 'package.json', 'pnpm-lock.yaml'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', workspace, 'commit', '-m', 'clean target baseline'], { stdio: 'ignore' });
+    const head = execFileSync('git', ['-C', workspace, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    assert.equal(await assertCleanTargetCheckout(workspace, head), head);
+    writeFileSync(path.join(workspace, 'package.json'), '{"dirty":true}\n');
+    await assert.rejects(() => assertCleanTargetCheckout(workspace, head), /uncommitted tracked or untracked source files/u);
+    writeFileSync(path.join(workspace, 'package.json'), '{}\n');
+    writeFileSync(path.join(workspace, 'untracked-source.mjs'), 'export const dirty = true;\n');
+    await assert.rejects(() => assertCleanTargetCheckout(workspace, head), /uncommitted tracked or untracked source files/u);
+    rmSync(path.join(workspace, 'untracked-source.mjs'));
+    assert.equal(await assertCleanTargetCheckout(workspace, head), head);
+  } finally { rmSync(temp, { recursive: true, force: true }); }
+});
+
+test('archive validation rejects unsafe types, traversal and duplicate entries before extraction', () => {
+  const regular = '-rw-r--r-- 0 10001 10001 1 Dec 5 15:24 v11/file';
+  const directory = 'drwxr-xr-x 0 10001 10001 0 Dec 5 15:24 v11/';
+  assert.deepEqual(validateTarVerboseListing(`${directory}\n${regular}`, safeArchivePath, 'store'), ['v11', 'v11/file']);
+  assert.throws(() => validateTarVerboseListing('lrwxrwxrwx 0 10001 10001 0 Dec 5 15:24 v11/link -> /tmp', safeArchivePath, 'store'), /unsafe tar entry type/u);
+  assert.throws(() => validateTarVerboseListing('-rw-r--r-- 0 10001 10001 1 Dec 5 15:24 v11/..\/escape', safeArchivePath, 'store'), /traversal|unexpected root/u);
+  assert.throws(() => validateTarVerboseListing(`${regular}\n${regular}`, safeArchivePath, 'store'), /duplicate tar entry/u);
+});
+
+test('archive hash and size binding rejects manifest drift', async () => {
+  const temp = mkdtempSync(path.join(os.tmpdir(), 'mkt-dual-host-archive-binding-'));
+  try {
+    const archive = path.join(temp, 'archive.tar');
+    const bytes = Buffer.from('archive-bytes\n');
+    writeFileSync(archive, bytes);
+    await assertArchiveBinding(archive, digest(bytes), bytes.length, 'archive');
+    await assert.rejects(() => assertArchiveBinding(archive, digest(Buffer.from('different\n')), bytes.length, 'archive'), /SHA-256/u);
+    await assert.rejects(() => assertArchiveBinding(archive, digest(bytes), bytes.length + 1, 'archive'), /size/u);
+  } finally { rmSync(temp, { recursive: true, force: true }); }
 });
 
 test('bundle verifier accepts a bound synthetic payload', () => {

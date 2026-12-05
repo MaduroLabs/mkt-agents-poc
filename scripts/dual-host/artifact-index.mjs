@@ -87,7 +87,7 @@ export function targetArtifactInventory(manifest) {
     parseIntegrity(entry.resolution?.integrity);
   }
   const snapshotLocators = new Set(snapshots.map((entry) => entry?.locator));
-  if (snapshotLocators.size !== snapshots.length || snapshots.some((entry) => !packageLocators.has(entry.locator))) {
+  if (snapshotLocators.size !== snapshots.length || snapshots.some((entry) => !packageLocators.has(entry.packageLocator ?? entry.locator))) {
     throw new Error('snapshot inventory is not bound to the package graph');
   }
   const expected = {

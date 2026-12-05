@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
 set -eu
 
-# Foundation release gate. It performs no fallback, registry access or lifecycle
-# execution. Actual hydration is deferred until a later release supplies
-# independently verified store compatibility and host-bound evidence.
+# Actual hydration is enabled only for a provisioned pnpm content-addressable
+# store whose producer proof and independent offline target verification pass.
+# Archive-only bundles and self-declared status fields remain fail-closed.
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 PRIMARY_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd -P)
 WORKSPACE=""
 BUNDLE_DIR=""
 STORE_DIR=""
+METADATA_CACHE_DIR=""
 EXPECTED_MANIFEST_SHA256=""
 EXPECTED_PAYLOAD_INDEX_SHA256=""
 NODE_BIN="node"
 PNPM_BIN="pnpm"
 GIT_BIN="git"
 VERIFIER_BIN="$SCRIPT_DIR/verify-import-offline-dependency-bundle.mjs"
+STORE_VERIFIER_BIN="$SCRIPT_DIR/verify-linux-amd64-offline-bundle.mjs"
 
 fail_blocked() {
   echo "BLOCKED: $1" >&2
@@ -58,7 +60,7 @@ valid_digest() {
 }
 
 self_test() {
-  local tmp test_node workspace bundle store log manifest_sha index_sha mock_head lock_sha package_sha test_host_role
+  local tmp test_node workspace bundle store metadata_cache log manifest_sha index_sha mock_head lock_sha package_sha test_host_role
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/mkt-offline-hydration-selftest.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
   test_node=$(command -v node 2>/dev/null || true)
@@ -71,6 +73,7 @@ self_test() {
   workspace="$tmp/workspace"
   bundle="$tmp/bundle"
   store="$tmp/store"
+  metadata_cache="$tmp/metadata-cache"
   log="$tmp/invocation.log"
   mkdir -p "$workspace/scripts/dual-host" "$bundle/payload" "$tmp/bin"
   printf 'synthetic-lock\n' > "$workspace/pnpm-lock.yaml"
@@ -130,19 +133,19 @@ fs.writeFileSync(path.join(bundle, 'SHA256SUMS'), sums);
 NODE
   manifest_sha=$(hash_file "$bundle/bundle-manifest.json")
   index_sha=$(hash_file "$bundle/payload-index.json")
-  printf '%s\n' '#!/usr/bin/env bash' 'if [ "$3" = rev-parse ] && [ "$4" = HEAD ]; then echo "$MOCK_HEAD"; elif [ "$3" = status ] && [ "$4" = "--porcelain" ]; then exit 0; fi' > "$tmp/bin/git"
+  printf '%s\n' '#!/usr/bin/env bash' 'if [ "$3" = rev-parse ] && [ "$4" = --show-toplevel ]; then echo "$MOCK_WORKSPACE"; elif [ "$3" = rev-parse ] && [ "$4" = HEAD ]; then echo "$MOCK_HEAD"; elif [ "$3" = status ] && [[ "$4" = --porcelain* ]]; then exit 0; fi' > "$tmp/bin/git"
   printf '%s\n' '#!/usr/bin/env bash' 'if [ "$1" = --version ]; then echo 12.16.1; exit 0; fi' 'for ((i=1;i<=$#;i++)); do if [ "${!i}" = --store-dir ]; then j=$((i+1)); target=${!j}; fi; done' '[ -f "$target/synthetic-file" ] || exit 9' 'echo pnpm >> "$MOCK_LOG"' 'exit 0' > "$tmp/bin/pnpm"
   chmod 700 "$tmp/bin/git" "$tmp/bin/pnpm"
   test_pnpm="$tmp/bin/pnpm"
   deferred_output="$tmp/deferred-output.log"
-  if MOCK_HEAD="$mock_head" MOCK_LOG="$log" OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1 bash "$SCRIPT_DIR/hydrate-offline-dependencies-gated.sh" --workspace "$workspace" --bundle-dir "$bundle" --store-dir "$store" --expected-manifest-sha256 "$manifest_sha" --expected-payload-index-sha256 "$index_sha" --node-bin "$test_node" --pnpm-bin "$test_pnpm" --git-bin "$tmp/bin/git" >"$deferred_output" 2>&1; then
+  if MOCK_HEAD="$mock_head" MOCK_WORKSPACE="$workspace" MOCK_LOG="$log" OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1 bash "$SCRIPT_DIR/hydrate-offline-dependencies-gated.sh" --workspace "$workspace" --bundle-dir "$bundle" --store-dir "$store" --metadata-cache "$metadata_cache" --expected-manifest-sha256 "$manifest_sha" --expected-payload-index-sha256 "$index_sha" --node-bin "$test_node" --pnpm-bin "$test_pnpm" --git-bin "$tmp/bin/git" >"$deferred_output" 2>&1; then
     echo '{"status":"FAIL","reason":"authorized VERIFIED_OFFLINE_INSTALL hydration was not blocked"}'; exit 1
   fi
-  grep -q 'actual offline dependency hydration is deferred beyond the foundation release' "$deferred_output" || { echo '{"status":"FAIL","reason":"hydration block did not identify the deferred foundation capability"}'; exit 1; }
+  grep -q 'bundle is not a staged content-addressable pnpm store' "$deferred_output" || { echo '{"status":"FAIL","reason":"archive-only or self-declared store status was not rejected"}'; exit 1; }
   [ ! -s "$log" ] && [ ! -e "$store" ] || { echo '{"status":"FAIL","reason":"deferred hydration invoked a tool or populated the destination"}'; exit 1; }
   trap - EXIT
   rm -rf "$tmp"
-  echo '{"status":"PASS","scope":"authorized fully populated VERIFIED_OFFLINE_INSTALL manifest remains blocked before verifier/import/pnpm"}'
+  echo '{"status":"PASS","scope":"archive-only or self-declared store status remains blocked before hydration"}'
 }
 
 while [ "$#" -gt 0 ]; do
@@ -151,6 +154,7 @@ while [ "$#" -gt 0 ]; do
     --workspace) WORKSPACE=${2:-}; shift 2 ;;
     --bundle-dir) BUNDLE_DIR=${2:-}; shift 2 ;;
     --store-dir) STORE_DIR=${2:-}; shift 2 ;;
+    --metadata-cache) METADATA_CACHE_DIR=${2:-}; shift 2 ;;
     --expected-manifest-sha256) EXPECTED_MANIFEST_SHA256=${2:-}; shift 2 ;;
     --expected-payload-index-sha256) EXPECTED_PAYLOAD_INDEX_SHA256=${2:-}; shift 2 ;;
     --node-bin) NODE_BIN=${2:-}; shift 2 ;;
@@ -162,20 +166,21 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ "${OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED:-}" = "1" ] || fail_blocked 'OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1 is required'
-fail_blocked 'actual offline dependency hydration is deferred beyond the foundation release; no manifest status can authorize installation'
 [ -n "$WORKSPACE" ] && [ -d "$WORKSPACE" ] || fail_blocked '--workspace must be an existing isolated checkout'
 [ -n "$BUNDLE_DIR" ] && [ -d "$BUNDLE_DIR" ] || fail_blocked '--bundle-dir must be an existing staged bundle directory'
 [ -n "$STORE_DIR" ] || fail_blocked '--store-dir is required'
+[ -n "$METADATA_CACHE_DIR" ] || fail_blocked '--metadata-cache is required'
 [ -n "$EXPECTED_MANIFEST_SHA256" ] && valid_digest "$EXPECTED_MANIFEST_SHA256" || fail_blocked '--expected-manifest-sha256 must be a 64-hex digest'
-[ -n "$EXPECTED_PAYLOAD_INDEX_SHA256" ] && valid_digest "$EXPECTED_PAYLOAD_INDEX_SHA256" || fail_blocked '--expected-payload-index-sha256 must be a 64-hex digest'
 [ -f "$WORKSPACE/pnpm-lock.yaml" ] && [ -f "$WORKSPACE/package.json" ] || fail_blocked 'workspace lockfile and package manifest are required'
-[ -f "$VERIFIER_BIN" ] && [ ! -L "$VERIFIER_BIN" ] || fail_blocked 'verifier/importer is missing or symlinked'
-[ "$($NODE_BIN --version 2>/dev/null || true)" = "v24.22.3" ] || fail_blocked 'selected Node is not v24.22.3'
-[ "$($PNPM_BIN --version 2>/dev/null || true)" = "12.16.1" ] || fail_blocked 'selected pnpm is not 12.16.1'
+[ -f "$STORE_VERIFIER_BIN" ] && [ ! -L "$STORE_VERIFIER_BIN" ] || fail_blocked 'Linux store verifier is missing or symlinked'
 
 WORKSPACE=$(canonical_dir "$WORKSPACE")
 case "$WORKSPACE/" in "$PRIMARY_ROOT/"*) fail_blocked 'primary checkout cannot be hydrated';; esac
 [ -f "$WORKSPACE/.poc-offline-hydration-isolated" ] || fail_blocked 'workspace isolation marker is required'
+WORKSPACE_COMMIT=$("$GIT_BIN" -C "$WORKSPACE" rev-parse HEAD 2>/dev/null) || fail_blocked 'workspace Git revision could not be verified'
+[ -n "$WORKSPACE_COMMIT" ] || fail_blocked 'workspace Git revision is empty'
+WORKSPACE_STATUS=$("$GIT_BIN" -C "$WORKSPACE" status --porcelain -- . ':(exclude).poc-offline-hydration-isolated' 2>/dev/null) || fail_blocked 'workspace status could not be verified'
+[ -z "$WORKSPACE_STATUS" ] || fail_blocked 'workspace has uncommitted changes'
 BUNDLE_DIR=$(canonical_dir "$BUNDLE_DIR")
 case "$BUNDLE_DIR/" in "$PRIMARY_ROOT/"*) fail_blocked 'bundle must be outside the primary checkout';; esac
 reject_primary_or_overlap "$BUNDLE_DIR" "$WORKSPACE"
@@ -183,44 +188,16 @@ STORE_DIR=$(new_destination "$STORE_DIR")
 case "$STORE_DIR/" in "$PRIMARY_ROOT/"*) fail_blocked 'store must be outside the primary checkout';; esac
 reject_primary_or_overlap "$STORE_DIR" "$WORKSPACE"
 reject_primary_or_overlap "$STORE_DIR" "$BUNDLE_DIR"
+METADATA_CACHE_DIR=$(new_destination "$METADATA_CACHE_DIR")
+case "$METADATA_CACHE_DIR/" in "$PRIMARY_ROOT/"*) fail_blocked 'pnpm metadata cache must be outside the primary checkout';; esac
+reject_primary_or_overlap "$METADATA_CACHE_DIR" "$WORKSPACE"
+reject_primary_or_overlap "$METADATA_CACHE_DIR" "$BUNDLE_DIR"
+reject_primary_or_overlap "$METADATA_CACHE_DIR" "$STORE_DIR"
 
 BUNDLE_MANIFEST="$BUNDLE_DIR/bundle-manifest.json"
-PAYLOAD_INDEX="$BUNDLE_DIR/payload-index.json"
-PAYLOAD_DIR=$(canonical_dir "$BUNDLE_DIR/payload")
 [ -f "$BUNDLE_MANIFEST" ] && [ ! -L "$BUNDLE_MANIFEST" ] || fail_blocked 'bundle-manifest.json is missing or symlinked'
-[ -f "$PAYLOAD_INDEX" ] && [ ! -L "$PAYLOAD_INDEX" ] || fail_blocked 'payload-index.json is missing or symlinked'
 [ -f "$BUNDLE_DIR/SHA256SUMS" ] && [ ! -L "$BUNDLE_DIR/SHA256SUMS" ] || fail_blocked 'SHA256SUMS is missing or symlinked'
 [ "$(hash_file "$BUNDLE_MANIFEST")" = "$EXPECTED_MANIFEST_SHA256" ] || fail_blocked 'bundle manifest SHA-256 does not match the independently supplied digest'
-[ "$(hash_file "$PAYLOAD_INDEX")" = "$EXPECTED_PAYLOAD_INDEX_SHA256" ] || fail_blocked 'payload index SHA-256 does not match the independently supplied digest'
-
-manifest_source_commit=$($NODE_BIN -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync(process.argv[1])); if(m.schemaVersion!==2||m.status!=='STAGED_OFFLINE_CACHE'||m.bundle?.created!==true||m.provenance?.credentialsIncluded!==false||m.provenance?.artifactProvenance!=='VERIFIED_PACKAGE_ARCHIVES'||m.provenance?.artifactClass!=='PACKAGE_ARCHIVES') process.exit(2); console.log(m.bundleProvenance?.sourceCommit||m.sourceCommit||'')" "$BUNDLE_MANIFEST" 2>/dev/null || true)
-manifest_lockfile_sha=$($NODE_BIN -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync(process.argv[1])); console.log(m.dependencyCompatibility?.lockfileSha256||m.sourceFiles?.lockfile?.sha256||'')" "$BUNDLE_MANIFEST" 2>/dev/null || true)
-manifest_package_sha=$($NODE_BIN -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync(process.argv[1])); console.log(m.dependencyCompatibility?.packageJsonSha256||m.sourceFiles?.packageJson?.sha256||'')" "$BUNDLE_MANIFEST" 2>/dev/null || true)
-[ -n "$manifest_source_commit" ] || fail_blocked 'bundle manifest is not a verified staged manifest'
-store_compatibility_status=$($NODE_BIN -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync(process.argv[1])); console.log(m.storeCompatibility?.status||'')" "$BUNDLE_MANIFEST" 2>/dev/null || true)
-[ "$store_compatibility_status" = 'VERIFIED_OFFLINE_INSTALL' ] || fail_blocked 'bundle proves package archives only; independent pnpm store compatibility and offline-install evidence are required before hydration'
-workspace_commit=$($GIT_BIN -C "$WORKSPACE" rev-parse HEAD 2>/dev/null || true)
-[ -n "$workspace_commit" ] || fail_blocked 'workspace Git revision could not be verified'
-[ -z "$($GIT_BIN -C "$WORKSPACE" status --porcelain 2>/dev/null || true)" ] || fail_blocked 'workspace has uncommitted changes'
-workspace_lockfile_sha=$(hash_file "$WORKSPACE/pnpm-lock.yaml")
-workspace_package_sha=$(hash_file "$WORKSPACE/package.json")
-[ "$workspace_lockfile_sha" = "$manifest_lockfile_sha" ] || fail_blocked 'workspace lockfile does not match staged bundle manifest'
-[ "$workspace_package_sha" = "$manifest_package_sha" ] || fail_blocked 'workspace package manifest does not match staged bundle manifest'
-
-cleanup_on_failure() {
-  if [ "${HYDRATION_COMPLETE:-0}" != 1 ] && [ -d "${STORE_DIR:-}" ]; then rm -rf -- "$STORE_DIR"; fi
-}
-trap cleanup_on_failure EXIT HUP INT TERM
-host_role=""
-case "$(uname -s 2>/dev/null || true):$(uname -m 2>/dev/null || true)" in
-  Darwin:arm64) host_role=mac-arm64 ;;
-  Linux:x86_64|Linux:amd64) host_role=ubuntu-x64 ;;
-  *) fail_blocked 'selected host is not a supported native macOS ARM64 or Ubuntu x86-64 target' ;;
-esac
-OFFLINE_BUNDLE_IMPORT_AUTHORIZED=1 "$NODE_BIN" "$VERIFIER_BIN" --manifest "$BUNDLE_MANIFEST" --payload "$PAYLOAD_DIR" --import-to "$STORE_DIR" --host-role "$host_role" --repo-root "$WORKSPACE"
-[ -d "$STORE_DIR" ] || fail_blocked 'verifier/importer did not create the new scoped store'
-cd "$WORKSPACE"
-"$PNPM_BIN" install --offline --frozen-lockfile --ignore-scripts --store-dir "$STORE_DIR"
-HYDRATION_COMPLETE=1
-trap - EXIT HUP INT TERM
-printf '{"status":"PASS","mode":"offline-frozen-ignore-scripts-hydration","store":"%s","checksumVerification":"independent manifest and payload-index digests plus verifier/importer"}\n' "$STORE_DIR"
+[ -n "$EXPECTED_PAYLOAD_INDEX_SHA256" ] && valid_digest "$EXPECTED_PAYLOAD_INDEX_SHA256" || true
+export OFFLINE_PROVISIONING_NETWORK=none
+"$NODE_BIN" "$STORE_VERIFIER_BIN" --bundle "$BUNDLE_DIR" --workspace "$WORKSPACE" --store "$STORE_DIR" --cache-dir "$METADATA_CACHE_DIR" --network-mode none --pnpm-bin "$PNPM_BIN" --git-bin "$GIT_BIN" --source-commit "$WORKSPACE_COMMIT" --expected-manifest-sha256 "$EXPECTED_MANIFEST_SHA256"
