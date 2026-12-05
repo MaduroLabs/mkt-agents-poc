@@ -6,6 +6,7 @@ import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync 
 import os from 'node:os';
 import path from 'node:path';
 import { evaluate as evaluateReadiness, hostRoleFor, verifiedDimension } from '../scripts/dual-host/check-readiness.mjs';
+import { assertArchiveBinding, safeArchivePath, validateTarVerboseListing } from '../scripts/dual-host/verify-linux-amd64-offline-bundle.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const tools = path.join(root, 'scripts/dual-host');
@@ -86,6 +87,39 @@ test('archive-only or self-declared store status cannot enable hydration', () =>
   const result = run('bash', [path.join(tools, 'hydrate-offline-dependencies-gated.sh'), '--self-test']);
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.match(result.stdout, /archive-only or self-declared store status remains blocked/u);
+});
+
+test('direct Linux verifier requires authorization and an independent manifest digest', () => {
+  const verifier = path.join(tools, 'verify-linux-amd64-offline-bundle.mjs');
+  const unauthorizedEnv = { ...process.env };
+  delete unauthorizedEnv.OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED;
+  const unauthorized = run(node, [verifier], unauthorizedEnv);
+  assert.notEqual(unauthorized.status, 0);
+  assert.match(`${unauthorized.stdout}${unauthorized.stderr}`, /OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED=1 is required at the direct verifier entrypoint/u);
+  const missingDigest = run(node, [verifier, '--network-mode', 'none'], { ...process.env, OFFLINE_DEPENDENCY_INSTALL_AUTHORIZED: '1' });
+  assert.notEqual(missingDigest.status, 0);
+  assert.match(`${missingDigest.stdout}${missingDigest.stderr}`, /--expected-manifest-sha256 is required/u);
+});
+
+test('archive validation rejects unsafe types, traversal and duplicate entries before extraction', () => {
+  const regular = '-rw-r--r-- 0 10001 10001 1 Dec 5 15:24 v11/file';
+  const directory = 'drwxr-xr-x 0 10001 10001 0 Dec 5 15:24 v11/';
+  assert.deepEqual(validateTarVerboseListing(`${directory}\n${regular}`, safeArchivePath, 'store'), ['v11', 'v11/file']);
+  assert.throws(() => validateTarVerboseListing('lrwxrwxrwx 0 10001 10001 0 Dec 5 15:24 v11/link -> /tmp', safeArchivePath, 'store'), /unsafe tar entry type/u);
+  assert.throws(() => validateTarVerboseListing('-rw-r--r-- 0 10001 10001 1 Dec 5 15:24 v11/..\/escape', safeArchivePath, 'store'), /traversal|unexpected root/u);
+  assert.throws(() => validateTarVerboseListing(`${regular}\n${regular}`, safeArchivePath, 'store'), /duplicate tar entry/u);
+});
+
+test('archive hash and size binding rejects manifest drift', async () => {
+  const temp = mkdtempSync(path.join(os.tmpdir(), 'mkt-dual-host-archive-binding-'));
+  try {
+    const archive = path.join(temp, 'archive.tar');
+    const bytes = Buffer.from('archive-bytes\n');
+    writeFileSync(archive, bytes);
+    await assertArchiveBinding(archive, digest(bytes), bytes.length, 'archive');
+    await assert.rejects(() => assertArchiveBinding(archive, digest(Buffer.from('different\n')), bytes.length, 'archive'), /SHA-256/u);
+    await assert.rejects(() => assertArchiveBinding(archive, digest(bytes), bytes.length + 1, 'archive'), /size/u);
+  } finally { rmSync(temp, { recursive: true, force: true }); }
 });
 
 test('bundle verifier accepts a bound synthetic payload', () => {
