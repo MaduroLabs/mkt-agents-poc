@@ -50,6 +50,7 @@
   ],
   "runtimeAttempt": {
     "runId": "x01-06-1796491138382",
+    "rawEvidencePath": "evidence/EXP-01/docker/x01-06-1796491138382/docker-preparation.json",
     "status": "PASS",
     "exitCode": 0,
     "image": {
