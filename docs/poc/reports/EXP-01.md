@@ -1347,3 +1347,45 @@ qualification. X01-01–04 remain accepted `PASS`, X01-05 remains `BLOCKED` and
 was not repeated, X01-07–17 remain `NOT_RUN`, and the Hard Budget Validation
 Gate remains `OPEN`. No later scenario, corporate transfer or merge was
 performed. The next state is **Pending Coordinator X01-06 Review**.
+
+## PR #5 — EXP-01 X01-07 session, streaming and idempotency preparation
+
+The X01-07 harness now follows the pinned OpenClaw `2026.11.10` session-key
+contract. It obtains the default agent from the public `agents.list` roster,
+sends that `agentId` through `sessions.create` and `chat.send`, requires the
+exact `agent:<agentId>:<requestedKey>` mapping and a non-empty returned
+`sessionId`, and correlates later events and history with those identities.
+An otherwise successful `sessions.create` response containing an arbitrary key
+is rejected before streaming or provider dispatch. The existing fail-closed
+stream, terminal-state, history, idempotency-replay and provider-counter
+predicates remain in place. The pinned public schemas and installed anchors
+are recorded in [`X01-07-upstream-contracts.md`](../../../evidence/EXP-01/review/X01-07-upstream-contracts.md).
+
+The runtime image was corrected after the single bounded attempt exposed a
+harness startup defect: `checkpoint-b-runtime.mjs` used `randomUUID` without
+importing it. The corrected image is
+`sha256:4a72a05f7da69e0a56292ee29762b519d7b23c1aa0ffdf424265e27adf5bfeb4`,
+with the pinned Linux ARM64 base. Verify-only, transport smoke and a fresh
+isolation probe all passed against the corrected source. The Docker evidence
+is scoped Linux ARM64 evidence on the Mac host, not native Ubuntu
+qualification.
+
+Exactly one standalone X01-07 attempt ran:
+`x01-07-1796552720762`. Authentication, readiness and isolation passed, but
+the harness failed before Gateway operation selection with
+`ReferenceError: randomUUID is not defined`. The attempt is recorded as an
+executed `BLOCKED` attempt, not `NOT_RUN`; it produced no operation evidence,
+zero provider requests and complete cleanup. The raw record is
+[`docker-preparation.json`](../../../evidence/EXP-01/docker/x01-07-1796552720762/docker-preparation.json).
+The corrected source was verified deterministically, but X01-07 was not
+retried in this delivery. The sanitized record is
+[`x0107-session-streaming-runtime-review.json`](../../../evidence/EXP-01/review/x0107-session-streaming-runtime-review.json).
+
+The deterministic suite passed `87/87`; focused X01-07 operation tests passed
+`40/40`; the dual-host tooling suite passed `17/17`; `check:knowledge` and
+`git diff --check` passed. X01-01–04 remain accepted `PASS`, X01-05 remains
+`BLOCKED` and was not repeated, X01-06 remains accepted `PASS` within the
+tested Linux ARM64 Docker scope, X01-07 is `BLOCKED` from its executed
+pre-operation harness failure, X01-08–17 remain `NOT_RUN`, and the Hard Budget
+Validation Gate remains `OPEN`. No later scenario, corporate transfer or merge
+was performed. The next state is **Pending Coordinator X01-07 Review**.
