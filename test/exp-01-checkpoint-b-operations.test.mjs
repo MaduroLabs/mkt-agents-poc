@@ -146,7 +146,7 @@ function syntheticAdapter({
       } else if (duplicateDispatch) {
         dispatchProvider(run, { emitEvents: false });
       }
-      return { runId: wrongRunId ? `${run.runId}-wrong` : run.runId, sessionKey: run.sessionKey };
+      return { runId: wrongRunId ? `${run.runId}-wrong` : run.runId, status: 'started', sessionKey: run.sessionKey };
     }
     if (method === CHECKPOINT_B_METHODS.agent) return { runId: `agent-${++runCounter}`, sessionKey: params.sessionKey };
     if (method === CHECKPOINT_B_METHODS.agentWait) return { runId: params.runId, status: agentWaitStatus };
@@ -687,9 +687,28 @@ test('X01-07 requires provider correlation, assistant deltas/final and assistant
   const fixture = syntheticAdapter();
   const outcome = await runX0107SessionAndChat(fixture.adapter, { sessionKey: 'exp01-test-session', marker: 'EXP01-X0107-TEST' });
   assert.equal(outcome.status, 'PASS');
+  assert.equal(outcome.agentId, 'main');
+  assert.equal(outcome.canonicalSessionKey, 'agent:main:exp01-test-session');
+  assert.equal(outcome.returnedSessionKey, outcome.canonicalSessionKey);
+  assert.equal(outcome.sessionIdentityMapping, 'requested-key-to-pinned-canonical-agent-key');
   assert.equal(outcome.exactIdempotencyReplay, true);
   assert.equal(outcome.providerRequestDeltaForDuplicate, 0);
   assert.equal(outcome.history, 'assistant-history-match');
+});
+
+test('X01-07 rejects an arbitrary sessions.create key before streaming or provider dispatch', async () => {
+  const fixture = syntheticAdapter();
+  const originalRequest = fixture.adapter.request;
+  fixture.adapter.request = async (method, params, options) => {
+    const response = await originalRequest(method, params, options);
+    if (method === CHECKPOINT_B_METHODS.sessionsCreate) return { ok: true, key: 'agent:other:arbitrary', sessionId: 'arbitrary-session' };
+    return response;
+  };
+  const outcome = await runX0107SessionAndChat(fixture.adapter, { sessionKey: 'exp01-x0107-arbitrary-key', marker: 'EXP01-X0107-ARBITRARY-KEY' });
+  assert.equal(outcome.status, 'FAIL');
+  assert.equal(outcome.sessionIdentityMapping, 'unverified');
+  assert.equal(outcome.providerDispatchObserved, false);
+  assert.equal(fixture.providerRequests.length, 0);
 });
 
 test('X01-07 rejects the old marker-only false-positive path', async () => {

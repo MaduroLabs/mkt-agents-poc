@@ -810,21 +810,48 @@ export async function runX0106LeastPrivilege(adapter) {
 export async function runX0107SessionAndChat(adapter, { sessionKey = `exp01-x0107-${randomUUID()}`, marker = `EXP01-X0107-${randomUUID()}` } = {}) {
   const caseId = 'X01-07';
   const idempotencyKey = `exp01-x0107-idem-${randomUUID()}`;
-  const createParams = { key: sessionKey, idempotencyKey: `exp01-x0107-create-${randomUUID()}` };
-  const sendParams = { sessionKey, message: marker, idempotencyKey };
+  const requestedSessionKey = sessionKey;
+  const createParams = { key: requestedSessionKey, idempotencyKey: `exp01-x0107-create-${randomUUID()}` };
+  const sendParams = { sessionKey: requestedSessionKey, message: marker, idempotencyKey };
+  let agentId = null;
+  let canonicalSessionKey = null;
+  let returnedSessionKey = null;
+  let sessionIdentityMapping = 'unverified';
   let resolvedSessionKey = null;
   let sessionId = null;
   let runId = null;
   let providerDispatchObserved = false;
   let terminalState = null;
   try {
+    requireMethod(adapter.methods, caseId, CHECKPOINT_B_METHODS.agentsList);
+    requireMethod(adapter.methods, caseId, CHECKPOINT_B_METHODS.sessionsCreate);
+    requireMethod(adapter.methods, caseId, CHECKPOINT_B_METHODS.chatSend);
+    requireMethod(adapter.methods, caseId, CHECKPOINT_B_METHODS.chatHistory);
+    const agentsList = await request(adapter, caseId, CHECKPOINT_B_METHODS.agentsList, {});
+    if (!isPositiveReadResponse(CHECKPOINT_B_METHODS.agentsList, agentsList)) {
+      throw new ProviderEvidenceError(`${caseId}: agents.list did not provide a contract-valid agent roster`);
+    }
+    const agentIds = readAgentIds(agentsList);
+    agentId = readString(asRecord(agentsList)?.defaultId);
+    if (!agentId || !agentIds.includes(agentId)) {
+      throw new ProviderEvidenceError(`${caseId}: agents.list did not provide a usable default agent identity`);
+    }
+    canonicalSessionKey = canonicalSessionKeyForAgent(agentId, requestedSessionKey);
+    if (!canonicalSessionKey) throw new ProviderEvidenceError(`${caseId}: requested session key could not be canonically resolved for the selected agent`);
+    createParams.agentId = agentId;
+    sendParams.agentId = agentId;
     const before = await providerSnapshot(adapter, caseId);
     const created = await request(adapter, caseId, CHECKPOINT_B_METHODS.sessionsCreate, createParams);
-    resolvedSessionKey = readSessionKey(created);
+    returnedSessionKey = readSessionKey(created);
+    const keyMapping = verifiedSessionKeyMapping({ agentId, requestedKey: requestedSessionKey, returnedKey: returnedSessionKey });
+    sessionIdentityMapping = keyMapping.valid ? 'requested-key-to-pinned-canonical-agent-key' : 'unverified';
+    resolvedSessionKey = returnedSessionKey;
     sessionId = readSessionId(created);
-    if (asRecord(created)?.ok !== true || !resolvedSessionKey) throw new ProviderEvidenceError(`${caseId}: sessions.create did not satisfy the pinned success result contract`);
+    if (asRecord(created)?.ok !== true || !keyMapping.valid || !sessionId) {
+      throw new ProviderEvidenceError(`${caseId}: sessions.create did not satisfy the pinned success result and canonical identity contract`);
+    }
     sendParams.sessionKey = resolvedSessionKey;
-    if (sessionId) sendParams.sessionId = sessionId;
+    sendParams.sessionId = sessionId;
     const accepted = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatSend, sendParams);
     runId = readRunId(accepted);
     if (!runId) throw new ProviderEvidenceError(`${caseId}: chat acceptance did not return a run identity`);
@@ -863,6 +890,11 @@ export async function runX0107SessionAndChat(adapter, { sessionKey = `exp01-x010
     const pass = acceptedDelta === 1 && duplicateDelta === 0 && historyDelta === 0 && executionOutcome === 'success' && assistantGenerated && historyAssistant && historyMatchesSession && terminalStreamConsistent && terminalHistoryConsistent && streamHistoryConsistent;
     return result(pass ? 'PASS' : 'FAIL', {
       caseId,
+      agentId,
+      requestedSessionKey,
+      canonicalSessionKey,
+      returnedSessionKey,
+      sessionIdentityMapping,
       sessionKey: resolvedSessionKey,
       sessionId,
       idempotencyKey,
@@ -896,6 +928,11 @@ export async function runX0107SessionAndChat(adapter, { sessionKey = `exp01-x010
       caseId,
       error: errorObservation(error),
       accepted: Boolean(runId),
+      agentId,
+      requestedSessionKey,
+      canonicalSessionKey,
+      returnedSessionKey,
+      sessionIdentityMapping,
       sessionKey: resolvedSessionKey,
       sessionId,
       runId,
