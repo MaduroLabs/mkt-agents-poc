@@ -128,6 +128,39 @@ function readSessionId(value) {
     ?? null;
 }
 
+function readAgentIds(value) {
+  const record = asRecord(value);
+  const ids = Array.isArray(record?.agents)
+    ? record.agents.map((agent) => readString(asRecord(agent)?.id)).filter(Boolean)
+    : [];
+  const defaultId = readString(record?.defaultId);
+  return [...new Set([defaultId, ...ids].filter(Boolean))];
+}
+
+/**
+ * OpenClaw 2026.11.10 canonicalizes an unqualified session key to
+ * agent:<resolved-agent-id>:<key>. The installed session-store-key
+ * implementation preserves opaque key text; this is intentionally narrower
+ * than accepting any returned key so the X01-06 positive control remains
+ * identity-bound.
+ */
+function canonicalSessionKeyForAgent(agentId, requestedKey) {
+  const normalizedAgentId = readString(agentId)?.trim().toLowerCase();
+  const normalizedKey = readString(requestedKey)?.trim().toLowerCase();
+  if (!normalizedAgentId || !normalizedKey || !/^[a-z0-9][a-z0-9_-]*$/u.test(normalizedAgentId)) return null;
+  const loweredKey = normalizedKey;
+  if (loweredKey === 'global' || loweredKey === 'unknown') return loweredKey;
+  if (normalizedKey.startsWith('agent:')) return normalizedKey;
+  return `agent:${normalizedAgentId}:${normalizedKey}`;
+}
+
+function verifiedSessionKeyMapping({ agentId, requestedKey, returnedKey }) {
+  const canonicalKey = canonicalSessionKeyForAgent(agentId, requestedKey);
+  return canonicalKey !== null && returnedKey === canonicalKey
+    ? { valid: true, canonicalKey }
+    : { valid: false, canonicalKey };
+}
+
 function readMessageSessionKey(value) {
   const record = asRecord(value);
   const metadata = asRecord(record?.__openclaw);
@@ -203,7 +236,7 @@ function isPositiveReadResponse(method, response) {
   const record = asRecord(response);
   if (!record || record.ok === false) return false;
   if (method === CHECKPOINT_B_METHODS.health) return isHealthReadyResponse(response);
-  if (method === CHECKPOINT_B_METHODS.agentsList) return Array.isArray(record.agents);
+  if (method === CHECKPOINT_B_METHODS.agentsList) return readAgentIds(record).length > 0;
   if (method === CHECKPOINT_B_METHODS.sessionsList) return Array.isArray(record.sessions);
   if (method === CHECKPOINT_B_METHODS.modelsList) return Array.isArray(record.models);
   return true;
@@ -683,6 +716,9 @@ export async function runX0106LeastPrivilege(adapter) {
     if (adapter.methods.has(CHECKPOINT_B_METHODS.modelsList)) reads.modelsList = await request(adapter, caseId, CHECKPOINT_B_METHODS.modelsList, {});
     const invalidRead = Object.entries(reads).find(([method, response]) => !isPositiveReadResponse(CHECKPOINT_B_METHODS[method], response));
     if (invalidRead) return result('FAIL', { caseId, reason: `least-privileged positive control returned an invalid ${invalidRead[0]} response`, positiveControls: Object.fromEntries(Object.keys(reads).map((key) => [key, isPositiveReadResponse(CHECKPOINT_B_METHODS[key], reads[key])])) });
+    const agentIds = readAgentIds(reads.agentsList);
+    const agentId = readString(asRecord(reads.agentsList)?.defaultId);
+    if (!agentId || !agentIds.includes(agentId)) return result('FAIL', { caseId, reason: 'agents.list did not provide a usable default agent identity' });
     if (!adapter.methods.has(CHECKPOINT_B_METHODS.sessionsCreate)) return result('BLOCKED', { caseId, reason: 'supported sessions.create write positive control was not advertised' });
     if (!adapter.methods.has(CHECKPOINT_B_METHODS.configGet) || typeof adapter.mutationStateSnapshot !== 'function') return result('BLOCKED', { caseId, reason: 'independent public config.get mutation-state evidence is unavailable' });
     if (!adapter.methods.has(CHECKPOINT_B_METHODS.configPatch)) return result('BLOCKED', { caseId, reason: 'forbidden mutation method was not advertised; denial cannot be claimed' });
@@ -692,28 +728,54 @@ export async function runX0106LeastPrivilege(adapter) {
     const disposableSessionKey = `exp01-x0106-write-${randomUUID()}`;
     const sessionCreateParams = {
       key: disposableSessionKey,
+      agentId,
       idempotencyKey: `exp01-x0106-write-${randomUUID()}`,
     };
     const sessionRowsBefore = sessionListRows(reads.sessionsList);
-    if (sessionRowsBefore.some((row) => row.key === disposableSessionKey)) return result('FAIL', { caseId, reason: 'disposable sessions.create key unexpectedly existed before the write positive control' });
+    const expectedCanonicalKey = canonicalSessionKeyForAgent(agentId, disposableSessionKey);
+    if (!expectedCanonicalKey) return result('FAIL', { caseId, reason: 'requested session key could not be canonically resolved for the selected agent' });
+    if (sessionRowsBefore.some((row) => row.key === expectedCanonicalKey)) return result('FAIL', { caseId, reason: 'disposable sessions.create key unexpectedly existed before the write positive control' });
     const providerBeforeWrite = await providerSnapshot(adapter, caseId);
     const createdSession = await request(adapter, caseId, CHECKPOINT_B_METHODS.sessionsCreate, sessionCreateParams);
     const providerAfterWrite = await providerSnapshot(adapter, caseId);
-    const createdKey = readSessionKey(createdSession);
     const createdSessionId = readSessionId(createdSession);
-    const sessionsAfterWrite = await request(adapter, caseId, CHECKPOINT_B_METHODS.sessionsList, { source: 'sessions-page', rowMode: 'compact', limit: 20 });
-    const createdRow = sessionListRow(sessionsAfterWrite, disposableSessionKey, createdSessionId);
+    const returnedKey = readSessionKey(createdSession);
+    const keyMapping = verifiedSessionKeyMapping({ agentId, requestedKey: disposableSessionKey, returnedKey });
+    const sessionsAfterWrite = await request(adapter, caseId, CHECKPOINT_B_METHODS.sessionsList, {
+      source: 'sessions-page',
+      rowMode: 'compact',
+      limit: 20,
+      agentId,
+      archived: false,
+      includeGlobal: true,
+      includeUnknown: true,
+      excludeSubagents: false,
+      excludeCron: false,
+      excludeSystem: false,
+      excludeDock: false,
+    });
+    const createdRow = keyMapping.valid
+      ? sessionListRow(sessionsAfterWrite, keyMapping.canonicalKey, createdSessionId)
+      : null;
     const writeProviderDelta = providerDelta(providerBeforeWrite, providerAfterWrite, caseId);
-    const writeStateChanged = createdRow !== null && !sessionRowsBefore.some((row) => row.key === disposableSessionKey);
-    const writeResponseValid = asRecord(createdSession)?.ok === true && createdKey === disposableSessionKey;
+    const writeStateChanged = createdRow !== null && !sessionRowsBefore.some((row) => row.key === keyMapping.canonicalKey);
+    const writeResponseValid = asRecord(createdSession)?.ok === true
+      && keyMapping.valid
+      && Boolean(createdSessionId)
+      && createdRow?.sessionId === createdSessionId;
     const writePositiveControl = {
       status: writeResponseValid && writeStateChanged && writeProviderDelta === 0 ? 'PASS' : 'FAIL',
       method: CHECKPOINT_B_METHODS.sessionsCreate,
-      responseContract: writeResponseValid ? 'ok:true,key' : 'invalid',
-      returnedKeyMatches: createdKey === disposableSessionKey,
+      responseContract: writeResponseValid ? 'ok:true,canonical-key,sessionId' : 'invalid',
+      requestedKey: disposableSessionKey,
+      canonicalKey: keyMapping.canonicalKey,
+      returnedKey,
+      returnedKeyMatches: keyMapping.valid,
+      keyMapping: keyMapping.valid ? 'requested-key-to-pinned-canonical-agent-key' : 'unverified',
       returnedSessionId: createdSessionId ?? null,
+      correlatedSessionId: Boolean(createdSessionId && createdRow?.sessionId === createdSessionId),
       stateChange: writeStateChanged,
-      stateEvidence: createdRow ? 'exact-session-row-in-sessions.list' : 'missing-session-row',
+      stateEvidence: createdRow ? 'exact-canonical-session-row-in-sessions.list' : 'missing-canonical-session-row',
       providerDelta: writeProviderDelta,
       cleanup: 'owned disposable profile cleanup',
     };

@@ -127,7 +127,7 @@ function syntheticAdapter({
     if (method === CHECKPOINT_B_METHODS.configPatch) throw Object.assign(new Error('synthetic expected denial'), { code: 'FORBIDDEN' });
     if (method === CHECKPOINT_B_METHODS.sessionsList && params.limit === 0) throw Object.assign(new Error('synthetic malformed parameters'), { code: malformedCode });
     if (method === CHECKPOINT_B_METHODS.sessionsCreate) {
-      sessionKey = params.key;
+      sessionKey = params.agentId ? `agent:${params.agentId}:${params.key}` : params.key;
       return { ok: true, key: sessionKey, sessionId: `session-${sessionKey}` };
     }
     if (method === CHECKPOINT_B_METHODS.chatSend) {
@@ -174,7 +174,7 @@ function syntheticAdapter({
     }
     if (method === CHECKPOINT_B_METHODS.sessionsMessagesSubscribe) return { key: missingSubscriptionConfirmation ? `${params.key}-wrong` : params.key, subscriptionId: params.subscriptionId };
     if (method === CHECKPOINT_B_METHODS.health) return { ok: true, coreReady: true, ts: 1, durationMs: 1, channels: {}, channelOrder: [], channelLabels: {}, heartbeatSeconds: 0, agents: [], sessions: { path: '/synthetic/session-store', count: 0, recent: [] } };
-    if (method === CHECKPOINT_B_METHODS.agentsList) return { agents: [] };
+    if (method === CHECKPOINT_B_METHODS.agentsList) return { defaultId: 'main', mainKey: 'main', scope: 'global', agents: [{ id: 'main' }] };
     if (method === CHECKPOINT_B_METHODS.configGet) return {
       config: {
         syntheticVersion: mutationStateVersion,
@@ -624,6 +624,38 @@ test('X01-06 requires the sessions.create response and owned state transition', 
   const outcome = await runX0106LeastPrivilege(fixture.adapter);
   assert.equal(outcome.status, 'FAIL');
   assert.match(outcome.reason, /expected response and owned state change/u);
+});
+
+test('X01-06 binds an unqualified request key to the pinned canonical agent key', async () => {
+  const fixture = syntheticAdapter();
+  const outcome = await runX0106LeastPrivilege(fixture.adapter);
+  assert.equal(outcome.status, 'PASS');
+  assert.match(outcome.writePositiveControl.canonicalKey, /^agent:main:exp01-x0106-write-/u);
+  assert.equal(outcome.writePositiveControl.returnedKey, outcome.writePositiveControl.canonicalKey);
+  assert.equal(outcome.writePositiveControl.returnedSessionId, `session-${outcome.writePositiveControl.canonicalKey}`);
+  const create = fixture.requestLog.find((entry) => entry.method === CHECKPOINT_B_METHODS.sessionsCreate);
+  const list = fixture.requestLog
+    .filter((entry) => entry.method === CHECKPOINT_B_METHODS.sessionsList && entry.params.limit === 20)
+    .at(-1);
+  assert.equal(create.params.agentId, 'main');
+  assert.equal(list.params.agentId, 'main');
+  assert.equal(list.params.includeGlobal, true);
+  assert.equal(list.params.includeUnknown, true);
+});
+
+test('X01-06 rejects an arbitrary returned key even when the response is otherwise successful', async () => {
+  const fixture = syntheticAdapter();
+  const originalRequest = fixture.adapter.request;
+  fixture.adapter.request = async (method, params, options) => {
+    const response = await originalRequest(method, params, options);
+    if (method === CHECKPOINT_B_METHODS.sessionsCreate) return { ok: true, key: 'agent:other:arbitrary', sessionId: 'arbitrary-session' };
+    return response;
+  };
+  const outcome = await runX0106LeastPrivilege(fixture.adapter);
+  assert.equal(outcome.status, 'FAIL');
+  assert.equal(outcome.writePositiveControl.returnedKeyMatches, false);
+  assert.equal(outcome.writePositiveControl.keyMapping, 'unverified');
+  assert.equal(outcome.writePositiveControl.providerDelta, 0);
 });
 
 test('X01-06 blocks the guarded config probe when config.get has no projected baseHash', async () => {

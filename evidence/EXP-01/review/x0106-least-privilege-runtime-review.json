@@ -1,0 +1,112 @@
+{
+  "recordType": "EXP-01-X01-06-least-privilege-runtime-review",
+  "schemaVersion": 1,
+  "sourceRevision": "996c40cfde7cc3b3c6dfc7af578a7b498cf49595",
+  "branch": "poc/exp-01-x0106-least-privilege",
+  "officialDisposition": "FAIL_SCOPED_ATTEMPT_PENDING_COORDINATOR_REVIEW",
+  "attemptDisposition": "FAIL_SCOPED_ATTEMPT",
+  "x0105Disposition": "BLOCKED_ACCEPTED_NOT_REPEATED",
+  "unreleasedDisposition": "X01-07_THROUGH_X01-17_NOT_RUN",
+  "hardBudgetValidationGate": "OPEN",
+  "executionPolicy": {
+    "attemptCount": 1,
+    "automaticRetry": false,
+    "gatewayRuntimeScenariosOutsideX0106": "NOT_RUN",
+    "providerRequests": 0
+  },
+  "toolchain": {
+    "host": "macOS ARM64",
+    "node": "v24.22.3",
+    "pnpm": "12.16.1",
+    "openclaw": "2026.11.10",
+    "dockerContext": "desktop-linux",
+    "dockerServerPlatform": "linux/arm64",
+    "scope": "Docker ARM64 evidence; not native Ubuntu qualification"
+  },
+  "bundlePreservation": {
+    "originalPath": "/private/tmp/mkt-dual-host-offline-provisioning.95AguZ/bundle-v10",
+    "checksumVerifiedCopy": "/private/tmp/mkt-exp01-x0106-offline-provisioning/bundle-v10",
+    "stagedBytes": 695340257,
+    "manifestSha256": "699f840e98b9e4c53358996be2cae329cb1c7caecdd9b3fbc0c9d8148b811580",
+    "storeArchive": {
+      "file": "pnpm-store.tar",
+      "bytes": 653127680,
+      "sha256": "b199ed06519c1d088fd5365ad4ef2de8f87ab5cf91dec51624f00180c1497d09"
+    },
+    "metadataCacheArchive": {
+      "file": "pnpm-metadata-cache.tar",
+      "bytes": 33617920,
+      "sha256": "a5ea4bc69032041e4f50f6da66531465ddd391d9a81582b451d9206abcd254d7"
+    },
+    "sha256SumsVerification": "PASS",
+    "crossArchitectureStoreCopy": false,
+    "bundleRegenerated": false
+  },
+  "prerequisites": {
+    "macPinnedDependencies": "PASS",
+    "currentSourceRuntimeImage": {
+      "status": "PASS",
+      "tag": "mkt-agents-exp01b:node-24.22.3-pnpm-12.16.1",
+      "imageId": "sha256:4527b05cdbfa6ff96139737b8465c3449c42822edc0fc5de0ae5ea8968b12bae",
+      "baseDigest": "sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530",
+      "deterministicImageTests": "83 passed, 0 failed, 1 environment-specific skip",
+      "knowledgeCheck": "PASS"
+    },
+    "verifyOnly": "PASS",
+    "transportSmoke": "PASS",
+    "freshIsolationProbe": "PASS"
+  },
+  "attempt": {
+    "runId": "x01-06-1796465240213",
+    "status": "FAIL",
+    "exitCode": 78,
+    "rawEvidencePath": "evidence/EXP-01/docker/x01-06-1796465240213/docker-preparation.json",
+    "structuredEvidenceTransport": "PASS",
+    "startupWithinBudget": true,
+    "cleanup": "PASS",
+    "cleanupComplete": true,
+    "isolationProof": "PASS",
+    "authentication": {
+      "status": "PASS",
+      "protocol": 4,
+      "role": "operator",
+      "scopes": [
+        "operator.read",
+        "operator.write"
+      ],
+      "separateAdminIdentityGate": "PASS"
+    },
+    "advertisedMethods": {
+      "health": true,
+      "agents.list": true,
+      "sessions.list": true,
+      "models.list": true,
+      "sessions.create": true,
+      "config.get": true,
+      "config.patch": true
+    },
+    "readOnlyContractChecks": "PASS",
+    "writePositiveControl": {
+      "status": "FAIL",
+      "method": "sessions.create",
+      "responseContract": "invalid",
+      "returnedKeyMatches": false,
+      "returnedSessionId": "<sanitized-session-id>",
+      "stateChange": false,
+      "stateEvidence": "missing-session-row",
+      "providerDelta": 0,
+      "cleanup": "owned disposable profile cleanup"
+    },
+    "forbiddenConfigPatch": "NOT_RUN_AFTER_PRIOR_FAILURE",
+    "malformedParameterRejection": "NOT_RUN_AFTER_PRIOR_FAILURE",
+    "independentConfigurationIntegrity": "NOT_RUN_AFTER_PRIOR_FAILURE",
+    "correlatedRpcObservations": "PARTIAL_READINESS_AND_WRITE_FAILURE_EVIDENCE",
+    "mockProviderRequestCount": 0
+  },
+  "limitations": [
+    "The bounded attempt did not establish the sessions.create response contract or owned state change.",
+    "The harness stopped after the positive-control failure; forbidden mutation and malformed-parameter cases were not executed.",
+    "X01-06 was executed once and failed closed; this record does not claim PASS or acceptance.",
+    "Mac Docker evidence is scoped Linux ARM64 evidence and does not qualify native Ubuntu readiness."
+  ]
+}

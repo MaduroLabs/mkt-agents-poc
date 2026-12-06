@@ -1267,3 +1267,83 @@ experiment disposition is unchanged: X01-01–04 remain `PASS`, X01-05 remains
 `BLOCKED` with six accepted scenarios, X01-06–17 remain `NOT_RUN`, and the
 Hard Budget Validation Gate remains `OPEN`. The next state is **Final
 Coordinator Merge Approval**.
+
+## EXP-01 X01-06 least-privilege runtime validation — bounded attempt
+
+The Mac verification environment was restored with Node `v24.22.3`, pnpm
+`12.16.1`, OpenClaw `2026.11.10`, and the existing Docker lifecycle layers. The
+retained Linux amd64 bundle was copied to
+`/private/tmp/mkt-exp01-x0106-offline-provisioning/bundle-v10` outside Git;
+all entries in `SHA256SUMS` passed after the copy. The accepted bundle was not
+regenerated and no cross-architecture dependency store or `node_modules` was
+copied.
+
+The current-source runtime image was requalified as
+`mkt-agents-exp01b:node-24.22.3-pnpm-12.16.1` with image ID
+`sha256:4527b05cdbfa6ff96139737b8465c3449c42822edc0fc5de0ae5ea8968b12bae`.
+Verify-only, transport smoke, and a fresh isolation probe passed. The Docker
+evidence is scoped Linux ARM64 evidence on the Mac Docker host, not native
+Ubuntu qualification.
+
+Exactly one standalone X01-06 attempt ran:
+`x01-06-1796465240213`. Authentication and readiness passed with protocol 4,
+the least-privileged operator identity and `operator.read`/`operator.write`
+scopes; a separate admin identity gate also passed. Advertised health,
+`agents.list`, `sessions.list`, `models.list`, `sessions.create`, `config.get`,
+and `config.patch` methods were observed, and the read-only contract checks
+passed. The attempt then failed closed at the `sessions.create` write positive
+control: the response contract was invalid and the subsequent list had no
+owned session row. No provider request occurred and owned-resource cleanup
+completed.
+
+Because the positive control failed, the guarded forbidden `config.patch`,
+malformed-parameter rejection, and independent configuration-integrity checks
+were not run. The runtime attempt was not retried. This was an executed scoped
+`FAIL` attempt, not an X01-06 acceptance claim; it must not be recorded as
+`NOT_RUN`. The sanitized record is
+[`x0106-least-privilege-runtime-review.json`](../../../evidence/EXP-01/review/x0106-least-privilege-runtime-review.json).
+
+The official dispositions remain unchanged: X01-01–04 are `PASS` within
+accepted scope, X01-05 is `BLOCKED` with six accepted scenarios, X01-07–17 are
+`NOT_RUN`, and the Hard Budget Validation Gate remains `OPEN`. No X01-05 retry,
+later experiment scenario, corporate transfer, native Ubuntu qualification or
+merge was performed. The next state is **Pending Coordinator X01-06 Review**.
+
+## PR #4 RV-EXP01-52/53 — X01-06 session identity correction
+
+The retained raw evidence for `x01-06-1796465240213` was reclassified accurately
+as an executed scoped `FAIL`, not `NOT_RUN`. The failure occurred at the
+positive-control correlation: the request used an unqualified disposable key,
+while pinned OpenClaw `2026.11.10` canonicalized it to an agent-scoped store key.
+The prior harness compared the returned key and `sessions.list` row against the
+unqualified key. The pinned protocol schemas and installed implementation show
+that the response shape, visibility, list filtering and runtime were consistent
+with contract; no OpenClaw runtime defect was found. The historical raw and
+sanitized records are preserved.
+
+The correction derives the default agent from the public `agents.list` contract,
+sends that `agentId` in `sessions.create`, computes the exact pinned canonical
+key, rejects arbitrary returned keys, and requires the canonical list row to
+contain the returned session ID. Focused regressions cover both the valid
+canonical mapping and an otherwise successful response with an arbitrary key.
+The relevant contract and implementation anchors are recorded in
+[`x0106-session-identity-correction.json`](../../../evidence/EXP-01/review/x0106-session-identity-correction.json).
+
+The corrected runtime image was requalified as
+`sha256:f3bbca50aa57188da6ba900701779505f3c75fe3c4081efad62cb82c3402acad`
+from source revision `436f9372c462bef9c3c2ec771663967c0d48a2e5`. Verify-only, transport smoke and a fresh
+isolation probe passed. One new bounded standalone X01-06 attempt ran:
+`x01-06-1796491138382`. It passed authentication with the least-privileged
+operator identity and separate admin identity, contract-valid health,
+`agents.list`, `sessions.list` and `models.list`, the canonical sessions.create
+write positive control, forbidden baseHash-guarded `config.patch` rejection,
+malformed parameter rejection, independent configuration-integrity checks,
+zero provider requests and complete cleanup. No retry was performed.
+
+The deterministic suite passed `86/86`; the dual-host tooling suite passed
+`17/17`; `check:knowledge` and `git diff --check` passed. Evidence remains
+scoped Linux ARM64 Docker evidence on the Mac host, not native Ubuntu
+qualification. X01-01–04 remain accepted `PASS`, X01-05 remains `BLOCKED` and
+was not repeated, X01-07–17 remain `NOT_RUN`, and the Hard Budget Validation
+Gate remains `OPEN`. No later scenario, corporate transfer or merge was
+performed. The next state is **Pending Coordinator X01-06 Review**.
