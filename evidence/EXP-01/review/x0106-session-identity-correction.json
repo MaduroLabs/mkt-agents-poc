@@ -1,0 +1,148 @@
+{
+  "recordType": "EXP-01-X01-06-session-identity-correction",
+  "schemaVersion": 1,
+  "sourceRevision": "436f937",
+  "branch": "poc/exp-01-x0106-least-privilege",
+  "reviewStatus": "PENDING_COORDINATOR_X01-06_REVIEW",
+  "priorAttempt": {
+    "runId": "x01-06-1796465240213",
+    "status": "FAIL",
+    "exitCode": 78,
+    "cleanup": "PASS",
+    "providerRequests": 0,
+    "officialRecordCorrection": "EXECUTED_FAIL_NOT_NOT_RUN",
+    "historicalEvidence": "evidence/EXP-01/review/x0106-least-privilege-runtime-review.json",
+    "rootCause": "The harness compared an unqualified requested key with the canonical agent-scoped key returned by OpenClaw and searched sessions.list using the unqualified key.",
+    "serverDefectFound": false,
+    "unresolvedCases": [
+      "forbidden config.patch was not run after the positive-control failure",
+      "malformed-parameter rejection was not run after the positive-control failure",
+      "independent configuration-integrity check was not run after the positive-control failure"
+    ]
+  },
+  "contractInvestigation": {
+    "pinnedOpenClaw": "2026.11.10",
+    "protocolContractAnchors": {
+      "sessionRow": "node_modules/@openclaw/gateway-protocol/dist/catalog-CrMBY8US.mjs:373",
+      "sessionsListParams": "node_modules/@openclaw/gateway-protocol/dist/catalog-CrMBY8US.mjs:12711",
+      "sessionsCreateParams": "node_modules/@openclaw/gateway-protocol/dist/catalog-CrMBY8US.mjs:12850",
+      "sessionsCreateResult": "node_modules/@openclaw/gateway-protocol/dist/catalog-CrMBY8US.mjs:13699"
+    },
+    "implementationAnchors": {
+      "resolveSessionCreateTargetKey": "node_modules/openclaw/dist/session-create-visibility-C6wCdBcQ.mjs:3 / byte 795",
+      "toAgentStoreSessionKey": "node_modules/openclaw/dist/session-key-C6YO7qUA.mjs:11 / byte 10538",
+      "sessionsCreateResponse": "node_modules/openclaw/dist/sessions-create-CUv_4sPL.mjs: response construction at byte 30929",
+      "sessionsListProjection": "node_modules/openclaw/dist/session-utils-list-CibNM9_J.mjs: buildSessionsListResult at byte 17155"
+    },
+    "determination": "Canonical key normalization caused the harness correlation failure; response shape, session visibility, list filtering and installed runtime behavior were consistent with the pinned contracts."
+  },
+  "correction": {
+    "agentIdentitySource": "public agents.list defaultId, verified against the advertised agent roster",
+    "createRequest": "sends the verified agentId with the disposable unqualified request key",
+    "canonicalMapping": "requires the exact pinned agent:<agentId>:<requestKey> mapping; arbitrary returned keys fail closed",
+    "stateCorrelation": "requires the canonical sessions.list row and exact returned sessionId",
+    "providerDispatch": "must remain zero",
+    "cleanup": "owned disposable profile cleanup is required before PASS"
+  },
+  "regressions": [
+    "X01-06 binds an unqualified request key to the pinned canonical agent key",
+    "X01-06 rejects an arbitrary returned key even when the response is otherwise successful"
+  ],
+  "runtimeAttempt": {
+    "runId": "x01-06-1796491138382",
+    "status": "PASS",
+    "exitCode": 0,
+    "image": {
+      "reference": "mkt-agents-exp01b:node-24.22.3-pnpm-12.16.1",
+      "imageId": "sha256:f3bbca50aa57188da6ba900701779505f3c75fe3c4081efad62cb82c3402acad",
+      "architecture": "linux/arm64",
+      "baseDigest": "sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530"
+    },
+    "sourceRevision": "436f937",
+    "isolation": {
+      "status": "PASS",
+      "mechanism": "docker-network-none",
+      "freshProbe": "PASS",
+      "hostPolicy": "PASS",
+      "runtimePlatform": "linux/arm64"
+    },
+    "toolchain": {
+      "node": "v24.22.3",
+      "pnpm": "12.16.1",
+      "openclaw": "2026.11.10"
+    },
+    "authentication": {
+      "protocol": 4,
+      "leastPrivilegedRole": "operator",
+      "leastPrivilegedScopes": [
+        "operator.read",
+        "operator.write"
+      ],
+      "separateAdminIdentity": "PASS",
+      "identityDistinct": true
+    },
+    "advertisedMethods": {
+      "health": true,
+      "agents.list": true,
+      "sessions.list": true,
+      "models.list": true,
+      "sessions.create": true,
+      "config.get": true,
+      "config.patch": true
+    },
+    "reads": "PASS",
+    "writePositiveControl": {
+      "status": "PASS",
+      "responseContract": "ok:true,canonical-key,sessionId",
+      "requestedKey": "<disposable-unqualified-key>",
+      "canonicalKey": "agent:main:<disposable-key>",
+      "returnedKeyMatches": true,
+      "keyMapping": "requested-key-to-pinned-canonical-agent-key",
+      "returnedSessionId": "<sanitized-session-id>",
+      "correlatedSessionId": true,
+      "stateChange": true,
+      "stateEvidence": "exact-canonical-session-row-in-sessions.list",
+      "providerDelta": 0,
+      "cleanup": "PASS"
+    },
+    "forbiddenConfigPatch": {
+      "status": "PASS",
+      "schemaValidBaseHashGuardedMutation": true,
+      "rejection": "FORBIDDEN",
+      "stateChanged": false,
+      "providerDelta": 0
+    },
+    "malformedParameterRejection": {
+      "status": "PASS",
+      "method": "sessions.list",
+      "rejection": "INVALID_REQUEST",
+      "stateChanged": false,
+      "providerDelta": 0
+    },
+    "independentConfigurationIntegrity": "PASS",
+    "correlatedRpcObservations": "PASS",
+    "providerRequests": 0,
+    "cleanupComplete": true
+  },
+  "verification": {
+    "deterministicTests": "86 passed, 0 failed",
+    "dualHostToolingTests": "17 passed, 0 failed",
+    "checkKnowledge": "PASS",
+    "gitDiffCheck": "PASS",
+    "verifyOnly": "PASS",
+    "transportSmoke": "PASS",
+    "freshIsolationProbe": "PASS"
+  },
+  "dispositions": {
+    "X01-01_THROUGH_X01-04": "PASS_ACCEPTED",
+    "X01-05": "BLOCKED_ACCEPTED_NOT_REPEATED",
+    "X01-06": "PASS_SCOPED_ATTEMPT_PENDING_COORDINATOR_REVIEW",
+    "X01-07_THROUGH_X01-17": "NOT_RUN",
+    "hardBudgetValidationGate": "OPEN"
+  },
+  "limitations": [
+    "Mac Docker evidence is scoped Linux ARM64 evidence and is not native Ubuntu qualification.",
+    "No X01-05 retry, X01-07 through X01-17 scenario, corporate transfer or merge was performed.",
+    "This record does not close the Hard Budget Validation Gate or claim production readiness."
+  ]
+}

@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "sourceRevision": "9c571267d2afa980f4db803dffae262d10b24392",
   "branch": "poc/exp-01-x0106-least-privilege",
-  "officialDisposition": "NOT_RUN",
+  "officialDisposition": "FAIL_SCOPED_ATTEMPT_PENDING_COORDINATOR_REVIEW",
   "attemptDisposition": "FAIL_SCOPED_ATTEMPT",
   "x0105Disposition": "BLOCKED_ACCEPTED_NOT_REPEATED",
   "unreleasedDisposition": "X01-07_THROUGH_X01-17_NOT_RUN",
@@ -106,7 +106,7 @@
   "limitations": [
     "The bounded attempt did not establish the sessions.create response contract or owned state change.",
     "The harness stopped after the positive-control failure; forbidden mutation and malformed-parameter cases were not executed.",
-    "The official X01-06 experiment disposition remains NOT_RUN pending Coordinator review; this record does not claim PASS.",
+    "X01-06 was executed once and failed closed; this record does not claim PASS or acceptance.",
     "Mac Docker evidence is scoped Linux ARM64 evidence and does not qualify native Ubuntu readiness."
   ]
 }
