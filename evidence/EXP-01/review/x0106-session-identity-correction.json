@@ -1,7 +1,7 @@
 {
   "recordType": "EXP-01-X01-06-session-identity-correction",
   "schemaVersion": 1,
-  "sourceRevision": "436f937",
+  "sourceRevision": "436f9372c462bef9c3c2ec771663967c0d48a2e5",
   "branch": "poc/exp-01-x0106-least-privilege",
   "reviewStatus": "PENDING_COORDINATOR_X01-06_REVIEW",
   "priorAttempt": {
@@ -58,7 +58,7 @@
       "architecture": "linux/arm64",
       "baseDigest": "sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530"
     },
-    "sourceRevision": "436f937",
+    "sourceRevision": "436f9372c462bef9c3c2ec771663967c0d48a2e5",
     "isolation": {
       "status": "PASS",
       "mechanism": "docker-network-none",

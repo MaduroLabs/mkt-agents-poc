@@ -1331,7 +1331,7 @@ The relevant contract and implementation anchors are recorded in
 
 The corrected runtime image was requalified as
 `sha256:f3bbca50aa57188da6ba900701779505f3c75fe3c4081efad62cb82c3402acad`
-from source revision `436f937`. Verify-only, transport smoke and a fresh
+from source revision `436f9372c462bef9c3c2ec771663967c0d48a2e5`. Verify-only, transport smoke and a fresh
 isolation probe passed. One new bounded standalone X01-06 attempt ran:
 `x01-06-1796491138382`. It passed authentication with the least-privileged
 operator identity and separate admin identity, contract-valid health,

@@ -1,7 +1,7 @@
 {
   "recordType": "EXP-01-X01-06-least-privilege-runtime-review",
   "schemaVersion": 1,
-  "sourceRevision": "9c571267d2afa980f4db803dffae262d10b24392",
+  "sourceRevision": "996c40cfde7cc3b3c6dfc7af578a7b498cf49595",
   "branch": "poc/exp-01-x0106-least-privilege",
   "officialDisposition": "FAIL_SCOPED_ATTEMPT_PENDING_COORDINATOR_REVIEW",
   "attemptDisposition": "FAIL_SCOPED_ATTEMPT",
