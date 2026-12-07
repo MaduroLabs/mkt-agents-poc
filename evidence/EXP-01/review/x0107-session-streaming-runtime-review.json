@@ -1,10 +1,10 @@
 {
   "recordType": "EXP-01-X01-07-session-streaming-idempotency-review",
   "schemaVersion": 1,
-  "sourceRevision": "2a77a72f8cf672d4cd61a98f3d1179bd68f140b3",
+  "sourceRevision": "a1c3c04bfea17c2c4040948c352b5d2376b16458",
   "branch": "poc/exp-01-x0107-session-streaming",
   "reviewStatus": "PENDING_COORDINATOR_X01-07_REVIEW",
-  "scope": "X01-07 only; one historical blocked attempt and one newly authorized bounded revalidation attempt",
+  "scope": "X01-07 only; two historical executed attempts and one newly authorized bounded correction attempt",
   "acceptedPriorDisposition": {
     "X01-06": "PASS_ACCEPTED_WITHIN_TESTED_LINUX_ARM64_DOCKER_SCOPE",
     "evidence": "evidence/EXP-01/review/x0106-session-identity-correction.json",
@@ -17,7 +17,7 @@
     "pnpm": "12.16.1",
     "dockerPlatform": "linux/arm64",
     "baseDigest": "sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530",
-    "correctedImageId": "sha256:4a72a05f7da69e0a56292ee29762b519d7b23c1aa0ffdf424265e27adf5bfeb4"
+    "correctedImageId": "sha256:7e584dcbfc0ccdff88ad44b29d48740700e68ec63c028a99b16653780312fefb"
   },
   "contractVerification": {
     "record": "evidence/EXP-01/review/X01-07-upstream-contracts.md",
@@ -53,27 +53,35 @@
     "stateCorrelation": "The canonical key and returned sessionId are used for chat events and chat.history; arbitrary returned keys fail closed before chat.send or provider dispatch.",
     "idempotencyAndStreaming": "Existing acceptance-versus-terminal, provider barrier, duplicate run identity, zero duplicate dispatch, delta/final/history reconstruction and cleanup predicates remain fail-closed.",
     "runtimeStartup": "The runtime harness now imports randomUUID from node:crypto, fixing the pre-operation selector startup failure observed by the bounded attempt."
+    ,"mockContextPreflight": "The mock model is preflighted against the installed OpenClaw hard minimum of 4000 tokens and uses contextWindow=4096, contextTokens=4096 and maxTokens=256."
+    ,"terminalAwareProviderBarrier": "The provider barrier races the owned physical-request wait against a correlated terminal chat event, records terminal evidence, and preserves UNKNOWN when neither source is authoritative."
+    ,"finalProviderReconciliation": "After owned-resource cleanup, X01-07 requires exactly one physical POST /chat/completions with the recorded correlation token and rejects missing, duplicate or unexpected records."
+    ,"structuredProviderCorrelation": "The mock provider now extracts OpenAI-compatible string and structured text content so correlation markers survive the pinned runtime request shape."
   },
   "regressions": [
     "X01-07 accepts the synthetic canonical agent-scoped session mapping and records the mapping",
-    "X01-07 rejects an otherwise successful sessions.create response with an arbitrary key before streaming or provider dispatch"
+    "X01-07 rejects an otherwise successful sessions.create response with an arbitrary key before streaming or provider dispatch",
+    "X01-07 mock model preflight rejects context values below the installed 4000-token hard minimum",
+    "X01-07 terminal-aware provider barrier stops on a correlated terminal error without waiting the full provider deadline",
+    "X01-07 final provider reconciliation rejects duplicate and uncorrelated physical requests",
+    "X01-07 mock provider extracts correlation markers from contract-valid structured content"
   ],
   "prerequisiteQualification": {
     "verifyOnly": {
       "status": "PASS",
-      "runId": "verify-only-1796633682928"
+      "runId": "verify-only-1796635608696"
     },
     "transportSmoke": {
       "status": "PASS",
-      "runId": "transport-smoke-1796633703607",
-      "evidencePath": "evidence/EXP-01/docker/transport-smoke-1796633703607/docker-preparation.json"
+      "runId": "transport-smoke-1796635628462",
+      "evidencePath": "evidence/EXP-01/docker/transport-smoke-1796635628462/docker-preparation.json"
     },
     "freshIsolationProbe": {
       "status": "PASS",
-      "runId": "probe-only-1796633721129"
+      "runId": "probe-only-1796635645630"
     },
     "scope": "Corrected Linux ARM64 Docker evidence on the Mac host; not native Ubuntu qualification",
-    "hostObservation": "Mac shell reported Node v22.23.2; no host dependency version was changed; runtime qualification used the pinned Node v24.22.3 image"
+    "hostObservation": "Mac shell reported Node v22.23.2; no host dependency version was changed; the rebuilt runtime and in-image deterministic verification used pinned Node v24.22.3 and pnpm 12.16.1"
   },
   "boundedRuntimeAttempt": {
     "runId": "x01-07-1796552720762",
@@ -149,26 +157,95 @@
     "cleanup": "PASS",
     "retryPolicy": "No automatic retry; this was the single authorized revalidation attempt"
   },
+  "finalCorrectionAttempt": {
+    "runId": "x01-07-1796635301020",
+    "status": "FAIL",
+    "attemptWasExecuted": true,
+    "rawEvidencePath": "evidence/EXP-01/docker/x01-07-1796635301020/docker-preparation.json",
+    "imageId": "sha256:e619a45a4a1eed45bbdd5d8f611016b785399757104acf62622aab83f65978c9",
+    "runtimePlatform": "linux/arm64",
+    "node": "v24.22.3",
+    "pnpm": "12.16.1",
+    "openclaw": "2026.11.10",
+    "isolation": "PASS",
+    "authenticatedClient": "PASS",
+    "operatorAuthority": [
+      "operator.read",
+      "operator.write"
+    ],
+    "readiness": "PASS",
+    "mockModelPreflight": {
+      "status": "PASS",
+      "contextWindow": 4096,
+      "contextTokens": 4096,
+      "maxTokens": 256,
+      "hardMinimumTokens": 4000
+    },
+    "canonicalSessionIdentity": {
+      "status": "PASS",
+      "agentId": "main",
+      "requestedSessionKey": "<sanitized-disposable-key>",
+      "canonicalSessionKey": "agent:main:<sanitized-disposable-key>",
+      "returnedSessionKeyMatches": true,
+      "sessionIdentityMapping": "requested-key-to-pinned-canonical-agent-key",
+      "sessionIdCorrelated": true
+    },
+    "chatSendAcceptance": {
+      "status": "PASS",
+      "runId": "<sanitized-run-id>",
+      "acceptedBeforeTerminalExecution": true
+    },
+    "providerBarrier": {
+      "status": "FAIL",
+      "outcome": "TERMINAL_EVIDENCE_OBSERVED",
+      "terminalState": "final",
+      "terminalObservedBeforeCorrelatedProviderRequest": true,
+      "physicalDispatchObservedByBarrier": false,
+      "operationError": "X01-07: correlated terminal final observed before physical provider request",
+      "executionOutcome": "unknown"
+    },
+    "streamingAndHistory": {
+      "streamingDeltas": "NOT_OBSERVED",
+      "successfulTerminalEvent": "NOT_ESTABLISHED",
+      "persistedHistoryConsistency": "NOT_OBSERVED",
+      "duplicateIdempotencySubmission": "NOT_RUN_AFTER_PROVIDER_BARRIER_FAILURE"
+    },
+    "providerDispatch": {
+      "physicalMockProviderRequests": 1,
+      "correlatedRequests": 0,
+      "correlationTokenPresent": false,
+      "expected": 1,
+      "status": "FAIL",
+      "finalCounterReconciliation": "FAIL_ONE_PHYSICAL_REQUEST_UNCORRELATED_THROUGH_CLEANUP",
+      "throughOwnedResourceCleanup": true,
+      "fixtureCause": "The attempt-time fixture only extracted string message content; the pinned runtime supplied structured OpenAI-compatible content, so the marker was recorded as null."
+    },
+    "cleanup": "PASS",
+    "retryPolicy": "No automatic retry; this was the single authorized correction attempt"
+  },
   "postCorrectionVerification": {
-    "deterministicTests": "87 passed, 0 failed",
-    "focusedX0107Operations": "40 passed, 0 failed",
+    "deterministicTests": "91 passed, 0 failed, 0 skipped in the Mac shell; pinned Node 24 image verification: 90 passed, 0 failed, 1 skipped",
+    "focusedX0107Operations": "44 passed, 0 failed",
     "dualHostToolingTests": "17 passed, 0 failed",
     "checkKnowledge": "PASS",
     "gitDiffCheck": "PASS",
-    "correctedImagePrerequisites": "verify-only PASS; transport smoke PASS; fresh isolation probe PASS",
-    "x0107RuntimeRevalidation": "EXECUTED_FAIL; no retry after provider barrier failure",
-    "testHostObservation": "Deterministic and tooling suites ran with the current Mac shell Node v22.23.2"
+    "correctedImage": "sha256:7e584dcbfc0ccdff88ad44b29d48740700e68ec63c028a99b16653780312fefb",
+    "correctedImagePrerequisites": "verify-only PASS (verify-only-1796635608696); transport smoke PASS (transport-smoke-1796635628462); fresh isolation probe PASS (probe-only-1796635645630)",
+    "x0107RuntimeRevalidation": "EXECUTED_FAIL; no retry after terminal-aware barrier and final reconciliation failure",
+    "postAttemptFixtureCorrection": "Structured string/input_text content extraction added and regression-tested after the retained attempt; no runtime retry was performed",
+    "testHostObservation": "The Mac shell remains Node v22.23.2; authoritative deterministic image verification used Node v24.22.3 and pnpm 12.16.1"
   },
   "dispositions": {
     "X01-01_THROUGH_X01-04": "PASS_ACCEPTED",
     "X01-05": "BLOCKED_ACCEPTED_NOT_REPEATED",
     "X01-06": "PASS_ACCEPTED_WITHIN_TESTED_LINUX_ARM64_DOCKER_SCOPE",
-    "X01-07": "FAIL_EXECUTED_PROVIDER_BARRIER_TIMEOUT",
+    "X01-07": "FAIL_EXECUTED_UNCORRELATED_PROVIDER_REQUEST",
     "X01-08_THROUGH_X01-17": "NOT_RUN",
     "hardBudgetValidationGate": "OPEN"
   },
   "limitations": [
-    "The revalidation reached canonical sessions.create and chat.send acceptance, but the configured mock model was rejected before provider dispatch because contextTokens=3072 is below the installed OpenClaw minimum of 4000; streaming, terminal, history and duplicate-idempotency predicates therefore remain unproven.",
+    "The first revalidation reached canonical sessions.create and chat.send acceptance, but contextTokens=3072 was below the installed OpenClaw minimum of 4000. The later correction attempt used the valid 4096/4096/256 preflight, observed a terminal final before the provider barrier recognized the request, and final reconciliation found one physical but uncorrelated request; streaming, successful terminal, history and duplicate-idempotency acceptance therefore remain unproven.",
+    "The attempt-time mock fixture did not extract the pinned runtime's structured OpenAI-compatible message content. The committed post-attempt correction handles string, text-part and input_text content and has focused regression coverage; this correction is not runtime evidence because the authorized attempt was not repeated.",
     "Mac Docker evidence is scoped Linux ARM64 evidence and does not qualify native Ubuntu or another target platform.",
     "No real credentials, cloud provider, paid inference, corporate transfer, Gateway scenario beyond the one bounded attempt, X01-05/X01-06 repeat, later experiment scenario or merge was performed.",
     "This record does not close the Hard Budget Validation Gate or claim production readiness."

@@ -1434,3 +1434,65 @@ X01-08–17 remain `NOT_RUN`, and the Hard Budget Validation Gate remains
 `OPEN`. No later scenario, infrastructure expansion, corporate transfer or
 merge was performed. The next state is **Pending Coordinator X01-07 Runtime
 Review**.
+
+## PR #5 RV-EXP01-54/55/56/57 — X01-07 mock context and runtime corrections
+
+The installed OpenClaw `2026.11.10` implementation was inspected directly.
+Its context-window guard has a hard minimum of `4000` tokens
+(`node_modules/openclaw/dist/context-window-guard-Db4qlpzX.mjs:3`), with a
+warning below `8000`. The disposable mock model now uses the smallest
+contract-valid bounded configuration that leaves fixture and output room:
+`contextWindow=4096`, `contextTokens=4096`, and the unchanged `maxTokens=256`.
+The runtime performs this preflight before creating profiles or starting the
+Gateway, and deterministic regressions reject values below the hard minimum
+or an invalid token/window relationship.
+
+The provider barrier now races the owned physical-request wait against a
+correlated terminal chat event. A definitive terminal error or abort is
+recorded immediately; if neither provider evidence nor authoritative terminal
+evidence arrives, the outcome remains `UNKNOWN`. After owned-resource cleanup,
+X01-07 now requires exactly one physical `POST /chat/completions` with the
+recorded correlation token and rejects missing, duplicate, delayed or
+uncorrelated dispatch. The mock provider also accepts the pinned runtime's
+OpenAI-compatible structured text content, with focused regression coverage.
+
+The correction implementation is committed at
+`a1c3c04bfea17c2c4040948c352b5d2376b16458`. The rebuilt scoped Linux ARM64
+Docker image is
+`sha256:7e584dcbfc0ccdff88ad44b29d48740700e68ec63c028a99b16653780312fefb`.
+Its in-image deterministic verification used Node `v24.22.3`, pnpm
+`12.16.1`, OpenClaw `2026.11.10`, and reported `90` passed, `0` failed and
+`1` skipped. Verify-only (`verify-only-1796635608696`), transport smoke
+(`transport-smoke-1796635628462`) and fresh isolation probe
+(`probe-only-1796635645630`) all passed. Mac-shell checks also passed: the
+deterministic suite `91/91`, dual-host tooling `17/17`, `check:knowledge`,
+and `git diff --check`. The Mac shell still reports Node `v22.23.2`; the
+authoritative runtime-image verification used the pinned Node 24 toolchain.
+
+One newly authorized standalone X01-07 attempt ran, exactly once:
+`x01-07-1796635301020`, using the then-built image
+`sha256:e619a45a4a1eed45bbdd5d8f611016b785399757104acf62622aab83f65978c9`.
+Authentication, readiness, canonical session identity, correlated session ID,
+chat.send acceptance and the mock-model preflight passed. The terminal-aware
+barrier then observed a correlated `final` terminal event before it could
+recognize the physical provider request, so it stopped without claiming
+successful execution. Final owned-resource reconciliation found one physical
+mock-provider request but zero correlated records because the attempt-time
+fixture extracted only string content while the pinned runtime supplied
+structured content. Cleanup passed. Streaming deltas, a successful provider
+correlation, persisted-history consistency and duplicate idempotency replay
+were not established. This is an executed scoped `FAIL`, not `NOT_RUN`, and
+was not retried.
+
+The post-attempt structured-content correction is deterministic evidence only;
+it does not convert the retained runtime failure into a PASS. Historical
+X01-07 attempts remain preserved in the sanitized review record
+[`x0107-session-streaming-runtime-review.json`](../../../evidence/EXP-01/review/x0107-session-streaming-runtime-review.json)
+and raw evidence path
+[`docker-preparation.json`](../../../evidence/EXP-01/docker/x01-07-1796635301020/docker-preparation.json).
+Official dispositions remain X01-01–04 `PASS`, X01-05 `BLOCKED`, X01-06
+accepted within tested Linux ARM64 Docker scope, X01-07 executed `FAIL`, and
+X01-08–17 `NOT_RUN`; the Hard Budget Validation Gate remains `OPEN`. No
+Gateway scenario beyond this one bounded attempt, later experiment scenario,
+corporate transfer, native Ubuntu qualification or merge was performed. The
+next state is **Pending Coordinator X01-07 Review**.
