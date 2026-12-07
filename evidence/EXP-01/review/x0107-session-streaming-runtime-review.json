@@ -4,7 +4,7 @@
   "sourceRevision": "2a77a72f8cf672d4cd61a98f3d1179bd68f140b3",
   "branch": "poc/exp-01-x0107-session-streaming",
   "reviewStatus": "PENDING_COORDINATOR_X01-07_REVIEW",
-  "scope": "X01-07 only; no Gateway scenario beyond the single bounded attempt",
+  "scope": "X01-07 only; one historical blocked attempt and one newly authorized bounded revalidation attempt",
   "acceptedPriorDisposition": {
     "X01-06": "PASS_ACCEPTED_WITHIN_TESTED_LINUX_ARM64_DOCKER_SCOPE",
     "evidence": "evidence/EXP-01/review/x0106-session-identity-correction.json",
@@ -28,6 +28,18 @@
       "sessionsCreateParams": "node_modules/@openclaw/gateway-protocol/dist/catalog-CrMBY8US.mjs:12850",
       "sessionsCreateResult": "node_modules/@openclaw/gateway-protocol/dist/catalog-CrMBY8US.mjs:13699"
     },
+    "chatSendParametersUsed": {
+      "required": [
+        "sessionKey",
+        "message",
+        "idempotencyKey"
+      ],
+      "optional": [
+        "agentId",
+        "sessionId"
+      ],
+      "unsupportedFieldsSent": []
+    },
     "verifiedRequirements": [
       "sessions.create accepts the public key, idempotencyKey and agentId fields and returns ok:true with a non-empty key; sessionId is the correlated identity when present",
       "chat.send requires sessionKey, message and idempotencyKey and returns a run identity before terminal execution",
@@ -49,18 +61,19 @@
   "prerequisiteQualification": {
     "verifyOnly": {
       "status": "PASS",
-      "runId": "verify-only-1796552939907"
+      "runId": "verify-only-1796633682928"
     },
     "transportSmoke": {
       "status": "PASS",
-      "runId": "transport-smoke-1796552955367",
-      "evidencePath": "evidence/EXP-01/docker/transport-smoke-1796552955367/docker-preparation.json"
+      "runId": "transport-smoke-1796633703607",
+      "evidencePath": "evidence/EXP-01/docker/transport-smoke-1796633703607/docker-preparation.json"
     },
     "freshIsolationProbe": {
       "status": "PASS",
-      "runId": "probe-only-1796552972319"
+      "runId": "probe-only-1796633721129"
     },
-    "scope": "Corrected Linux ARM64 Docker evidence on the Mac host; not native Ubuntu qualification"
+    "scope": "Corrected Linux ARM64 Docker evidence on the Mac host; not native Ubuntu qualification",
+    "hostObservation": "Mac shell reported Node v22.23.2; no host dependency version was changed; runtime qualification used the pinned Node v24.22.3 image"
   },
   "boundedRuntimeAttempt": {
     "runId": "x01-07-1796552720762",
@@ -86,6 +99,56 @@
     "scenarioAcceptance": "NOT_ESTABLISHED",
     "retryPolicy": "No automatic retry; the one bounded X01-07 attempt is retained as executed BLOCKED evidence"
   },
+  "runtimeRevalidationAttempt": {
+    "runId": "x01-07-1796633738337",
+    "status": "FAIL",
+    "attemptWasExecuted": true,
+    "rawEvidencePath": "evidence/EXP-01/docker/x01-07-1796633738337/docker-preparation.json",
+    "imageId": "sha256:4a72a05f7da69e0a56292ee29762b519d7b23c1aa0ffdf424265e27adf5bfeb4",
+    "runtimePlatform": "linux/arm64",
+    "node": "v24.22.3",
+    "pnpm": "12.16.1",
+    "openclaw": "2026.11.10",
+    "isolation": "PASS",
+    "authenticatedClient": "PASS",
+    "operatorAuthority": [
+      "operator.read",
+      "operator.write"
+    ],
+    "readiness": "PASS",
+    "canonicalSessionIdentity": {
+      "status": "PASS",
+      "agentId": "main",
+      "requestedSessionKey": "<sanitized-disposable-key>",
+      "canonicalSessionKey": "agent:main:<sanitized-disposable-key>",
+      "returnedSessionKeyMatches": true,
+      "sessionIdentityMapping": "requested-key-to-pinned-canonical-agent-key",
+      "sessionIdCorrelated": true
+    },
+    "chatSendAcceptance": {
+      "status": "PASS",
+      "runId": "<sanitized-run-id>",
+      "acceptedBeforeTerminalExecution": true
+    },
+    "failure": {
+      "status": "FAIL",
+      "operationError": "mock-provider request barrier exceeded 60000ms",
+      "gatewayCause": "OpenClaw rejected mock/mock-model before provider dispatch because contextTokens=3072 is below the installed minimum context window of 4000",
+      "terminalOutcome": "unknown",
+      "streamingDeltas": "NOT_OBSERVED",
+      "terminalEvent": "NOT_OBSERVED",
+      "persistedHistoryConsistency": "NOT_OBSERVED",
+      "duplicateIdempotencySubmission": "NOT_RUN_AFTER_PROVIDER_BARRIER_FAILURE"
+    },
+    "providerDispatch": {
+      "physicalMockProviderRequests": 0,
+      "expected": 1,
+      "status": "FAIL",
+      "finalCounterReconciliation": "PASS_ZERO_REQUESTS_RECONCILED"
+    },
+    "cleanup": "PASS",
+    "retryPolicy": "No automatic retry; this was the single authorized revalidation attempt"
+  },
   "postCorrectionVerification": {
     "deterministicTests": "87 passed, 0 failed",
     "focusedX0107Operations": "40 passed, 0 failed",
@@ -93,18 +156,19 @@
     "checkKnowledge": "PASS",
     "gitDiffCheck": "PASS",
     "correctedImagePrerequisites": "verify-only PASS; transport smoke PASS; fresh isolation probe PASS",
-    "x0107RuntimeRerun": "NOT_RUN by design after the single blocked attempt"
+    "x0107RuntimeRevalidation": "EXECUTED_FAIL; no retry after provider barrier failure",
+    "testHostObservation": "Deterministic and tooling suites ran with the current Mac shell Node v22.23.2"
   },
   "dispositions": {
     "X01-01_THROUGH_X01-04": "PASS_ACCEPTED",
     "X01-05": "BLOCKED_ACCEPTED_NOT_REPEATED",
     "X01-06": "PASS_ACCEPTED_WITHIN_TESTED_LINUX_ARM64_DOCKER_SCOPE",
-    "X01-07": "BLOCKED_EXECUTED_PREOPERATION_HARNESS_FAILURE",
+    "X01-07": "FAIL_EXECUTED_PROVIDER_BARRIER_TIMEOUT",
     "X01-08_THROUGH_X01-17": "NOT_RUN",
     "hardBudgetValidationGate": "OPEN"
   },
   "limitations": [
-    "The corrected harness was verified deterministically and the Docker prerequisites were requalified, but the X01-07 Gateway operation was not retried in this bounded delivery.",
+    "The revalidation reached canonical sessions.create and chat.send acceptance, but the configured mock model was rejected before provider dispatch because contextTokens=3072 is below the installed OpenClaw minimum of 4000; streaming, terminal, history and duplicate-idempotency predicates therefore remain unproven.",
     "Mac Docker evidence is scoped Linux ARM64 evidence and does not qualify native Ubuntu or another target platform.",
     "No real credentials, cloud provider, paid inference, corporate transfer, Gateway scenario beyond the one bounded attempt, X01-05/X01-06 repeat, later experiment scenario or merge was performed.",
     "This record does not close the Hard Budget Validation Gate or claim production readiness."

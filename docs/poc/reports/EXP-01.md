@@ -1389,3 +1389,48 @@ tested Linux ARM64 Docker scope, X01-07 is `BLOCKED` from its executed
 pre-operation harness failure, X01-08–17 remain `NOT_RUN`, and the Hard Budget
 Validation Gate remains `OPEN`. No later scenario, corporate transfer or merge
 was performed. The next state is **Pending Coordinator X01-07 Review**.
+
+## PR #5 runtime revalidation — X01-07 bounded attempt
+
+The existing qualified image was reused without regeneration:
+`sha256:4a72a05f7da69e0a56292ee29762b519d7b23c1aa0ffdf424265e27adf5bfeb4`.
+Current-source/image compatibility passed, as did verify-only, transport smoke
+and a fresh isolation probe. The image reported Node `v24.22.3`, pnpm
+`12.16.1`, OpenClaw `2026.11.10`, Linux ARM64 and the accepted base digest.
+The current Mac shell independently reported Node `v22.23.2`; no host
+dependency version was changed, and runtime qualification remained bound to
+the pinned image.
+
+Before execution, the installed public schema was checked directly. The
+`chat.send` request used only required `sessionKey`, `message` and
+`idempotencyKey`, plus optional `agentId` and `sessionId`; no unsupported
+fields were sent. The public `sessions.create` schema also accepts `agentId`.
+
+Exactly one new authorized standalone X01-07 attempt ran:
+`x01-07-1796633738337`. Authentication, least-privileged operator authority,
+readiness, canonical session-key mapping, correlated session ID and
+`chat.send` acceptance with a run ID all passed. The attempt then failed at the
+physical provider barrier after 60 seconds: OpenClaw rejected the configured
+`mock/mock-model` before provider dispatch because the runtime configuration
+sets `contextTokens: 3072`, below the installed minimum of `4000`. The raw
+Gateway log records this cause and the sanitized result records
+`mock-provider request barrier exceeded 60000ms`.
+
+The attempt therefore observed zero physical mock-provider requests rather
+than the required one. Streaming deltas, terminal event, reconstructed output,
+persisted-history consistency and duplicate idempotency replay were not
+observed; their outcome is `UNKNOWN`/`NOT_OBSERVED`, not a pass or an inferred
+denial. Final counter reconciliation confirmed zero requests, and complete
+owned-resource cleanup passed. The attempt was not retried. The raw evidence
+is [`docker-preparation.json`](../../../evidence/EXP-01/docker/x01-07-1796633738337/docker-preparation.json),
+and the updated sanitized record is
+[`x0107-session-streaming-runtime-review.json`](../../../evidence/EXP-01/review/x0107-session-streaming-runtime-review.json).
+
+The deterministic suite, dual-host tooling tests, `check:knowledge` and
+`git diff --check` were run for this revalidation delivery. X01-01–04 remain
+accepted `PASS`, X01-05 remains `BLOCKED`, X01-06 remains accepted `PASS`
+within the tested Linux ARM64 Docker scope, X01-07 is an executed `FAIL`,
+X01-08–17 remain `NOT_RUN`, and the Hard Budget Validation Gate remains
+`OPEN`. No later scenario, infrastructure expansion, corporate transfer or
+merge was performed. The next state is **Pending Coordinator X01-07 Runtime
+Review**.
