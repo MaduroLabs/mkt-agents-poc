@@ -287,14 +287,45 @@ function validateProviderRecord(record, { caseId, correlationToken, assistantMar
   return record;
 }
 
-async function waitForProvider(adapter, caseId, predicate, correlationToken) {
+async function waitForProvider(adapter, caseId, predicate, correlationToken, { runId = null, sessionKey = null } = {}) {
   if (typeof adapter.waitForProviderRequest !== 'function') throw new ProviderEvidenceError(`${caseId}: per-run provider barrier callback is not configured`);
-  const record = await withTimeout(
-    adapter.waitForProviderRequest(predicate, CHECKPOINT_B_LIMITS.runMs, { caseId, correlationToken }),
-    CHECKPOINT_B_LIMITS.runMs,
-    `${caseId} provider barrier`,
-  );
-  return validateProviderRecord(record, { caseId, correlationToken });
+  const providerAbort = new AbortController();
+  const providerPromise = Promise.resolve()
+    .then(() => adapter.waitForProviderRequest(predicate, CHECKPOINT_B_LIMITS.runMs, { caseId, correlationToken, signal: providerAbort.signal }))
+    .then((record) => ({ kind: 'provider', record }))
+    .catch((error) => ({ kind: 'provider-error', error }));
+  const terminalPromise = typeof adapter.waitForEvent === 'function' && readString(runId) && readString(sessionKey)
+    ? Promise.resolve()
+      .then(() => adapter.waitForEvent((event) => event?.event === 'chat'
+        && event?.payload?.runId === runId
+        && event?.payload?.sessionKey === sessionKey
+        && TERMINAL_CHAT_STATES.has(event?.payload?.state), CHECKPOINT_B_LIMITS.runMs, { signal: providerAbort.signal }))
+      .then((event) => ({ kind: 'terminal', event }))
+      .catch(() => ({ kind: 'terminal-timeout' }))
+    : Promise.resolve({ kind: 'terminal-unavailable' });
+  const winner = await Promise.race([providerPromise, terminalPromise]);
+  if (winner.kind === 'terminal') {
+    providerAbort.abort();
+    const terminalState = readString(winner.event?.payload?.state);
+    throw new ProviderEvidenceError(`${caseId}: correlated terminal ${terminalState ?? 'unknown'} observed before physical provider request`, {
+      terminalEvent: winner.event,
+      terminalState,
+      providerBarrierOutcome: 'TERMINAL_EVIDENCE_OBSERVED',
+    });
+  }
+  if (winner.kind === 'provider') {
+    providerAbort.abort();
+    return validateProviderRecord(winner.record, { caseId, correlationToken });
+  }
+  const providerResult = await providerPromise;
+  if (providerResult.kind === 'provider') {
+    providerAbort.abort();
+    return validateProviderRecord(providerResult.record, { caseId, correlationToken });
+  }
+  providerAbort.abort();
+  throw providerResult.error ?? new ProviderEvidenceError(`${caseId}: provider barrier ended without provider or terminal evidence`, {
+    providerBarrierOutcome: 'UNKNOWN_NO_TERMINAL_EVIDENCE',
+  });
 }
 
 function textFromContent(value) {
@@ -855,7 +886,10 @@ export async function runX0107SessionAndChat(adapter, { sessionKey = `exp01-x010
     const accepted = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatSend, sendParams);
     runId = readRunId(accepted);
     if (!runId) throw new ProviderEvidenceError(`${caseId}: chat acceptance did not return a run identity`);
-    const providerRecord = await waitForProvider(adapter, caseId, (record) => record?.correlationToken === marker, marker);
+    const providerRecord = await waitForProvider(adapter, caseId, (record) => record?.correlationToken === marker, marker, {
+      runId,
+      sessionKey: resolvedSessionKey,
+    });
     providerDispatchObserved = true;
     const afterProviderBarrier = await providerSnapshot(adapter, caseId);
     const duplicate = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatSend, sendParams);
@@ -919,11 +953,13 @@ export async function runX0107SessionAndChat(adapter, { sessionKey = `exp01-x010
       providerRequestDeltaBeforeDuplicate: acceptedDelta,
       providerRequestDeltaForDuplicate: duplicateDelta,
       providerRequestDeltaForHistory: historyDelta,
+      providerCorrelationToken: providerRecord.correlationToken,
       idempotencyReplayAttempted: true,
       exactIdempotencyReplay: duplicateRunId === runId && duplicateDelta === 0,
       noCannedTranscript: true,
     });
   } catch (error) {
+    if (readString(error?.terminalState)) terminalState = error.terminalState;
     return result(error instanceof UnsupportedPublicMethodError ? 'BLOCKED' : 'FAIL', {
       caseId,
       error: errorObservation(error),
@@ -938,6 +974,8 @@ export async function runX0107SessionAndChat(adapter, { sessionKey = `exp01-x010
       runId,
       providerDispatchObserved,
       executionOutcome: terminalState === 'error' ? 'failure' : terminalState === 'aborted' ? 'cancellation' : 'unknown',
+      terminal: error?.terminalEvent ? summarizeEvent(error.terminalEvent) : null,
+      providerBarrierOutcome: error?.providerBarrierOutcome ?? (runId ? 'UNKNOWN_NO_TERMINAL_EVIDENCE' : null),
       noCannedTranscript: true,
     });
   }
