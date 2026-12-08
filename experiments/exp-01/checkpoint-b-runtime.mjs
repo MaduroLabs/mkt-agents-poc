@@ -1,4 +1,4 @@
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -61,10 +61,51 @@ const timeouts = {
   shutdownMs: 10_000,
 };
 
+export const X0107_MOCK_MODEL_CONFIG = Object.freeze({
+  contextWindow: 4096,
+  contextTokens: 4096,
+  maxTokens: 256,
+});
+
+const OPENCLAW_CONTEXT_WINDOW_HARD_MIN_TOKENS = 4000;
+
+export function validateX0107MockModelConfiguration(model = X0107_MOCK_MODEL_CONFIG) {
+  const contextWindow = Number.isSafeInteger(model?.contextWindow) ? model.contextWindow : 0;
+  const contextTokens = Number.isSafeInteger(model?.contextTokens) ? model.contextTokens : 0;
+  const maxTokens = Number.isSafeInteger(model?.maxTokens) ? model.maxTokens : 0;
+  const errors = [];
+  if (contextWindow < OPENCLAW_CONTEXT_WINDOW_HARD_MIN_TOKENS) errors.push(`contextWindow must be at least ${OPENCLAW_CONTEXT_WINDOW_HARD_MIN_TOKENS}`);
+  if (contextTokens < OPENCLAW_CONTEXT_WINDOW_HARD_MIN_TOKENS) errors.push(`contextTokens must be at least ${OPENCLAW_CONTEXT_WINDOW_HARD_MIN_TOKENS}`);
+  if (contextTokens > contextWindow) errors.push('contextTokens must not exceed contextWindow');
+  if (maxTokens < 1) errors.push('maxTokens must be positive');
+  if (errors.length > 0) throw new Error(`X01-07 mock model preflight failed: ${errors.join('; ')}`);
+  return {
+    valid: true,
+    contextWindow,
+    contextTokens,
+    maxTokens,
+    hardMinimumTokens: OPENCLAW_CONTEXT_WINDOW_HARD_MIN_TOKENS,
+  };
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function assistantMarkerForCorrelation(correlationToken) {
   return `EXP01-B-ASSISTANT-${createHash('sha256').update(String(correlationToken ?? '')).digest('hex').slice(0, 16)}`;
+}
+
+export function extractMockProviderMessageText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return null;
+  const parts = content.map((part) => {
+    if (typeof part === 'string') return part;
+    if (!part || typeof part !== 'object' || Array.isArray(part)) return null;
+    if ((part.type === 'text' || part.type === 'input_text') && typeof part.text === 'string') return part.text;
+    if (typeof part.input_text === 'string') return part.input_text;
+    return null;
+  });
+  if (parts.some((part) => part === null)) return null;
+  return parts.join('\n');
 }
 
 function createEventCollector() {
@@ -94,7 +135,7 @@ function createEventCollector() {
         waiter.resolve(recorded);
       }
     },
-    waitFor(predicate, timeoutMs) {
+    waitFor(predicate, timeoutMs, { signal } = {}) {
       if (overflow) return Promise.reject(new Error('public Gateway event evidence cap exceeded'));
       const existing = events.find((event) => {
         try { return predicate(event); } catch { return false; }
@@ -102,10 +143,18 @@ function createEventCollector() {
       if (existing) return Promise.resolve(existing);
       return new Promise((resolve, reject) => {
         const waiter = { predicate, resolve, reject, timer: null };
+        const abort = () => {
+          waiters.delete(waiter);
+          clearTimeout(waiter.timer);
+          reject(signal.reason ?? new Error('event wait aborted'));
+        };
         waiter.timer = setTimeout(() => {
           waiters.delete(waiter);
+          signal?.removeEventListener('abort', abort);
           reject(new Error(`public Gateway event barrier exceeded ${timeoutMs}ms`));
         }, timeoutMs);
+        if (signal?.aborted) return abort();
+        signal?.addEventListener('abort', abort, { once: true });
         waiters.add(waiter);
       });
     },
@@ -241,7 +290,7 @@ function createMockProvider() {
     try { body = JSON.parse(bodyText); } catch { /* recorded as malformed fixture data */ }
     requestCount += 1;
     if (requestCount > maxRequests) capExceeded = true;
-    const message = typeof body?.messages?.at(-1)?.content === 'string' ? body.messages.at(-1).content : null;
+    const message = extractMockProviderMessageText(body?.messages?.at(-1)?.content);
     const isDelayed = typeof message === 'string' && (message.includes('EXP01-CANCEL') || message.includes('EXP01-RECOVERY-BARRIER'));
     const entry = {
       count: requestCount,
@@ -358,14 +407,23 @@ function createMockProvider() {
   return {
     server,
     requestBarrier,
-    waitForRequest(predicate, timeoutMs) {
+    waitForRequest(predicate, timeoutMs, { signal } = {}) {
       const existing = requests.find((entry) => predicate(entry));
       if (existing) return Promise.resolve(existing);
       return new Promise((resolve, reject) => {
-        const waiter = { predicate, resolve, reject, timer: setTimeout(() => {
+        const waiter = { predicate, resolve, reject, timer: null };
+        const abort = () => {
           requestWaiters.delete(waiter);
+          clearTimeout(waiter.timer);
+          reject(signal.reason ?? new Error('provider wait aborted'));
+        };
+        waiter.timer = setTimeout(() => {
+          requestWaiters.delete(waiter);
+          signal?.removeEventListener('abort', abort);
           reject(new Error(`mock-provider request barrier exceeded ${timeoutMs}ms`));
-        }, timeoutMs) };
+        }, timeoutMs);
+        if (signal?.aborted) return abort();
+        signal?.addEventListener('abort', abort, { once: true });
         requestWaiters.add(waiter);
       });
     },
@@ -439,7 +497,39 @@ function runtimeEnv(port, mockPort) {
   };
 }
 
-async function writeConfig(port, mockPort) {
+export function reconcileX0107ProviderRequests(operationEvidence, requests = []) {
+  const results = Array.isArray(operationEvidence?.results) ? operationEvidence.results : [];
+  const entry = results.find((candidate) => candidate?.caseId === 'X01-07');
+  if (!entry) return null;
+  const physicalChatRequests = (Array.isArray(requests) ? requests : []).filter((request) => request?.method === 'POST'
+    && String(request?.url ?? '').endsWith('/chat/completions'));
+  const correlationToken = typeof entry.providerCorrelationToken === 'string' && entry.providerCorrelationToken.length > 0
+    ? entry.providerCorrelationToken
+    : null;
+  const correlatedRequests = correlationToken
+    ? physicalChatRequests.filter((request) => request?.correlationToken === correlationToken)
+    : [];
+  const unexpectedRequests = physicalChatRequests.filter((request) => request?.correlationToken !== correlationToken);
+  const status = physicalChatRequests.length === 1
+    && correlatedRequests.length === 1
+    && unexpectedRequests.length === 0
+    ? 'PASS'
+    : 'FAIL';
+  return {
+    status,
+    expectedPhysicalChatRequests: 1,
+    physicalChatRequestCount: physicalChatRequests.length,
+    correlatedRequestCount: correlatedRequests.length,
+    unexpectedRequestCount: unexpectedRequests.length,
+    correlationTokenPresent: correlationToken !== null,
+    throughOwnedResourceCleanup: true,
+    reason: status === 'PASS'
+      ? 'exactly one correlated physical mock-provider request remained after owned-resource cleanup'
+      : 'final physical mock-provider reconciliation did not prove exactly one correlated request',
+  };
+}
+
+async function writeConfig(port, mockPort, mockModelPreflight = validateX0107MockModelConfiguration()) {
   const config = {
     gateway: {
       mode: 'local',
@@ -470,9 +560,9 @@ async function writeConfig(port, mockPort) {
             reasoning: false,
             input: ['text'],
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-            contextWindow: 4096,
-            contextTokens: 3072,
-            maxTokens: 256,
+            contextWindow: mockModelPreflight.contextWindow,
+            contextTokens: mockModelPreflight.contextTokens,
+            maxTokens: mockModelPreflight.maxTokens,
             compat: { supportsTools: false, supportsTemperature: false },
           }],
         },
@@ -1717,9 +1807,9 @@ async function runConfiguredOperationCases({ operationCase, client, hello, event
   const adapter = createPublicOperationAdapter({
     request: (method, params, options) => activeClient().request(method, params, options),
     advertisedMethods: hello?.features?.methods ?? [],
-    waitForEvent: (predicate, timeoutMs) => events.waitFor(predicate, timeoutMs),
+    waitForEvent: (predicate, timeoutMs, options) => events.waitFor(predicate, timeoutMs, options),
     readEvents: () => events.readEvents(),
-    waitForProviderRequest: (predicate, timeoutMs) => mock.waitForRequest(predicate, timeoutMs),
+    waitForProviderRequest: (predicate, timeoutMs, options) => mock.waitForRequest(predicate, timeoutMs, options),
     releaseDelayedProvider: (options) => mock.releaseDelayed(options),
     providerSnapshot: async () => ({ requestCount: mock.requestCount, capExceeded: mock.capExceeded }),
     providerStateSnapshot: async () => mock.providerState(),
@@ -1961,12 +2051,13 @@ async function main() {
   const operationCase = process.env.EXP01B_OPERATION_CASE ?? null;
   const selector = validateStandaloneOperationSelector(operationCase);
   if (!selector.accepted) throw new Error(`refusing runtime launch: ${selector.reason}`);
+  const mockModelPreflight = validateX0107MockModelConfiguration();
   await ensureDirs();
   const installedContracts = await verifyInstalledRuntime();
   const mock = createMockProvider();
   const mockPort = await mock.listen();
   const gatewayPort = await freePort();
-  await writeConfig(gatewayPort, mockPort);
+  await writeConfig(gatewayPort, mockPort, mockModelPreflight);
   const gateway = spawnGateway(gatewayPort, mockPort);
   const startedAt = Date.now();
   const evidenceMode = operationCase ?? 'x01-04';
@@ -1988,7 +2079,7 @@ async function main() {
     },
     gateway: { port: gatewayPort, mockPort, pid: gateway.child.pid, executable: nodePath },
     operationCase,
-    observations: {},
+    observations: { mockModelPreflight },
     errors: [],
   };
   let clients = [];
@@ -2301,6 +2392,18 @@ async function main() {
       result.errors.push(sanitize(`mock cleanup: ${error?.message ?? error}`));
     }
     result.mock = { requestCount: mock.requestCount, requests: mock.requests, closed: mockClosed };
+    const finalProviderReconciliation = operationCase === 'x01-07'
+      ? reconcileX0107ProviderRequests(result.operationEvidence, mock.requests)
+      : null;
+    if (finalProviderReconciliation) {
+      result.observations.finalProviderReconciliation = finalProviderReconciliation;
+      const x0107Result = result.operationEvidence.results.find((entry) => entry?.caseId === 'X01-07');
+      if (x0107Result && finalProviderReconciliation.status !== 'PASS' && x0107Result.status === 'PASS') x0107Result.status = 'FAIL';
+      result.operationEvidence.summary = summarizeCheckpointBResults(result.operationEvidence.results, {
+        selectedCaseIds: result.operationEvidence.selectedCaseIds,
+        stopReason: x0107Result?.status === 'PASS' ? null : 'stopped-after-X01-07-FAIL',
+      });
+    }
     const unauthorizedEffectControls = {
       boundAddress: result.gateway.boundAddress?.loopbackOnlyVerified === true,
       listenerClosed: result.gateway.listenerClosed === true,

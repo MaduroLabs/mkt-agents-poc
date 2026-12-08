@@ -1347,3 +1347,181 @@ qualification. X01-01–04 remain accepted `PASS`, X01-05 remains `BLOCKED` and
 was not repeated, X01-07–17 remain `NOT_RUN`, and the Hard Budget Validation
 Gate remains `OPEN`. No later scenario, corporate transfer or merge was
 performed. The next state is **Pending Coordinator X01-06 Review**.
+
+## PR #5 — EXP-01 X01-07 session, streaming and idempotency preparation
+
+The X01-07 harness now follows the pinned OpenClaw `2026.11.10` session-key
+contract. It obtains the default agent from the public `agents.list` roster,
+sends that `agentId` through `sessions.create` and `chat.send`, requires the
+exact `agent:<agentId>:<requestedKey>` mapping and a non-empty returned
+`sessionId`, and correlates later events and history with those identities.
+An otherwise successful `sessions.create` response containing an arbitrary key
+is rejected before streaming or provider dispatch. The existing fail-closed
+stream, terminal-state, history, idempotency-replay and provider-counter
+predicates remain in place. The pinned public schemas and installed anchors
+are recorded in [`X01-07-upstream-contracts.md`](../../../evidence/EXP-01/review/X01-07-upstream-contracts.md).
+
+The runtime image was corrected after the single bounded attempt exposed a
+harness startup defect: `checkpoint-b-runtime.mjs` used `randomUUID` without
+importing it. The corrected image is
+`sha256:4a72a05f7da69e0a56292ee29762b519d7b23c1aa0ffdf424265e27adf5bfeb4`,
+with the pinned Linux ARM64 base. Verify-only, transport smoke and a fresh
+isolation probe all passed against the corrected source. The Docker evidence
+is scoped Linux ARM64 evidence on the Mac host, not native Ubuntu
+qualification.
+
+Exactly one standalone X01-07 attempt ran:
+`x01-07-1796552720762`. Authentication, readiness and isolation passed, but
+the harness failed before Gateway operation selection with
+`ReferenceError: randomUUID is not defined`. The attempt is recorded as an
+executed `BLOCKED` attempt, not `NOT_RUN`; it produced no operation evidence,
+zero provider requests and complete cleanup. The raw record is
+[`docker-preparation.json`](../../../evidence/EXP-01/docker/x01-07-1796552720762/docker-preparation.json).
+The corrected source was verified deterministically, but X01-07 was not
+retried in this delivery. The sanitized record is
+[`x0107-session-streaming-runtime-review.json`](../../../evidence/EXP-01/review/x0107-session-streaming-runtime-review.json).
+
+The deterministic suite passed `87/87`; focused X01-07 operation tests passed
+`40/40`; the dual-host tooling suite passed `17/17`; `check:knowledge` and
+`git diff --check` passed. X01-01–04 remain accepted `PASS`, X01-05 remains
+`BLOCKED` and was not repeated, X01-06 remains accepted `PASS` within the
+tested Linux ARM64 Docker scope, X01-07 is `BLOCKED` from its executed
+pre-operation harness failure, X01-08–17 remain `NOT_RUN`, and the Hard Budget
+Validation Gate remains `OPEN`. No later scenario, corporate transfer or merge
+was performed. The next state is **Pending Coordinator X01-07 Review**.
+
+## PR #5 runtime revalidation — X01-07 bounded attempt
+
+The existing qualified image was reused without regeneration:
+`sha256:4a72a05f7da69e0a56292ee29762b519d7b23c1aa0ffdf424265e27adf5bfeb4`.
+Current-source/image compatibility passed, as did verify-only, transport smoke
+and a fresh isolation probe. The image reported Node `v24.22.3`, pnpm
+`12.16.1`, OpenClaw `2026.11.10`, Linux ARM64 and the accepted base digest.
+The current Mac shell independently reported Node `v22.23.2`; no host
+dependency version was changed, and runtime qualification remained bound to
+the pinned image.
+
+Before execution, the installed public schema was checked directly. The
+`chat.send` request used only required `sessionKey`, `message` and
+`idempotencyKey`, plus optional `agentId` and `sessionId`; no unsupported
+fields were sent. The public `sessions.create` schema also accepts `agentId`.
+
+Exactly one new authorized standalone X01-07 attempt ran:
+`x01-07-1796633738337`. Authentication, least-privileged operator authority,
+readiness, canonical session-key mapping, correlated session ID and
+`chat.send` acceptance with a run ID all passed. The attempt then failed at the
+physical provider barrier after 60 seconds: OpenClaw rejected the configured
+`mock/mock-model` before provider dispatch because the runtime configuration
+sets `contextTokens: 3072`, below the installed minimum of `4000`. The raw
+Gateway log records this cause and the sanitized result records
+`mock-provider request barrier exceeded 60000ms`.
+
+The attempt therefore observed zero physical mock-provider requests rather
+than the required one. Streaming deltas, terminal event, reconstructed output,
+persisted-history consistency and duplicate idempotency replay were not
+observed; their outcome is `UNKNOWN`/`NOT_OBSERVED`, not a pass or an inferred
+denial. Final counter reconciliation confirmed zero requests, and complete
+owned-resource cleanup passed. The attempt was not retried. The raw evidence
+is [`docker-preparation.json`](../../../evidence/EXP-01/docker/x01-07-1796633738337/docker-preparation.json),
+and the updated sanitized record is
+[`x0107-session-streaming-runtime-review.json`](../../../evidence/EXP-01/review/x0107-session-streaming-runtime-review.json).
+
+The deterministic suite, dual-host tooling tests, `check:knowledge` and
+`git diff --check` were run for this revalidation delivery. X01-01–04 remain
+accepted `PASS`, X01-05 remains `BLOCKED`, X01-06 remains accepted `PASS`
+within the tested Linux ARM64 Docker scope, X01-07 is an executed `FAIL`,
+X01-08–17 remain `NOT_RUN`, and the Hard Budget Validation Gate remains
+`OPEN`. No later scenario, infrastructure expansion, corporate transfer or
+merge was performed. The next state is **Pending Coordinator X01-07 Runtime
+Review**.
+
+## PR #5 RV-EXP01-54/55/56/57 — X01-07 mock context and runtime corrections
+
+The installed OpenClaw `2026.11.10` implementation was inspected directly.
+Its context-window guard has a hard minimum of `4000` tokens
+(`node_modules/openclaw/dist/context-window-guard-Db4qlpzX.mjs:3`), with a
+warning below `8000`. The disposable mock model now uses the smallest
+contract-valid bounded configuration that leaves fixture and output room:
+`contextWindow=4096`, `contextTokens=4096`, and the unchanged `maxTokens=256`.
+The runtime performs this preflight before creating profiles or starting the
+Gateway, and deterministic regressions reject values below the hard minimum
+or an invalid token/window relationship.
+
+The provider barrier now races the owned physical-request wait against a
+correlated terminal chat event. A definitive terminal error or abort is
+recorded immediately; if neither provider evidence nor authoritative terminal
+evidence arrives, the outcome remains `UNKNOWN`. After owned-resource cleanup,
+X01-07 now requires exactly one physical `POST /chat/completions` with the
+recorded correlation token and rejects missing, duplicate, delayed or
+uncorrelated dispatch. The mock provider also accepts the pinned runtime's
+OpenAI-compatible structured text content, with focused regression coverage.
+
+The correction implementation is committed at
+`a1c3c04bfea17c2c4040948c352b5d2376b16458`. The rebuilt scoped Linux ARM64
+Docker image is
+`sha256:7e584dcbfc0ccdff88ad44b29d48740700e68ec63c028a99b16653780312fefb`.
+Its in-image deterministic verification used Node `v24.22.3`, pnpm
+`12.16.1`, OpenClaw `2026.11.10`, and reported `90` passed, `0` failed and
+`1` skipped. Verify-only (`verify-only-1796635608696`), transport smoke
+(`transport-smoke-1796635628462`) and fresh isolation probe
+(`probe-only-1796635645630`) all passed. Mac-shell checks also passed: the
+deterministic suite `91/91`, dual-host tooling `17/17`, `check:knowledge`,
+and `git diff --check`. The Mac shell still reports Node `v22.23.2`; the
+authoritative runtime-image verification used the pinned Node 24 toolchain.
+
+One newly authorized standalone X01-07 attempt ran, exactly once:
+`x01-07-1796635301020`, using the then-built image
+`sha256:e619a45a4a1eed45bbdd5d8f611016b785399757104acf62622aab83f65978c9`.
+Authentication, readiness, canonical session identity, correlated session ID,
+chat.send acceptance and the mock-model preflight passed. The terminal-aware
+barrier then observed a correlated `final` terminal event before it could
+recognize the physical provider request, so it stopped without claiming
+successful execution. Final owned-resource reconciliation found one physical
+mock-provider request but zero correlated records because the attempt-time
+fixture extracted only string content while the pinned runtime supplied
+structured content. Cleanup passed. Streaming deltas, a successful provider
+correlation, persisted-history consistency and duplicate idempotency replay
+were not established. This is an executed scoped `FAIL`, not `NOT_RUN`, and
+was not retried.
+
+The post-attempt structured-content correction is deterministic evidence only;
+it does not convert the retained runtime failure into a PASS. Historical
+X01-07 attempts remain preserved in the sanitized review record
+[`x0107-session-streaming-runtime-review.json`](../../../evidence/EXP-01/review/x0107-session-streaming-runtime-review.json)
+and raw evidence path
+[`docker-preparation.json`](../../../evidence/EXP-01/docker/x01-07-1796635301020/docker-preparation.json).
+Official dispositions remain X01-01–04 `PASS`, X01-05 `BLOCKED`, X01-06
+accepted within tested Linux ARM64 Docker scope, X01-07 executed `FAIL`, and
+X01-08–17 `NOT_RUN`; the Hard Budget Validation Gate remains `OPEN`. No
+Gateway scenario beyond this one bounded attempt, later experiment scenario,
+corporate transfer, native Ubuntu qualification or merge was performed. The
+next state is **Pending Coordinator X01-07 Review**.
+
+## PR #5 follow-up — RV-EXP01-55 terminal-aware barrier correction
+
+Static review found one remaining concrete edge case: the provider barrier was
+treating a successful `final` chat event as an early provider failure. The
+barrier now stops early only for correlated authoritative `error` or `aborted`
+events. A successful `final` event does not replace physical provider
+accounting; the barrier continues until the correlated request is observed or
+the bounded wait produces an explicit unknown outcome. Existing exact-one
+request reconciliation, cleanup and the physical request cap are unchanged.
+
+Focused regressions cover a successful final event arriving before delayed
+provider observation, missing provider and terminal evidence, and the existing
+correlated terminal-error early-stop path. Sanitized static evidence is
+[`x0107-terminal-barrier-follow-up.json`](../../../evidence/EXP-01/review/x0107-terminal-barrier-follow-up.json).
+
+Pinned Node `v24.22.3` syntax checks, dual-host tooling (`17/17` outside the
+restricted child-process sandbox), runtime-finalization tests, knowledge
+checks and `git diff --check` passed. The full dependency-based suite remains
+`BLOCKED` because the pinned OpenClaw dependency tree is absent from
+`node_modules`; no install was performed. Docker transport, image
+requalification and the new X01-07 runtime attempt remain `BLOCKED` because
+the Ubuntu Docker daemon socket is inaccessible. Historical X01-07 attempts
+remain preserved; no retry or new runtime evidence is claimed.
+
+Official dispositions remain X01-01–04 `PASS`, X01-05 `BLOCKED`, X01-06
+accepted within tested Linux ARM64 Docker scope, X01-07 executed historical
+`FAIL`, and X01-08–17 `NOT_RUN`. The Hard Budget Validation Gate remains
+`OPEN`. The next state is **Pending Coordinator X01-07 Review**.

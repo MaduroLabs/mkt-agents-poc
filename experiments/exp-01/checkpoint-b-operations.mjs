@@ -40,6 +40,7 @@ export const CHECKPOINT_B_LIMITS = Object.freeze({
 });
 
 const TERMINAL_CHAT_STATES = new Set(['final', 'aborted', 'error']);
+const PROVIDER_FAILURE_TERMINAL_CHAT_STATES = new Set(['aborted', 'error']);
 const AGENT_WAIT_STATES = new Set(['pending', 'ok', 'timeout', 'error']);
 const AUTH_EXPECTED_CODES = Object.freeze({
   'invalid-bootstrap': new Set(['AUTH_BOOTSTRAP_TOKEN_INVALID']),
@@ -287,14 +288,47 @@ function validateProviderRecord(record, { caseId, correlationToken, assistantMar
   return record;
 }
 
-async function waitForProvider(adapter, caseId, predicate, correlationToken) {
+async function waitForProvider(adapter, caseId, predicate, correlationToken, { runId = null, sessionKey = null } = {}) {
   if (typeof adapter.waitForProviderRequest !== 'function') throw new ProviderEvidenceError(`${caseId}: per-run provider barrier callback is not configured`);
-  const record = await withTimeout(
-    adapter.waitForProviderRequest(predicate, CHECKPOINT_B_LIMITS.runMs, { caseId, correlationToken }),
-    CHECKPOINT_B_LIMITS.runMs,
-    `${caseId} provider barrier`,
-  );
-  return validateProviderRecord(record, { caseId, correlationToken });
+  const providerAbort = new AbortController();
+  const providerPromise = Promise.resolve()
+    .then(() => adapter.waitForProviderRequest(predicate, CHECKPOINT_B_LIMITS.runMs, { caseId, correlationToken, signal: providerAbort.signal }))
+    .then((record) => ({ kind: 'provider', record }))
+    .catch((error) => ({ kind: 'provider-error', error }));
+  const terminalPromise = typeof adapter.waitForEvent === 'function' && readString(runId) && readString(sessionKey)
+    ? Promise.resolve()
+      .then(() => adapter.waitForEvent((event) => event?.event === 'chat'
+        && event?.payload?.runId === runId
+        && event?.payload?.sessionKey === sessionKey
+        && PROVIDER_FAILURE_TERMINAL_CHAT_STATES.has(event?.payload?.state), CHECKPOINT_B_LIMITS.runMs, { signal: providerAbort.signal }))
+      .then((event) => ({ kind: 'terminal', event }))
+      .catch(() => ({ kind: 'terminal-timeout' }))
+    : Promise.resolve({ kind: 'terminal-unavailable' });
+  const winner = await Promise.race([providerPromise, terminalPromise]);
+  if (winner.kind === 'terminal') {
+    providerAbort.abort();
+    const terminalState = readString(winner.event?.payload?.state);
+    throw new ProviderEvidenceError(`${caseId}: correlated terminal ${terminalState ?? 'unknown'} observed before physical provider request`, {
+      terminalEvent: winner.event,
+      terminalState,
+      providerBarrierOutcome: 'TERMINAL_EVIDENCE_OBSERVED',
+    });
+  }
+  if (winner.kind === 'provider') {
+    providerAbort.abort();
+    return validateProviderRecord(winner.record, { caseId, correlationToken });
+  }
+  const providerResult = await providerPromise;
+  if (providerResult.kind === 'provider') {
+    providerAbort.abort();
+    return validateProviderRecord(providerResult.record, { caseId, correlationToken });
+  }
+  providerAbort.abort();
+  if (providerResult.error instanceof ProviderEvidenceError) throw providerResult.error;
+  throw new ProviderEvidenceError(`${caseId}: provider barrier ended without provider or authoritative terminal evidence`, {
+    cause: errorObservation(providerResult.error),
+    providerBarrierOutcome: 'UNKNOWN_NO_TERMINAL_EVIDENCE',
+  });
 }
 
 function textFromContent(value) {
@@ -810,25 +844,55 @@ export async function runX0106LeastPrivilege(adapter) {
 export async function runX0107SessionAndChat(adapter, { sessionKey = `exp01-x0107-${randomUUID()}`, marker = `EXP01-X0107-${randomUUID()}` } = {}) {
   const caseId = 'X01-07';
   const idempotencyKey = `exp01-x0107-idem-${randomUUID()}`;
-  const createParams = { key: sessionKey, idempotencyKey: `exp01-x0107-create-${randomUUID()}` };
-  const sendParams = { sessionKey, message: marker, idempotencyKey };
+  const requestedSessionKey = sessionKey;
+  const createParams = { key: requestedSessionKey, idempotencyKey: `exp01-x0107-create-${randomUUID()}` };
+  const sendParams = { sessionKey: requestedSessionKey, message: marker, idempotencyKey };
+  let agentId = null;
+  let canonicalSessionKey = null;
+  let returnedSessionKey = null;
+  let sessionIdentityMapping = 'unverified';
   let resolvedSessionKey = null;
   let sessionId = null;
   let runId = null;
   let providerDispatchObserved = false;
   let terminalState = null;
   try {
+    requireMethod(adapter.methods, caseId, CHECKPOINT_B_METHODS.agentsList);
+    requireMethod(adapter.methods, caseId, CHECKPOINT_B_METHODS.sessionsCreate);
+    requireMethod(adapter.methods, caseId, CHECKPOINT_B_METHODS.chatSend);
+    requireMethod(adapter.methods, caseId, CHECKPOINT_B_METHODS.chatHistory);
+    const agentsList = await request(adapter, caseId, CHECKPOINT_B_METHODS.agentsList, {});
+    if (!isPositiveReadResponse(CHECKPOINT_B_METHODS.agentsList, agentsList)) {
+      throw new ProviderEvidenceError(`${caseId}: agents.list did not provide a contract-valid agent roster`);
+    }
+    const agentIds = readAgentIds(agentsList);
+    agentId = readString(asRecord(agentsList)?.defaultId);
+    if (!agentId || !agentIds.includes(agentId)) {
+      throw new ProviderEvidenceError(`${caseId}: agents.list did not provide a usable default agent identity`);
+    }
+    canonicalSessionKey = canonicalSessionKeyForAgent(agentId, requestedSessionKey);
+    if (!canonicalSessionKey) throw new ProviderEvidenceError(`${caseId}: requested session key could not be canonically resolved for the selected agent`);
+    createParams.agentId = agentId;
+    sendParams.agentId = agentId;
     const before = await providerSnapshot(adapter, caseId);
     const created = await request(adapter, caseId, CHECKPOINT_B_METHODS.sessionsCreate, createParams);
-    resolvedSessionKey = readSessionKey(created);
+    returnedSessionKey = readSessionKey(created);
+    const keyMapping = verifiedSessionKeyMapping({ agentId, requestedKey: requestedSessionKey, returnedKey: returnedSessionKey });
+    sessionIdentityMapping = keyMapping.valid ? 'requested-key-to-pinned-canonical-agent-key' : 'unverified';
+    resolvedSessionKey = returnedSessionKey;
     sessionId = readSessionId(created);
-    if (asRecord(created)?.ok !== true || !resolvedSessionKey) throw new ProviderEvidenceError(`${caseId}: sessions.create did not satisfy the pinned success result contract`);
+    if (asRecord(created)?.ok !== true || !keyMapping.valid || !sessionId) {
+      throw new ProviderEvidenceError(`${caseId}: sessions.create did not satisfy the pinned success result and canonical identity contract`);
+    }
     sendParams.sessionKey = resolvedSessionKey;
-    if (sessionId) sendParams.sessionId = sessionId;
+    sendParams.sessionId = sessionId;
     const accepted = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatSend, sendParams);
     runId = readRunId(accepted);
     if (!runId) throw new ProviderEvidenceError(`${caseId}: chat acceptance did not return a run identity`);
-    const providerRecord = await waitForProvider(adapter, caseId, (record) => record?.correlationToken === marker, marker);
+    const providerRecord = await waitForProvider(adapter, caseId, (record) => record?.correlationToken === marker, marker, {
+      runId,
+      sessionKey: resolvedSessionKey,
+    });
     providerDispatchObserved = true;
     const afterProviderBarrier = await providerSnapshot(adapter, caseId);
     const duplicate = await request(adapter, caseId, CHECKPOINT_B_METHODS.chatSend, sendParams);
@@ -863,6 +927,11 @@ export async function runX0107SessionAndChat(adapter, { sessionKey = `exp01-x010
     const pass = acceptedDelta === 1 && duplicateDelta === 0 && historyDelta === 0 && executionOutcome === 'success' && assistantGenerated && historyAssistant && historyMatchesSession && terminalStreamConsistent && terminalHistoryConsistent && streamHistoryConsistent;
     return result(pass ? 'PASS' : 'FAIL', {
       caseId,
+      agentId,
+      requestedSessionKey,
+      canonicalSessionKey,
+      returnedSessionKey,
+      sessionIdentityMapping,
       sessionKey: resolvedSessionKey,
       sessionId,
       idempotencyKey,
@@ -887,20 +956,29 @@ export async function runX0107SessionAndChat(adapter, { sessionKey = `exp01-x010
       providerRequestDeltaBeforeDuplicate: acceptedDelta,
       providerRequestDeltaForDuplicate: duplicateDelta,
       providerRequestDeltaForHistory: historyDelta,
+      providerCorrelationToken: providerRecord.correlationToken,
       idempotencyReplayAttempted: true,
       exactIdempotencyReplay: duplicateRunId === runId && duplicateDelta === 0,
       noCannedTranscript: true,
     });
   } catch (error) {
+    if (readString(error?.terminalState)) terminalState = error.terminalState;
     return result(error instanceof UnsupportedPublicMethodError ? 'BLOCKED' : 'FAIL', {
       caseId,
       error: errorObservation(error),
       accepted: Boolean(runId),
+      agentId,
+      requestedSessionKey,
+      canonicalSessionKey,
+      returnedSessionKey,
+      sessionIdentityMapping,
       sessionKey: resolvedSessionKey,
       sessionId,
       runId,
       providerDispatchObserved,
       executionOutcome: terminalState === 'error' ? 'failure' : terminalState === 'aborted' ? 'cancellation' : 'unknown',
+      terminal: error?.terminalEvent ? summarizeEvent(error.terminalEvent) : null,
+      providerBarrierOutcome: error?.providerBarrierOutcome ?? (runId ? 'UNKNOWN_NO_TERMINAL_EVIDENCE' : null),
       noCannedTranscript: true,
     });
   }

@@ -12,15 +12,22 @@ import {
   validateStandaloneOperationSelector,
   summarizeCheckpointBResults,
 } from '../experiments/exp-01/checkpoint-b-operations.mjs';
-import { classifyGatewayRequestTiming } from '../experiments/exp-01/checkpoint-b-runtime.mjs';
+import {
+  classifyGatewayRequestTiming,
+  extractMockProviderMessageText,
+  reconcileX0107ProviderRequests,
+  validateX0107MockModelConfiguration,
+  X0107_MOCK_MODEL_CONFIG,
+} from '../experiments/exp-01/checkpoint-b-runtime.mjs';
 
 const assistantMarker = 'SYNTHETIC-ASSISTANT-MARKER';
 let preparedFixtureCounter = 0;
 
 function eventWaiter(events) {
-  return async (predicate) => {
+  return async (predicate, _timeoutMs, { signal } = {}) => {
     const event = events.find(predicate);
     if (!event) throw new Error('synthetic event barrier was not satisfied');
+    if (signal?.aborted) throw signal.reason ?? new Error('synthetic event wait aborted');
     return event;
   };
 }
@@ -55,6 +62,7 @@ function syntheticAdapter({
   staleEventCursor = false,
   missingOldListener = false,
   activeRecoveryStatus = false,
+  successfulTerminalBeforeProvider = false,
 } = {}) {
   const events = [];
   const providerRequests = [];
@@ -142,11 +150,23 @@ function syntheticAdapter({
           eventSeq: 0,
         };
         idempotentRuns.set(params.idempotencyKey, run);
+        if (successfulTerminalBeforeProvider) {
+          events.push({
+            event: 'chat',
+            payload: {
+              runId: run.runId,
+              sessionKey: run.sessionKey,
+              seq: ++run.eventSeq,
+              state: 'final',
+              message: { role: 'assistant', content: `${run.assistantMarker}-PART-1-PART-2` },
+            },
+          });
+        }
         dispatchProvider(run);
       } else if (duplicateDispatch) {
         dispatchProvider(run, { emitEvents: false });
       }
-      return { runId: wrongRunId ? `${run.runId}-wrong` : run.runId, sessionKey: run.sessionKey };
+      return { runId: wrongRunId ? `${run.runId}-wrong` : run.runId, status: 'started', sessionKey: run.sessionKey };
     }
     if (method === CHECKPOINT_B_METHODS.agent) return { runId: `agent-${++runCounter}`, sessionKey: params.sessionKey };
     if (method === CHECKPOINT_B_METHODS.agentWait) return { runId: params.runId, status: agentWaitStatus };
@@ -205,11 +225,12 @@ function syntheticAdapter({
     advertisedMethods: methods,
     waitForEvent: eventWaiter(events),
     readEvents: () => events.slice(),
-    waitForProviderRequest: async (predicate, timeoutMs = CHECKPOINT_B_LIMITS.runMs) => {
+    waitForProviderRequest: async (predicate, timeoutMs = CHECKPOINT_B_LIMITS.runMs, { signal } = {}) => {
       const startedAt = Date.now();
       while (Date.now() - startedAt <= timeoutMs) {
         const match = providerRequests.find(predicate);
         if (match) return match;
+        if (signal?.aborted) throw signal.reason ?? new Error('synthetic provider wait aborted');
         await new Promise((resolve) => setTimeout(resolve, Math.min(5, Math.max(1, timeoutMs - (Date.now() - startedAt)))));
       }
       throw new Error('synthetic provider barrier was not satisfied');
@@ -687,9 +708,109 @@ test('X01-07 requires provider correlation, assistant deltas/final and assistant
   const fixture = syntheticAdapter();
   const outcome = await runX0107SessionAndChat(fixture.adapter, { sessionKey: 'exp01-test-session', marker: 'EXP01-X0107-TEST' });
   assert.equal(outcome.status, 'PASS');
+  assert.equal(outcome.agentId, 'main');
+  assert.equal(outcome.canonicalSessionKey, 'agent:main:exp01-test-session');
+  assert.equal(outcome.returnedSessionKey, outcome.canonicalSessionKey);
+  assert.equal(outcome.sessionIdentityMapping, 'requested-key-to-pinned-canonical-agent-key');
   assert.equal(outcome.exactIdempotencyReplay, true);
   assert.equal(outcome.providerRequestDeltaForDuplicate, 0);
   assert.equal(outcome.history, 'assistant-history-match');
+});
+
+test('X01-07 mock model preflight accepts the smallest pinned contract-valid configuration and rejects incompatible values', () => {
+  assert.deepEqual(validateX0107MockModelConfiguration(X0107_MOCK_MODEL_CONFIG), {
+    valid: true,
+    contextWindow: 4096,
+    contextTokens: 4096,
+    maxTokens: 256,
+    hardMinimumTokens: 4000,
+  });
+  assert.throws(() => validateX0107MockModelConfiguration({ ...X0107_MOCK_MODEL_CONFIG, contextTokens: 3999 }), /contextTokens must be at least 4000/iu);
+  assert.throws(() => validateX0107MockModelConfiguration({ ...X0107_MOCK_MODEL_CONFIG, contextWindow: 3999 }), /contextWindow must be at least 4000/iu);
+  assert.throws(() => validateX0107MockModelConfiguration({ ...X0107_MOCK_MODEL_CONFIG, contextTokens: 8192 }), /must not exceed contextWindow/iu);
+});
+
+test('X01-07 mock provider extracts correlation markers from contract-valid structured message content', () => {
+  const marker = 'EXP01-B-MOCK-structured-content-X01-07';
+  assert.equal(extractMockProviderMessageText(marker), marker);
+  assert.equal(extractMockProviderMessageText([{ type: 'text', text: marker }]), marker);
+  assert.equal(extractMockProviderMessageText([{ type: 'input_text', input_text: marker }]), marker);
+  assert.equal(extractMockProviderMessageText([{ type: 'text', text: marker }, { type: 'text', text: '-suffix' }]), `${marker}\n-suffix`);
+  assert.equal(extractMockProviderMessageText([{ type: 'image_url', image_url: { url: 'fixture' } }]), null);
+});
+
+test('X01-07 stops the provider barrier on a correlated terminal error', async () => {
+  const fixture = syntheticAdapter();
+  const originalRequest = fixture.adapter.request;
+  fixture.adapter.request = async (method, params, options) => {
+    if (method === CHECKPOINT_B_METHODS.chatSend) {
+      const runId = 'run-terminal-before-provider';
+      fixture.events.push({ event: 'chat', payload: { runId, sessionKey: params.sessionKey, seq: 1, state: 'error', errorMessage: 'mock model rejected' } });
+      return { runId, status: 'started', sessionKey: params.sessionKey };
+    }
+    return originalRequest(method, params, options);
+  };
+  const outcome = await runX0107SessionAndChat(fixture.adapter, { sessionKey: 'exp01-terminal-before-provider', marker: 'EXP01-X0107-TERMINAL-BEFORE-PROVIDER' });
+  assert.equal(outcome.status, 'FAIL');
+  assert.equal(outcome.providerDispatchObserved, false);
+  assert.equal(outcome.executionOutcome, 'failure');
+  assert.equal(outcome.providerBarrierOutcome, 'TERMINAL_EVIDENCE_OBSERVED');
+  assert.equal(outcome.terminal.state, 'error');
+  assert.equal(fixture.providerRequests.length, 0);
+});
+
+test('X01-07 does not treat a successful final event as provider failure', async () => {
+  const fixture = syntheticAdapter({ successfulTerminalBeforeProvider: true, providerDispatchDelayMs: 15 });
+  const outcome = await runX0107SessionAndChat(fixture.adapter, { sessionKey: 'exp01-final-before-provider', marker: 'EXP01-X0107-FINAL-BEFORE-PROVIDER' });
+  assert.equal(outcome.status, 'PASS');
+  assert.equal(outcome.executionOutcome, 'success');
+  assert.equal(outcome.providerRequestDeltaBeforeDuplicate, 1);
+  assert.equal(outcome.exactIdempotencyReplay, true);
+});
+
+test('X01-07 preserves unknown when neither provider nor authoritative terminal evidence exists', async () => {
+  const fixture = syntheticAdapter();
+  const originalRequest = fixture.adapter.request;
+  fixture.adapter.request = async (method, params, options) => {
+    const response = await originalRequest(method, params, options);
+    if (method === CHECKPOINT_B_METHODS.chatSend) {
+      fixture.adapter.waitForProviderRequest = async () => { throw new Error('synthetic provider barrier unavailable'); };
+      fixture.adapter.waitForEvent = async () => { throw new Error('synthetic terminal evidence unavailable'); };
+    }
+    return response;
+  };
+  const outcome = await runX0107SessionAndChat(fixture.adapter, { sessionKey: 'exp01-unknown-provider-barrier', marker: 'EXP01-X0107-UNKNOWN-BARRIER' });
+  assert.equal(outcome.status, 'FAIL');
+  assert.equal(outcome.executionOutcome, 'unknown');
+  assert.equal(outcome.providerBarrierOutcome, 'UNKNOWN_NO_TERMINAL_EVIDENCE');
+});
+
+test('X01-07 final provider reconciliation requires exactly one correlated request', () => {
+  const evidence = { results: [{ caseId: 'X01-07', providerCorrelationToken: 'marker-1', status: 'PASS' }] };
+  assert.equal(reconcileX0107ProviderRequests(evidence, [{ method: 'POST', url: '/v1/chat/completions', correlationToken: 'marker-1' }]).status, 'PASS');
+  assert.equal(reconcileX0107ProviderRequests(evidence, [
+    { method: 'POST', url: '/v1/chat/completions', correlationToken: 'marker-1' },
+    { method: 'POST', url: '/v1/chat/completions', correlationToken: 'marker-1' },
+  ]).status, 'FAIL');
+  assert.equal(reconcileX0107ProviderRequests(evidence, [
+    { method: 'POST', url: '/v1/chat/completions', correlationToken: 'marker-1' },
+    { method: 'POST', url: '/v1/chat/completions', correlationToken: 'unexpected' },
+  ]).status, 'FAIL');
+});
+
+test('X01-07 rejects an arbitrary sessions.create key before streaming or provider dispatch', async () => {
+  const fixture = syntheticAdapter();
+  const originalRequest = fixture.adapter.request;
+  fixture.adapter.request = async (method, params, options) => {
+    const response = await originalRequest(method, params, options);
+    if (method === CHECKPOINT_B_METHODS.sessionsCreate) return { ok: true, key: 'agent:other:arbitrary', sessionId: 'arbitrary-session' };
+    return response;
+  };
+  const outcome = await runX0107SessionAndChat(fixture.adapter, { sessionKey: 'exp01-x0107-arbitrary-key', marker: 'EXP01-X0107-ARBITRARY-KEY' });
+  assert.equal(outcome.status, 'FAIL');
+  assert.equal(outcome.sessionIdentityMapping, 'unverified');
+  assert.equal(outcome.providerDispatchObserved, false);
+  assert.equal(fixture.providerRequests.length, 0);
 });
 
 test('X01-07 rejects the old marker-only false-positive path', async () => {

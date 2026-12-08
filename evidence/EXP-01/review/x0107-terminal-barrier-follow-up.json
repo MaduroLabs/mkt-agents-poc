@@ -1,0 +1,38 @@
+{
+  "recordType": "EXP-01-X01-07-terminal-barrier-static-follow-up",
+  "schemaVersion": 1,
+  "status": "STATIC_CORRECTION_ONLY",
+  "branch": "poc/exp-01-x0107-session-streaming",
+  "baseRevision": "cf4ae32b60ff03e9e0c92633c6c8661f4f0b4220",
+  "scope": "RV-EXP01-55 follow-up; no Gateway, provider, inference or Docker runtime execution",
+  "correction": {
+    "providerFailureStates": ["aborted", "error"],
+    "successfulFinalHandling": "A correlated final event does not terminate the causal provider-request barrier; provider accounting remains required.",
+    "unknownHandling": "If neither a correlated provider request nor authoritative error/abort evidence is available, the operation records UNKNOWN_NO_TERMINAL_EVIDENCE.",
+    "cleanupAndCap": "Existing owned-resource cleanup and physical request cap remain unchanged."
+  },
+  "regressions": [
+    "A successful final event arriving before delayed provider observation still permits correlated provider accounting and PASS.",
+    "Missing provider and terminal evidence remains an explicit unknown outcome.",
+    "Existing correlated terminal-error early-stop regression remains preserved."
+  ],
+  "verification": {
+    "node": "v24.22.3",
+    "pnpm": "12.16.1",
+    "syntax": "PASS",
+    "dualHostTooling": "17/17 PASS outside the restricted child-process sandbox",
+    "runtimeFinalization": "PASS",
+    "knowledge": "PASS",
+    "gitDiffCheck": "PASS",
+    "fullDeterministicSuite": "BLOCKED: pinned OpenClaw dependencies are absent from node_modules; no install was performed",
+    "focusedX0107Suite": "BLOCKED: pinned OpenClaw dependencies are absent from node_modules",
+    "dockerTransportAndIsolation": "BLOCKED: Docker daemon socket access denied on Ubuntu"
+  },
+  "runtimeDisposition": {
+    "newX0107Attempt": "NOT_RUN",
+    "reason": "Ubuntu lacks the installed dependency tree and Docker daemon access required for the qualified Linux ARM64 image path.",
+    "historicalAttemptsPreserved": true,
+    "officialX0107Status": "FAIL_EXECUTED_HISTORICAL_ATTEMPT_RETAINED"
+  },
+  "sanitized": true
+}
