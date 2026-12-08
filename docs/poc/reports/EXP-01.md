@@ -1496,3 +1496,32 @@ X01-08–17 `NOT_RUN`; the Hard Budget Validation Gate remains `OPEN`. No
 Gateway scenario beyond this one bounded attempt, later experiment scenario,
 corporate transfer, native Ubuntu qualification or merge was performed. The
 next state is **Pending Coordinator X01-07 Review**.
+
+## PR #5 follow-up — RV-EXP01-55 terminal-aware barrier correction
+
+Static review found one remaining concrete edge case: the provider barrier was
+treating a successful `final` chat event as an early provider failure. The
+barrier now stops early only for correlated authoritative `error` or `aborted`
+events. A successful `final` event does not replace physical provider
+accounting; the barrier continues until the correlated request is observed or
+the bounded wait produces an explicit unknown outcome. Existing exact-one
+request reconciliation, cleanup and the physical request cap are unchanged.
+
+Focused regressions cover a successful final event arriving before delayed
+provider observation, missing provider and terminal evidence, and the existing
+correlated terminal-error early-stop path. Sanitized static evidence is
+[`x0107-terminal-barrier-follow-up.json`](../../../evidence/EXP-01/review/x0107-terminal-barrier-follow-up.json).
+
+Pinned Node `v24.22.3` syntax checks, dual-host tooling (`17/17` outside the
+restricted child-process sandbox), runtime-finalization tests, knowledge
+checks and `git diff --check` passed. The full dependency-based suite remains
+`BLOCKED` because the pinned OpenClaw dependency tree is absent from
+`node_modules`; no install was performed. Docker transport, image
+requalification and the new X01-07 runtime attempt remain `BLOCKED` because
+the Ubuntu Docker daemon socket is inaccessible. Historical X01-07 attempts
+remain preserved; no retry or new runtime evidence is claimed.
+
+Official dispositions remain X01-01–04 `PASS`, X01-05 `BLOCKED`, X01-06
+accepted within tested Linux ARM64 Docker scope, X01-07 executed historical
+`FAIL`, and X01-08–17 `NOT_RUN`. The Hard Budget Validation Gate remains
+`OPEN`. The next state is **Pending Coordinator X01-07 Review**.

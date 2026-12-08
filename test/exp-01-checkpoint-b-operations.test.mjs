@@ -62,6 +62,7 @@ function syntheticAdapter({
   staleEventCursor = false,
   missingOldListener = false,
   activeRecoveryStatus = false,
+  successfulTerminalBeforeProvider = false,
 } = {}) {
   const events = [];
   const providerRequests = [];
@@ -149,6 +150,18 @@ function syntheticAdapter({
           eventSeq: 0,
         };
         idempotentRuns.set(params.idempotencyKey, run);
+        if (successfulTerminalBeforeProvider) {
+          events.push({
+            event: 'chat',
+            payload: {
+              runId: run.runId,
+              sessionKey: run.sessionKey,
+              seq: ++run.eventSeq,
+              state: 'final',
+              message: { role: 'assistant', content: `${run.assistantMarker}-PART-1-PART-2` },
+            },
+          });
+        }
         dispatchProvider(run);
       } else if (duplicateDispatch) {
         dispatchProvider(run, { emitEvents: false });
@@ -744,6 +757,32 @@ test('X01-07 stops the provider barrier on a correlated terminal error', async (
   assert.equal(outcome.providerBarrierOutcome, 'TERMINAL_EVIDENCE_OBSERVED');
   assert.equal(outcome.terminal.state, 'error');
   assert.equal(fixture.providerRequests.length, 0);
+});
+
+test('X01-07 does not treat a successful final event as provider failure', async () => {
+  const fixture = syntheticAdapter({ successfulTerminalBeforeProvider: true, providerDispatchDelayMs: 15 });
+  const outcome = await runX0107SessionAndChat(fixture.adapter, { sessionKey: 'exp01-final-before-provider', marker: 'EXP01-X0107-FINAL-BEFORE-PROVIDER' });
+  assert.equal(outcome.status, 'PASS');
+  assert.equal(outcome.executionOutcome, 'success');
+  assert.equal(outcome.providerRequestDeltaBeforeDuplicate, 1);
+  assert.equal(outcome.exactIdempotencyReplay, true);
+});
+
+test('X01-07 preserves unknown when neither provider nor authoritative terminal evidence exists', async () => {
+  const fixture = syntheticAdapter();
+  const originalRequest = fixture.adapter.request;
+  fixture.adapter.request = async (method, params, options) => {
+    const response = await originalRequest(method, params, options);
+    if (method === CHECKPOINT_B_METHODS.chatSend) {
+      fixture.adapter.waitForProviderRequest = async () => { throw new Error('synthetic provider barrier unavailable'); };
+      fixture.adapter.waitForEvent = async () => { throw new Error('synthetic terminal evidence unavailable'); };
+    }
+    return response;
+  };
+  const outcome = await runX0107SessionAndChat(fixture.adapter, { sessionKey: 'exp01-unknown-provider-barrier', marker: 'EXP01-X0107-UNKNOWN-BARRIER' });
+  assert.equal(outcome.status, 'FAIL');
+  assert.equal(outcome.executionOutcome, 'unknown');
+  assert.equal(outcome.providerBarrierOutcome, 'UNKNOWN_NO_TERMINAL_EVIDENCE');
 });
 
 test('X01-07 final provider reconciliation requires exactly one correlated request', () => {

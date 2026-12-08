@@ -40,6 +40,7 @@ export const CHECKPOINT_B_LIMITS = Object.freeze({
 });
 
 const TERMINAL_CHAT_STATES = new Set(['final', 'aborted', 'error']);
+const PROVIDER_FAILURE_TERMINAL_CHAT_STATES = new Set(['aborted', 'error']);
 const AGENT_WAIT_STATES = new Set(['pending', 'ok', 'timeout', 'error']);
 const AUTH_EXPECTED_CODES = Object.freeze({
   'invalid-bootstrap': new Set(['AUTH_BOOTSTRAP_TOKEN_INVALID']),
@@ -299,7 +300,7 @@ async function waitForProvider(adapter, caseId, predicate, correlationToken, { r
       .then(() => adapter.waitForEvent((event) => event?.event === 'chat'
         && event?.payload?.runId === runId
         && event?.payload?.sessionKey === sessionKey
-        && TERMINAL_CHAT_STATES.has(event?.payload?.state), CHECKPOINT_B_LIMITS.runMs, { signal: providerAbort.signal }))
+        && PROVIDER_FAILURE_TERMINAL_CHAT_STATES.has(event?.payload?.state), CHECKPOINT_B_LIMITS.runMs, { signal: providerAbort.signal }))
       .then((event) => ({ kind: 'terminal', event }))
       .catch(() => ({ kind: 'terminal-timeout' }))
     : Promise.resolve({ kind: 'terminal-unavailable' });
@@ -323,7 +324,9 @@ async function waitForProvider(adapter, caseId, predicate, correlationToken, { r
     return validateProviderRecord(providerResult.record, { caseId, correlationToken });
   }
   providerAbort.abort();
-  throw providerResult.error ?? new ProviderEvidenceError(`${caseId}: provider barrier ended without provider or terminal evidence`, {
+  if (providerResult.error instanceof ProviderEvidenceError) throw providerResult.error;
+  throw new ProviderEvidenceError(`${caseId}: provider barrier ended without provider or authoritative terminal evidence`, {
+    cause: errorObservation(providerResult.error),
     providerBarrierOutcome: 'UNKNOWN_NO_TERMINAL_EVIDENCE',
   });
 }
